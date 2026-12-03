@@ -1,0 +1,517 @@
+"""Download Binance and OKX perpetual klines and historical funding rates."""
+
+from __future__ import annotations
+
+import argparse
+import io
+import sys
+import time
+import zipfile
+from datetime import datetime
+from datetime import timedelta
+from datetime import timezone
+from pathlib import Path
+
+import pandas as pd
+import requests
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from download_binance_klines import INTERVAL_DELTAS  # noqa: E402
+from download_binance_klines import download_zip  # noqa: E402
+from download_binance_klines import iter_month_days  # noqa: E402
+from download_binance_klines import iter_months  # noqa: E402
+from download_binance_klines import parse_kline_zip  # noqa: E402
+
+BINANCE_UM_MONTHLY_KLINES = "https://data.binance.vision/data/futures/um/monthly/klines"
+BINANCE_UM_DAILY_KLINES = "https://data.binance.vision/data/futures/um/daily/klines"
+BINANCE_UM_MONTHLY_FUNDING = "https://data.binance.vision/data/futures/um/monthly/fundingRate"
+BINANCE_FAPI_FUNDING_URL = "https://fapi.binance.com/fapi/v1/fundingRate"
+
+OKX_HISTORY_CANDLES_URL = "https://www.okx.com/api/v5/market/history-candles"
+OKX_FUNDING_HISTORY_URL = "https://www.okx.com/api/v5/public/funding-rate-history"
+OKX_CDN_LIST_URL = "https://www.okx.com/priapi/v5/broker/public/orderRecord"
+OKX_CDN_BASE_URL = "https://static.okx.com"
+
+
+def _month_range_ms(ym: str) -> tuple[int, int]:
+    """Return UTC (start_ms, end_ms) covering the full month YYYY-MM."""
+    start_dt = datetime.strptime(ym, "%Y-%m").replace(tzinfo=timezone.utc)
+    if start_dt.month == 12:
+        next_dt = start_dt.replace(year=start_dt.year + 1, month=1)
+    else:
+        next_dt = start_dt.replace(month=start_dt.month + 1)
+    return int(start_dt.timestamp() * 1000), int(next_dt.timestamp() * 1000) - 1
+
+
+def download_binance_perp_klines(
+    session: requests.Session,
+    symbol: str,
+    interval: str,
+    start_ym: str,
+    end_ym: str,
+    out_path: Path,
+    raw_dir: Path,
+    force: bool = False,
+) -> Path:
+    """Download Binance USD-M perpetual klines using monthly zips + daily fallback."""
+    if out_path.exists() and not force:
+        df_existing = pd.read_csv(out_path)
+        if not df_existing.empty:
+            print(
+                f"[cache] {out_path} ({len(df_existing)} rows, "
+                f"{df_existing['timestamp'].iloc[0]} -> {df_existing['timestamp'].iloc[-1]})"
+            )
+            return out_path
+
+    interval_delta = INTERVAL_DELTAS[interval]
+    yesterday_utc = (datetime.now(timezone.utc) - timedelta(days=1)).date()
+    frames: list[pd.DataFrame] = []
+
+    for ym in iter_months(start_ym, end_ym):
+        monthly_name = f"{symbol}-PERP-{interval}-{ym}.zip"
+        monthly_url = f"{BINANCE_UM_MONTHLY_KLINES}/{symbol}/{interval}/{symbol}-{interval}-{ym}.zip"
+        monthly_path = download_zip(session, monthly_url, raw_dir / monthly_name)
+        if monthly_path is not None:
+            frames.append(parse_kline_zip(monthly_path, interval_delta))
+            continue
+
+        print(f"[fallback] Binance UM klines {ym} -> daily")
+        for day_str in iter_month_days(ym, yesterday_utc):
+            daily_name = f"{symbol}-PERP-{interval}-{day_str}.zip"
+            daily_url = f"{BINANCE_UM_DAILY_KLINES}/{symbol}/{interval}/{symbol}-{interval}-{day_str}.zip"
+            daily_path = download_zip(session, daily_url, raw_dir / daily_name)
+            if daily_path is None:
+                print(f"[missing] {daily_url}")
+            else:
+                frames.append(parse_kline_zip(daily_path, interval_delta))
+
+    if not frames:
+        raise ValueError(f"No Binance perpetual kline data found for {symbol} {start_ym}..{end_ym}")
+
+    combined = (
+        pd.concat(frames, ignore_index=True)
+        .sort_values("timestamp")
+        .drop_duplicates(subset=["timestamp"])
+        .reset_index(drop=True)
+    )
+    if combined.isna().any().any():
+        raise ValueError(f"NaNs found in {out_path}")
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    combined["timestamp"] = combined["timestamp"].dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    combined.to_csv(out_path, index=False)
+    print(
+        f"[saved] {out_path}: {len(combined)} rows "
+        f"({combined['timestamp'].iloc[0]} -> {combined['timestamp'].iloc[-1]})"
+    )
+    return out_path
+
+
+def _parse_binance_funding_zip(zip_path: Path) -> pd.DataFrame:
+    """Parse a Binance fundingRate monthly zip into timestamp, funding_rate."""
+    with zipfile.ZipFile(zip_path) as zf:
+        csv_names = [n for n in zf.namelist() if n.endswith(".csv")]
+        if not csv_names:
+            raise ValueError(f"No CSV found in {zip_path}")
+        raw_bytes = zf.read(csv_names[0])
+
+    first_line = raw_bytes.splitlines()[0].decode("utf-8", errors="ignore").lower()
+    has_header = "calc_time" in first_line or "funding" in first_line
+    df = pd.read_csv(
+        io.BytesIO(raw_bytes),
+        header=0 if has_header else None,
+        names=None if has_header else ["calc_time", "funding_interval_hours", "last_funding_rate"],
+    )
+    ts_raw = pd.to_numeric(df["calc_time"], errors="raise")
+    unit = "us" if ts_raw.abs().median() > 1e14 else "ms"
+    dt = pd.to_datetime(ts_raw, unit=unit, utc=True).dt.round("min")
+    rate = pd.to_numeric(df["last_funding_rate"], errors="raise")
+    return pd.DataFrame({"timestamp": dt, "funding_rate": rate})
+
+
+def _fetch_binance_funding_rest(
+    session: requests.Session,
+    symbol: str,
+    start_ms: int,
+    end_ms: int,
+) -> pd.DataFrame:
+    """Fetch Binance USD-M funding rate history from public REST API."""
+    rows: list[dict] = []
+    cursor = start_ms
+    while cursor <= end_ms:
+        resp = session.get(
+            BINANCE_FAPI_FUNDING_URL,
+            params={"symbol": symbol, "startTime": cursor, "endTime": end_ms, "limit": 1000},
+            timeout=30,
+        )
+        resp.raise_for_status()
+        batch = resp.json()
+        if not batch:
+            break
+        rows.extend(batch)
+        last_ts = int(batch[-1]["fundingTime"])
+        if last_ts <= cursor or len(batch) < 1000:
+            break
+        cursor = last_ts + 1
+        time.sleep(0.1)
+
+    if not rows:
+        return pd.DataFrame(columns=["timestamp", "funding_rate"])
+
+    df = pd.DataFrame(rows)
+    dt = pd.to_datetime(pd.to_numeric(df["fundingTime"], errors="raise"), unit="ms", utc=True).dt.round("min")
+    rate = pd.to_numeric(df["fundingRate"], errors="raise")
+    return pd.DataFrame({"timestamp": dt, "funding_rate": rate})
+
+
+def download_binance_funding(
+    session: requests.Session,
+    symbol: str,
+    start_ym: str,
+    end_ym: str,
+    out_path: Path,
+    raw_dir: Path,
+    force: bool = False,
+) -> Path:
+    """Download Binance USD-M funding rates (monthly zips + REST fallback)."""
+    if out_path.exists() and not force:
+        df_existing = pd.read_csv(out_path)
+        if not df_existing.empty:
+            print(
+                f"[cache] {out_path} ({len(df_existing)} rows, "
+                f"{df_existing['timestamp'].iloc[0]} -> {df_existing['timestamp'].iloc[-1]})"
+            )
+            return out_path
+
+    frames: list[pd.DataFrame] = []
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+
+    for ym in iter_months(start_ym, end_ym):
+        zip_name = f"{symbol}-fundingRate-{ym}.zip"
+        url = f"{BINANCE_UM_MONTHLY_FUNDING}/{symbol}/{zip_name}"
+        zip_path = download_zip(session, url, raw_dir / zip_name)
+        if zip_path is not None:
+            frames.append(_parse_binance_funding_zip(zip_path))
+            continue
+
+        start_ms, end_ms = _month_range_ms(ym)
+        end_ms = min(end_ms, now_ms)
+        if start_ms <= end_ms:
+            print(f"[fallback] Binance funding {ym} -> fapi REST")
+            try:
+                df_rest = _fetch_binance_funding_rest(session, symbol, start_ms, end_ms)
+                if not df_rest.empty:
+                    frames.append(df_rest)
+            except requests.RequestException as exc:
+                print(f"[warn] Binance funding REST fallback unavailable for {ym}: {exc}")
+
+    if not frames:
+        raise ValueError(f"No Binance funding data found for {symbol} {start_ym}..{end_ym}")
+
+    combined = (
+        pd.concat(frames, ignore_index=True)
+        .sort_values("timestamp")
+        .drop_duplicates(subset=["timestamp"])
+        .reset_index(drop=True)
+    )
+    if combined.isna().any().any():
+        raise ValueError(f"NaNs found in {out_path}")
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    combined["timestamp"] = combined["timestamp"].dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    combined.to_csv(out_path, index=False)
+    print(
+        f"[saved] {out_path}: {len(combined)} rows "
+        f"({combined['timestamp'].iloc[0]} -> {combined['timestamp'].iloc[-1]})"
+    )
+    return out_path
+
+
+def download_okx_klines(
+    session: requests.Session,
+    inst_id: str,
+    start_ym: str,
+    end_ym: str,
+    out_path: Path,
+    force: bool = False,
+) -> Path:
+    """Download OKX 1H perpetual swap klines via public REST history-candles."""
+    if out_path.exists() and not force:
+        df_existing = pd.read_csv(out_path)
+        if not df_existing.empty:
+            print(
+                f"[cache] {out_path} ({len(df_existing)} rows, "
+                f"{df_existing['timestamp'].iloc[0]} -> {df_existing['timestamp'].iloc[-1]})"
+            )
+            return out_path
+
+    start_ms, _ = _month_range_ms(start_ym)
+    _, end_month_last_ms = _month_range_ms(end_ym)
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    # Include the last 1h candle whose open_time <= end_month_last_ms.
+    target_end_open_ms = min(end_month_last_ms, now_ms)
+    cursor_ms = target_end_open_ms + 3_600_000
+
+    rows: list[list[str]] = []
+    print(f"[download] OKX {inst_id} 1H klines ({start_ym}..{end_ym})")
+    while cursor_ms > start_ms:
+        resp = session.get(
+            OKX_HISTORY_CANDLES_URL,
+            params={"instId": inst_id, "bar": "1H", "after": str(cursor_ms), "limit": "300"},
+            timeout=30,
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+        if payload.get("code") != "0":
+            raise RuntimeError(f"OKX API error: {payload}")
+        batch = payload.get("data", [])
+        if not batch:
+            break
+
+        for item in batch:
+            ts_open = int(item[0])
+            if start_ms <= ts_open <= target_end_open_ms:
+                rows.append(item)
+
+        oldest_ts = min(int(item[0]) for item in batch)
+        if oldest_ts >= cursor_ms or oldest_ts <= start_ms:
+            break
+        cursor_ms = oldest_ts
+        time.sleep(0.12)
+
+    if not rows:
+        raise ValueError(f"No OKX klines downloaded for {inst_id} {start_ym}..{end_ym}")
+
+    raw_df = pd.DataFrame(rows).iloc[:, :6]
+    raw_df.columns = ["open_time", "open", "high", "low", "close", "volume"]
+    open_dt = pd.to_datetime(pd.to_numeric(raw_df["open_time"], errors="raise"), unit="ms", utc=True)
+    close_dt = open_dt + pd.Timedelta(hours=1)
+
+    out = pd.DataFrame(
+        {
+            "timestamp": close_dt,
+            "open": pd.to_numeric(raw_df["open"], errors="raise"),
+            "high": pd.to_numeric(raw_df["high"], errors="raise"),
+            "low": pd.to_numeric(raw_df["low"], errors="raise"),
+            "close": pd.to_numeric(raw_df["close"], errors="raise"),
+            "volume": pd.to_numeric(raw_df["volume"], errors="raise"),
+        }
+    )
+    out = out.sort_values("timestamp").drop_duplicates(subset=["timestamp"]).reset_index(drop=True)
+    if out.isna().any().any():
+        raise ValueError(f"NaNs found in {out_path}")
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out["timestamp"] = out["timestamp"].dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    out.to_csv(out_path, index=False)
+    print(f"[saved] {out_path}: {len(out)} rows ({out['timestamp'].iloc[0]} -> {out['timestamp'].iloc[-1]})")
+    return out_path
+
+
+def _try_okx_cdn_funding_month(
+    session: requests.Session,
+    inst_id: str,
+    ym: str,
+    raw_dir: Path,
+) -> pd.DataFrame | None:
+    """Try downloading OKX monthly swaprate zip only if per-contract or < 25 MB."""
+    yyyymm = ym.replace("-", "")
+    try:
+        resp = session.get(
+            OKX_CDN_LIST_URL,
+            params={"path": f"cdn/okex/traderecords/swaprate/monthly/{yyyymm}"},
+            timeout=15,
+        )
+        if resp.status_code != 200:
+            return None
+        payload = resp.json()
+        files = payload.get("data", []) if isinstance(payload, dict) else []
+    except Exception:
+        return None
+
+    if not isinstance(files, list):
+        return None
+
+    candidates = [
+        f for f in files if isinstance(f, dict) and inst_id in str(f.get("fileName", ""))
+    ]
+    if not candidates:
+        candidates = [
+            f
+            for f in files
+            if isinstance(f, dict)
+            and str(f.get("fileName", "")).endswith(".zip")
+            and int(f.get("size", 999_999_999)) < 25 * 1024 * 1024
+        ]
+    if not candidates:
+        return None
+
+    entry = candidates[0]
+    fname = str(entry["fileName"])
+    url = f"{OKX_CDN_BASE_URL}/cdn/okex/traderecords/swaprate/monthly/{yyyymm}/{fname}"
+    head = session.head(url, timeout=15)
+    size_bytes = int(head.headers.get("Content-Length", "0") or "0")
+    if size_bytes <= 0 or size_bytes >= 25 * 1024 * 1024:
+        return None
+
+    zip_path = download_zip(session, url, raw_dir / f"okx-{fname}")
+    if zip_path is None:
+        return None
+
+    with zipfile.ZipFile(zip_path) as zf:
+        csv_names = [n for n in zf.namelist() if n.endswith(".csv")]
+        if not csv_names:
+            return None
+        df = pd.read_csv(io.BytesIO(zf.read(csv_names[0])))
+
+    if "instId" in df.columns:
+        df = df[df["instId"] == inst_id]
+    elif "symbol" in df.columns:
+        df = df[df["symbol"] == inst_id]
+    if df.empty or "funding_rate" not in df.columns:
+        return None
+
+    ts_col = "event_time" if "event_time" in df.columns else "funding_time"
+    if ts_col not in df.columns:
+        return None
+
+    dt = pd.to_datetime(pd.to_numeric(df[ts_col], errors="coerce"), unit="ms", utc=True).dt.round("min")
+    rate = pd.to_numeric(df["funding_rate"], errors="coerce")
+    out = pd.DataFrame({"timestamp": dt, "funding_rate": rate}).dropna()
+    return out
+
+
+def download_okx_funding(
+    session: requests.Session,
+    inst_id: str,
+    out_path: Path,
+    raw_dir: Path,
+    force: bool = False,
+) -> Path:
+    """Download OKX BTC-USDT-SWAP funding rate history via public REST API."""
+    if out_path.exists() and not force:
+        df_existing = pd.read_csv(out_path)
+        if not df_existing.empty:
+            print(
+                f"[cache] {out_path} ({len(df_existing)} rows, "
+                f"{df_existing['timestamp'].iloc[0]} -> {df_existing['timestamp'].iloc[-1]})"
+            )
+            return out_path
+
+    print(f"[download] OKX {inst_id} funding rate history (REST)")
+    rows: list[dict] = []
+    cursor: str | None = None
+
+    for _ in range(50):
+        params: dict[str, str] = {"instId": inst_id, "limit": "100"}
+        if cursor is not None:
+            params["after"] = cursor
+        resp = session.get(OKX_FUNDING_HISTORY_URL, params=params, timeout=30)
+        resp.raise_for_status()
+        payload = resp.json()
+        if payload.get("code") != "0":
+            raise RuntimeError(f"OKX funding API error: {payload}")
+        batch = payload.get("data", [])
+        if not batch:
+            break
+        rows.extend(batch)
+        oldest_ts = min(int(item["fundingTime"]) for item in batch)
+        if cursor is not None and str(oldest_ts) == cursor:
+            break
+        cursor = str(oldest_ts)
+        time.sleep(0.12)
+
+    frames: list[pd.DataFrame] = []
+    if rows:
+        df_rest = pd.DataFrame(rows)
+        dt = pd.to_datetime(
+            pd.to_numeric(df_rest["fundingTime"], errors="raise"), unit="ms", utc=True
+        ).dt.round("min")
+        rate_str = df_rest["realizedRate"].where(
+            df_rest["realizedRate"].astype(str).str.strip() != "",
+            df_rest["fundingRate"],
+        )
+        rate = pd.to_numeric(rate_str, errors="raise")
+        frames.append(pd.DataFrame({"timestamp": dt, "funding_rate": rate}))
+
+    if not frames:
+        raise ValueError(f"No OKX funding rate history returned for {inst_id}")
+
+    combined = (
+        pd.concat(frames, ignore_index=True)
+        .sort_values("timestamp")
+        .drop_duplicates(subset=["timestamp"])
+        .reset_index(drop=True)
+    )
+    if combined.isna().any().any():
+        raise ValueError(f"NaNs found in {out_path}")
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    combined["timestamp"] = combined["timestamp"].dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    combined.to_csv(out_path, index=False)
+    print(
+        f"[saved] {out_path}: {len(combined)} rows "
+        f"({combined['timestamp'].iloc[0]} -> {combined['timestamp'].iloc[-1]})"
+    )
+    return out_path
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Download Binance & OKX perpetual klines and funding rates")
+    parser.add_argument("--force", action="store_true", help="Re-download even if CSV already exists")
+    args = parser.parse_args()
+
+    data_dir = Path("data")
+    raw_dir = data_dir / "raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+
+    coins = [
+        ("BTC", "BTCUSDT", "BTC-USDT-SWAP"),
+        ("ETH", "ETHUSDT", "ETH-USDT-SWAP"),
+        ("SOL", "SOLUSDT", "SOL-USDT-SWAP"),
+    ]
+
+    with requests.Session() as session:
+        session.headers.update({"User-Agent": "quant-lab/0.1"})
+
+        for coin, bin_sym, okx_sym in coins:
+            # 1. Binance USD-M Perp Klines
+            download_binance_perp_klines(
+                session, bin_sym, "1h", "2024-01", "2024-12",
+                data_dir / f"{bin_sym}-PERP-1h-2024.csv", raw_dir, force=args.force,
+            )
+            download_binance_perp_klines(
+                session, bin_sym, "1h", "2026-01", "2026-11",
+                data_dir / f"{bin_sym}-PERP-1h-2026.csv", raw_dir, force=args.force,
+            )
+
+            # 2. Binance USD-M Funding Rates
+            download_binance_funding(
+                session, bin_sym, "2024-01", "2024-12",
+                data_dir / f"{bin_sym}-funding-2024.csv", raw_dir, force=args.force,
+            )
+            download_binance_funding(
+                session, bin_sym, "2026-01", "2026-11",
+                data_dir / f"{bin_sym}-funding-2026.csv", raw_dir, force=args.force,
+            )
+
+            # 3. OKX Perpetual Swap Klines & Funding Rates
+            download_okx_klines(
+                session, okx_sym, "2024-01", "2024-12",
+                data_dir / f"OKX-{coin}-SWAP-1h-2024.csv", force=args.force,
+            )
+            download_okx_klines(
+                session, okx_sym, "2026-01", "2026-11",
+                data_dir / f"OKX-{coin}-SWAP-1h-2026.csv", force=args.force,
+            )
+            download_okx_funding(
+                session, okx_sym,
+                data_dir / f"OKX-{coin}-SWAP-funding.csv", raw_dir, force=args.force,
+            )
+
+
+if __name__ == "__main__":
+    main()

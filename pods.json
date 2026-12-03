@@ -1,0 +1,167 @@
+{
+  "version": 1,
+  "region": "global",
+  "close_on_stop": false,
+  "total_budget_usdt": 1000.0,
+  "pods": [
+    {
+      "pod_id": "pod_1_btc",
+      "name": "1号仓 - BTC 4H趋势",
+      "enabled": true,
+      "account": "default",
+      "initial_capital_usdt": 100.0,
+      "margin_mode": "isolated",
+      "leverage": 3,
+      "strategy_id": "perp_atr_trend",
+      "timeframe": "4H",
+      "coins": [
+        "BTC"
+      ],
+      "daily_loss_limit_pct": 0.03,
+      "params": {
+        "donchian_period": 25,
+        "er_period": 14,
+        "er_threshold": 0.28,
+        "regime_ema_period": 100,
+        "atr_period": 14,
+        "risk_per_trade": 0.012,
+        "stop_atr_mult": 2.5,
+        "trail_atr_mult": 3,
+        "max_leverage": 1.5
+      }
+    },
+    {
+      "pod_id": "pod_2_eth",
+      "name": "2号仓 - ETH 4H趋势",
+      "enabled": true,
+      "account": "default",
+      "initial_capital_usdt": 100.0,
+      "margin_mode": "isolated",
+      "leverage": 3,
+      "strategy_id": "perp_atr_trend",
+      "timeframe": "4H",
+      "coins": [
+        "ETH"
+      ],
+      "daily_loss_limit_pct": 0.03,
+      "params": {
+        "donchian_period": 25,
+        "er_period": 14,
+        "er_threshold": 0.28,
+        "regime_ema_period": 100,
+        "atr_period": 14,
+        "risk_per_trade": 0.012,
+        "stop_atr_mult": 2.5,
+        "trail_atr_mult": 3,
+        "max_leverage": 1.5
+      }
+    },
+    {
+      "pod_id": "pod_3_sol",
+      "name": "3号仓 - SOL 4H趋势",
+      "enabled": true,
+      "account": "default",
+      "initial_capital_usdt": 100.0,
+      "margin_mode": "isolated",
+      "leverage": 3,
+      "strategy_id": "perp_atr_trend",
+      "timeframe": "4H",
+      "coins": [
+        "SOL"
+      ],
+      "daily_loss_limit_pct": 0.03,
+      "params": {
+        "donchian_period": 25,
+        "er_period": 14,
+        "er_threshold": 0.28,
+        "regime_ema_period": 100,
+        "atr_period": 14,
+        "risk_per_trade": 0.012,
+        "stop_atr_mult": 2.5,
+        "trail_atr_mult": 3,
+        "max_leverage": 1.5
+      }
+    },
+    {
+      "pod_id": "pod_4_111",
+      "name": "4号仓 - BTC 1H动态网格",
+      "enabled": true,
+      "account": "default",
+      "initial_capital_usdt": 100.0,
+      "margin_mode": "isolated",
+      "leverage": 2,
+      "strategy_id": "perp_trend_grid",
+      "timeframe": "1H",
+      "coins": [
+        "BTC"
+      ],
+      "daily_loss_limit_pct": 0.03,
+      "params": {
+        "levels": 5,
+        "max_leverage": 1.5,
+        "atr_mult": 1.2,
+        "step_min_pct": 0.012,
+        "step_max_pct": 0.035,
+        "ema_period": 200,
+        "atr_period": 24,
+        "er_period": 24,
+        "er_pause_threshold": 0.35,
+        "cooldown_bars": 4
+      }
+    },
+    {
+      "pod_id": "pod_5_sol_flip",
+      "name": "5号仓 - SOL 15M高频网格",
+      "enabled": true,
+      "account": "default",
+      "initial_capital_usdt": 100.0,
+      "margin_mode": "isolated",
+      "leverage": 3,
+      "strategy_id": "perp_trend_grid",
+      "timeframe": "15M",
+      "coins": [
+        "SOL"
+      ],
+      "daily_loss_limit_pct": 0.03,
+      "params": {
+        "levels": 4,
+        "max_leverage": 2.0,
+        "atr_mult": 1.2,
+        "step_min_pct": 0.01,
+        "step_max_pct": 0.035,
+        "ema_period": 200,
+        "atr_period": 24,
+        "er_period": 24,
+        "er_pause_threshold": 0.45,
+        "cooldown_bars": 4
+      }
+    },
+    {
+      "pod_id": "pod_6_eth_grid",
+      "name": "6号仓 - ETH 1H动态网格",
+      "enabled": true,
+      "account": "default",
+      "initial_capital_usdt": 100.0,
+      "margin_mode": "isolated",
+      "leverage": 2,
+      "strategy_id": "perp_trend_grid",
+      "timeframe": "1H",
+      "coins": [
+        "ETH"
+      ],
+      "daily_loss_limit_pct": 0.03,
+      "params": {
+        "levels": 5,
+        "max_leverage": 1.5,
+        "atr_mult": 1.2,
+        "step_min_pct": 0.012,
+        "step_max_pct": 0.035,
+        "ema_period": 200,
+        "atr_period": 24,
+        "er_period": 24,
+        "er_pause_threshold": 0.35,
+        "cooldown_bars": 4
+      }
+    }
+  ]
+}
