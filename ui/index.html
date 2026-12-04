@@ -568,30 +568,23 @@
       padding-left: 22px;
       flex-wrap: wrap;
     }
-    .pod-kpi-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+    .pod-mini-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
       gap: 8px;
-    }
-    .pod-kpi-cell {
+      flex-wrap: wrap;
       background: var(--bg-input);
       border: 1px solid var(--border);
       border-radius: 6px;
-      padding: 7px 9px;
+      padding: 7px 10px;
+      font-size: 12px;
+    }
+    .pod-mini-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
       min-width: 0;
-    }
-    .pod-kpi-lbl {
-      font-size: 11px;
-      color: var(--ink-muted);
-      margin-bottom: 2px;
-    }
-    .pod-kpi-val {
-      font-size: 12.5px;
-      font-weight: 600;
-      color: var(--ink-primary);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
     }
     .pod-card-toolbar {
       display: flex;
@@ -1093,6 +1086,17 @@
         text-overflow: ellipsis;
         white-space: nowrap;
       }
+      #credBadge.badge-ok { display: none; }
+      .desk-pod-card { padding: 10px 11px; gap: 8px; }
+      .desk-pod-actions { display: flex; gap: 6px; flex-wrap: nowrap; }
+      .desk-pod-actions .btn,
+      .desk-pod-actions .pod-ctl-btn {
+        flex: 1;
+        min-width: 0;
+        white-space: nowrap;
+        padding: 6px 8px;
+      }
+      .ticker-card { padding: 9px 11px; }
       .main {
         padding: 12px 12px calc(76px + env(safe-area-inset-bottom, 0px));
       }
@@ -1194,7 +1198,6 @@
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 8px;
       }
-      #btnAddPod { grid-column: 1 / -1; }
 
       /* View 6: Settings */
       .settings-panel { max-width: 100%; }
@@ -1202,7 +1205,6 @@
     }
 
     @media (max-width: 640px) {
-      #btnGotoPods { width: 100%; }
       .raw-log-select-wrap { width: 100%; flex-wrap: wrap; }
       .log-pod-select { width: 100%; }
       .budget-bar { padding: 10px 12px; gap: 10px; }
@@ -1210,9 +1212,9 @@
       .budget-input-row input[type="number"] { flex: 1; min-width: 90px; }
       .budget-meter-wrap { min-width: 0; width: 100%; }
       .pod-card { padding: 12px; }
-      .pod-card-head { flex-wrap: wrap; align-items: flex-start; }
-      .pod-card-head-actions { width: 100%; justify-content: flex-end; flex-wrap: wrap; }
-      .pod-params-grid { grid-template-columns: 1fr; }
+      .pod-card-toolbar { gap: 8px; }
+      .pod-card-toolbar-btns { margin-left: auto; }
+      .pod-params-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
       .pod-card-footer { flex-direction: column; align-items: stretch; gap: 8px; }
       .pod-card-footer-btns { justify-content: flex-end; }
       .new-pod-grid { grid-template-columns: 1fr; }
@@ -1444,11 +1446,29 @@
         max-width: 100%;
         padding-bottom: 2px;
         -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
       }
+      .filter-pills::-webkit-scrollbar { display: none; }
       .filter-pill { flex: 0 0 auto; min-height: 30px; }
-      .fill-kpi-strip { gap: 10px 14px; padding: 10px 12px; }
+      .fill-kpi-strip {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px 12px;
+        padding: 10px 12px;
+      }
+      .fill-kpi-item {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 2px;
+      }
       .drawer-panel { width: 100vw; max-width: 100vw; }
       .drawer-header { padding: 12px 14px; }
+      .drawer-header > div:first-child { min-width: 0; flex: 1; }
+      #drawerPodTitle {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
       .drawer-body { padding: 12px 14px calc(24px + env(safe-area-inset-bottom, 0px)); }
       .drawer-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
@@ -1536,12 +1556,10 @@
       <section class="view active" id="view-demo">
         <div class="desk-cmdbar">
           <div class="desk-cmd-left">
-            <span class="badge badge-demo">独立仓逐仓引擎 · OKX DEMO</span>
             <div class="countdown-pill">
               <span>下次收线判定</span>
               <b id="deskCountdown">--:--:--</b>
             </div>
-            <button class="btn" id="btnGotoPods" style="padding:5px 11px; font-size:12px;">编辑 / 增删独立仓</button>
           </div>
           <div class="btn-row desk-cmd-actions" style="margin-top:0;">
             <button class="btn" id="btnCheckDemo">连通性预检</button>
@@ -1908,34 +1926,12 @@
       </section>
       <!-- View 5: Multi-Pod Isolated Portfolio -->
       <section class="view" id="view-pods">
-        <div class="kpi-strip">
-          <div class="kpi-card">
-            <div class="kpi-label">运行中 / 已启用</div>
-            <div class="kpi-val" id="podsKpiCount">0 / 0</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">合计原始本金</div>
-            <div class="kpi-val" id="podsKpiCapital">0.00 U</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">实时账本权益</div>
-            <div class="kpi-val" id="podsKpiLedger">0.00 U</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">累计净盈亏 (收益率)</div>
-            <div class="kpi-val" id="podsKpiMode">--</div>
-          </div>
-        </div>
-
         <div class="panel" style="margin-bottom: 16px;">
           <div class="panel-header">
             <span class="panel-title">独立仓配置（写入本地 pods.json · 每仓独立本金与逐仓风控）</span>
             <div class="btn-row pods-header-actions" style="margin-top:0;">
-              <button class="btn" id="btnAddPod">+ 新建独立仓</button>
+              <button class="btn btn-primary" id="btnAddPod">+ 新建独立仓</button>
               <button class="btn" id="btnPodsBacktest">运行多仓逐仓回测</button>
-              <button class="btn" id="btnPodsCheck">多仓连通性预检</button>
-              <button class="btn btn-profit" id="btnPodsStart">全部启动</button>
-              <button class="btn btn-danger" id="btnPodsStop">全部停止</button>
             </div>
           </div>
 
@@ -2450,9 +2446,12 @@
       _logPodSel.addEventListener("change", () => refreshLogs().catch(() => {}));
     }
 
-    $("btnGotoPods").addEventListener("click", () => {
-      switchView("pods");
-    });
+    const _gotoPodsBtn = $("btnGotoPods");
+    if (_gotoPodsBtn) {
+      _gotoPodsBtn.addEventListener("click", () => {
+        switchView("pods");
+      });
+    }
 
     $("credBadge").addEventListener("click", () => {
       switchView("settings");
@@ -4083,9 +4082,9 @@
       const totalNetPnl = totalLiveEq - totalCap;
       const totalRetPct = totalCap > 0 ? (totalNetPnl / totalCap) * 100 : 0;
 
-      $("podsKpiCount").textContent = `${runningCnt} 运行 / ${enabledPods.length} 启用`;
-      $("podsKpiCapital").textContent = `${fmtNum(totalCap)} U`;
-      $("podsKpiLedger").textContent = `${fmtNum(totalLiveEq)} U`;
+      if ($("podsKpiCount")) $("podsKpiCount").textContent = `${runningCnt} 运行 / ${enabledPods.length} 启用`;
+      if ($("podsKpiCapital")) $("podsKpiCapital").textContent = `${fmtNum(totalCap)} U`;
+      if ($("podsKpiLedger")) $("podsKpiLedger").textContent = `${fmtNum(totalLiveEq)} U`;
       const pnlKpiEl = $("podsKpiMode");
       if (pnlKpiEl) {
         pnlKpiEl.className = `kpi-val ${clsSigned(totalNetPnl)}`;
@@ -4201,31 +4200,16 @@
                 </div>
               </div>
 
-              <div class="pod-kpi-grid">
-                <div class="pod-kpi-cell">
-                  <div class="pod-kpi-lbl">当前持仓 / 均价</div>
-                  <div class="pod-kpi-val">${sideTag}${entryHint}</div>
+              <div class="pod-mini-strip">
+                <div class="pod-mini-item">${sideTag}${entryHint}</div>
+                <div class="pod-mini-item tabular">
+                  <span class="muted">权益</span>
+                  <b>${fmtNum(eqNow)}U</b>
+                  <span class="${clsSigned(retPct)}" style="font-size:11px;">(${fmtNum(retPct, 2, true)}%)</span>
                 </div>
-                <div class="pod-kpi-cell">
-                  <div class="pod-kpi-lbl">实时权益 (收益率)</div>
-                  <div class="pod-kpi-val tabular">${fmtNum(eqNow)} U <span class="${clsSigned(retPct)}" style="font-size:11px;">(${fmtNum(retPct, 2, true)}%)</span></div>
-                </div>
-                <div class="pod-kpi-cell">
-                  <div class="pod-kpi-lbl">已实现 / 浮盈</div>
-                  <div class="pod-kpi-val tabular">
-                    <span class="${clsSigned(realizedNet)}">${fmtNum(realizedNet, 2, true)}</span>
-                    <span class="muted"> / </span>
-                    <span class="${clsSigned(unrealPnl)}">${fmtNum(unrealPnl, 2, true)} U</span>
-                  </div>
-                </div>
-                <div class="pod-kpi-cell">
-                  <div class="pod-kpi-lbl">成交流水</div>
-                  <div class="pod-kpi-val">
-                    <button type="button" class="pod-drill-btn" data-pod-drill="${p.pod_id}" title="查看该仓逐笔成交明细与权益曲线">
-                      <span>${fillCnt} 笔成交</span><span style="color:var(--accent);font-size:11px;">明细 ›</span>
-                    </button>
-                  </div>
-                </div>
+                <button type="button" class="pod-drill-btn" data-pod-drill="${p.pod_id}" title="查看该仓逐笔成交明细与权益曲线">
+                  <span>${fillCnt} 笔</span><span style="color:var(--accent);font-size:11px;">明细 ›</span>
+                </button>
               </div>
 
               <div class="pod-card-toolbar">
@@ -4716,56 +4700,62 @@
       }
     });
 
-    $("btnPodsCheck").addEventListener("click", async () => {
-      const dirtyIds = getDirtyPodIds();
-      if (dirtyIds.length) {
-        setPodsBanner("err", `存在未保存的仓位修改 (${dirtyIds.join(", ")})，请先逐仓保存或还原后再执行预检。`);
-        return;
-      }
-      const btn = $("btnPodsCheck");
-      btn.disabled = true;
-      btn.textContent = "预检中...";
-      try {
-        const res = await apiFetch("/api/pods/demo/check", { method: "POST" });
-        $("logTerminal").textContent = res.output || "(无输出)";
-        if (res.exit_code === 0) {
-          setPodsBanner("ok", "多仓逐仓连通性预检通过！完整输出已写入「模拟盘控制台」日志区。");
-        } else {
-          const lines = (res.output || "").trim().split(/\r?\n/).filter(Boolean);
-          setPodsBanner("err", `预检异常 (exit_code=${res.exit_code}): ${lines[lines.length - 1] || ""}`);
+    if ($("btnPodsCheck")) {
+      $("btnPodsCheck").addEventListener("click", async () => {
+        const dirtyIds = getDirtyPodIds();
+        if (dirtyIds.length) {
+          setPodsBanner("err", `存在未保存的仓位修改 (${dirtyIds.join(", ")})，请先逐仓保存或还原后再执行预检。`);
+          return;
         }
-      } catch (err) {
-        setPodsBanner("err", `预检请求失败: ${err.message}`);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "多仓连通性预检";
-      }
-    });
+        const btn = $("btnPodsCheck");
+        btn.disabled = true;
+        btn.textContent = "预检中...";
+        try {
+          const res = await apiFetch("/api/pods/demo/check", { method: "POST" });
+          $("logTerminal").textContent = res.output || "(无输出)";
+          if (res.exit_code === 0) {
+            setPodsBanner("ok", "多仓逐仓连通性预检通过！完整输出已写入「模拟盘控制台」日志区。");
+          } else {
+            const lines = (res.output || "").trim().split(/\r?\n/).filter(Boolean);
+            setPodsBanner("err", `预检异常 (exit_code=${res.exit_code}): ${lines[lines.length - 1] || ""}`);
+          }
+        } catch (err) {
+          setPodsBanner("err", `预检请求失败: ${err.message}`);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "多仓连通性预检";
+        }
+      });
+    }
 
-    $("btnPodsStart").addEventListener("click", async () => {
-      const dirtyIds = getDirtyPodIds();
-      if (dirtyIds.length) {
-        setPodsBanner("err", `存在未保存的仓位修改 (${dirtyIds.join(", ")})，请先逐仓保存或还原后再全部启动。`);
-        return;
-      }
-      try {
-        await apiFetch("/api/pods/start-all", { method: "POST" });
-        await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods({ preserveBudgetDraft: !$("btnSaveBudget").disabled })]);
-        setPodsBanner("ok", "已启动全部已启用的独立仓！可在「模拟盘控制台」实时查看持仓与事件。");
-      } catch (err) {
-        setPodsBanner("err", `全部启动失败: ${err.message}`);
-      }
-    });
+    if ($("btnPodsStart")) {
+      $("btnPodsStart").addEventListener("click", async () => {
+        const dirtyIds = getDirtyPodIds();
+        if (dirtyIds.length) {
+          setPodsBanner("err", `存在未保存的仓位修改 (${dirtyIds.join(", ")})，请先逐仓保存或还原后再全部启动。`);
+          return;
+        }
+        try {
+          await apiFetch("/api/pods/start-all", { method: "POST" });
+          await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods({ preserveBudgetDraft: !$("btnSaveBudget").disabled })]);
+          setPodsBanner("ok", "已启动全部已启用的独立仓！可在「模拟盘控制台」实时查看持仓与事件。");
+        } catch (err) {
+          setPodsBanner("err", `全部启动失败: ${err.message}`);
+        }
+      });
+    }
 
-    $("btnPodsStop").addEventListener("click", async () => {
-      try {
-        await apiFetch("/api/pods/stop-all", { method: "POST" });
-        await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods()]);
-        setPodsBanner("ok", "已停止全部运行中的独立仓。");
-      } catch (err) {
-        setPodsBanner("err", `全部停止失败: ${err.message}`);
-      }
-    });
+    if ($("btnPodsStop")) {
+      $("btnPodsStop").addEventListener("click", async () => {
+        try {
+          await apiFetch("/api/pods/stop-all", { method: "POST" });
+          await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods()]);
+          setPodsBanner("ok", "已停止全部运行中的独立仓。");
+        } catch (err) {
+          setPodsBanner("err", `全部停止失败: ${err.message}`);
+        }
+      });
+    }
 
     function startPollingLoop() {
       if (state.logTimer) return;
