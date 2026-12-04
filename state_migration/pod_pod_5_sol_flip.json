@@ -1,0 +1,16 @@
+{
+  "pod_5_sol_flip::SOL-USDT-SWAP.OKX": {
+    "pod_id": "pod_5_sol_flip",
+    "instrument_id": "SOL-USDT-SWAP.OKX",
+    "initial_capital_usdt": 100.0,
+    "realized_pnl_usdt": -4.411999999999988,
+    "total_fees_usdt": 0.29378741,
+    "virtual_qty": 0.0,
+    "entry_price": null,
+    "extreme_price": null,
+    "trades_count": 2,
+    "wins_count": 0,
+    "last_bar_ts_ns": 1796353200000000000,
+    "updated_at": "2026-12-04T03:14:55.861453+00:00"
+  }
+}

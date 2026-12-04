@@ -1,0 +1,16 @@
+{
+  "pod_2_eth::ETH-USDT-SWAP.OKX": {
+    "pod_id": "pod_2_eth",
+    "instrument_id": "ETH-USDT-SWAP.OKX",
+    "initial_capital_usdt": 100.0,
+    "realized_pnl_usdt": 0.0,
+    "total_fees_usdt": 0.0094563,
+    "virtual_qty": -0.12,
+    "entry_price": 1576.05,
+    "extreme_price": 1475.87,
+    "trades_count": 0,
+    "wins_count": 0,
+    "last_bar_ts_ns": 1796328000000000000,
+    "updated_at": "2026-12-03T23:59:56.631347+00:00"
+  }
+}
