@@ -47,6 +47,9 @@ from config_store import load_local_env
 from config_store import read_env_file
 from config_store import resolve_proxy_url
 from config_store import save_demo_credentials
+from fills_db import DEFAULT_FILLS_DB_PATH
+from fills_db import FillsDB
+from fills_db import backfill_fills_from_logs
 from pods_store import DEFAULT_PODS_PATH
 from pods_store import DEFAULT_STATE_DIR
 from pods_store import DEFAULT_STATE_PATH
@@ -70,6 +73,7 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 app = FastAPI(title="Quant Lab Workbench", version="0.1.0")
 load_local_env(override=False)
+FillsDB(ROOT_DIR / DEFAULT_FILLS_DB_PATH).init_db()
 
 AUTH_COOKIE_NAME = "quant_lab_session"
 AUTH_TTL_SECONDS = 7 * 24 * 3600
@@ -1252,6 +1256,39 @@ def _close_pod_sync(pod_id: str) -> dict[str, Any]:
                     st.wins_count += 1
                 store.save(st)
 
+                try:
+                    FillsDB(ROOT_DIR / DEFAULT_FILLS_DB_PATH).record_fill(
+                        {
+                            "ts_utc": datetime.now(timezone.utc).isoformat(),
+                            "ts_ns": time.time_ns(),
+                            "pod_id": pod_id,
+                            "pod_name": pod.name,
+                            "coin": coin,
+                            "instrument_id": nautilus_inst,
+                            "strategy_id": pod.strategy_id,
+                            "side": side.upper(),
+                            "action": "MANUAL_CLOSE",
+                            "reason": "工作台一键平仓",
+                            "order_type": "MARKET",
+                            "liquidity": "TAKER",
+                            "qty": float(exec_dec),
+                            "price": fill_px,
+                            "notional_usdt": float(exec_dec) * ct_val * fill_px,
+                            "fee_usdt": fee_usdt,
+                            "realized_pnl_usdt": realized,
+                            "net_pnl_usdt": realized - fee_usdt,
+                            "pos_before": v_qty,
+                            "pos_after": 0.0,
+                            "entry_price_after": None,
+                            "equity_after": st.equity_usdt(),
+                            "venue_order_id": ord_id,
+                            "trade_id": f"manual_{ord_id or int(time.time() * 1000)}",
+                            "source": "manual_close",
+                        }
+                    )
+                except Exception:
+                    pass
+
                 closed_positions.append(
                     {
                         "inst_id": inst_id,
@@ -1660,6 +1697,7 @@ async def api_desk_overview() -> dict[str, Any]:
     pod_tf_map = {p.pod_id: p.timeframe for p in cfg.pods}
     tickers = await asyncio.to_thread(_fetch_okx_swap_tickers, all_coins)
     balances, events, latest_bar_eval = _parse_console_telemetry(pod_tf_map)
+    fill_counts = FillsDB(ROOT_DIR / DEFAULT_FILLS_DB_PATH).count_by_pod()
 
     pod_rows: list[dict[str, Any]] = []
     total_initial = 0.0
@@ -1740,6 +1778,7 @@ async def api_desk_overview() -> dict[str, Any]:
                     "unrealized_usdt": round(unrealized, 2),
                     "trades": trades_cnt,
                     "win_rate_pct": round(wins_cnt / trades_cnt * 100.0, 1) if trades_cnt else None,
+                    "fill_count": int((fill_counts.get(p.pod_id) or {}).get("fill_count", 0)),
                     "latest_eval": bar_eval,
                 }
             )
@@ -1766,6 +1805,63 @@ async def api_desk_overview() -> dict[str, Any]:
         "tickers": tickers,
         "events": events,
     }
+
+
+@app.get("/api/desk/fills")
+def api_desk_fills(
+    pod_id: str | None = None,
+    category: str = "all",
+    limit: int = 80,
+    offset: int = 0,
+) -> dict[str, Any]:
+    cfg = load_pods_config(ROOT_DIR / DEFAULT_PODS_PATH, create_if_missing=True)
+    pod_meta_map = {
+        p.pod_id: {
+            "pod_id": p.pod_id,
+            "name": p.name,
+            "coin": p.coins[0] if p.coins else "",
+            "strategy_id": p.strategy_id,
+            "timeframe": p.timeframe,
+            "initial_capital_usdt": float(p.initial_capital_usdt),
+        }
+        for p in cfg.pods
+    }
+    clean_pod_id = pod_id.strip() if pod_id and pod_id.strip() else None
+    init_cap = (
+        pod_meta_map[clean_pod_id]["initial_capital_usdt"]
+        if clean_pod_id and clean_pod_id in pod_meta_map
+        else None
+    )
+    res = FillsDB(ROOT_DIR / DEFAULT_FILLS_DB_PATH).query_fills(
+        pod_id=clean_pod_id,
+        category=category.strip().lower() if category else "all",
+        limit=limit,
+        offset=offset,
+        initial_capital_usdt=init_cap,
+    )
+    for f in res.get("fills", []):
+        meta = pod_meta_map.get(f.get("pod_id", ""))
+        if meta:
+            if not f.get("pod_name"):
+                f["pod_name"] = meta["name"]
+            if not f.get("strategy_id"):
+                f["strategy_id"] = meta["strategy_id"]
+    return {
+        "ok": True,
+        **res,
+        "pods_meta": list(pod_meta_map.values()),
+    }
+
+
+@app.post("/api/desk/fills/backfill")
+def api_desk_fills_backfill() -> dict[str, Any]:
+    cfg = load_pods_config(ROOT_DIR / DEFAULT_PODS_PATH, create_if_missing=True)
+    stats = backfill_fills_from_logs(
+        LOGS_DIR,
+        cfg,
+        ROOT_DIR / DEFAULT_FILLS_DB_PATH,
+    )
+    return {"ok": True, **stats}
 
 
 def main() -> None:

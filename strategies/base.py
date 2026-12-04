@@ -6,7 +6,10 @@ from __future__ import annotations
 
 import math
 from datetime import date
+from datetime import datetime
+from datetime import timezone
 from decimal import Decimal
+from pathlib import Path
 
 import pandas as pd
 
@@ -24,6 +27,8 @@ from nautilus_trader.model.identifiers import InstrumentId
 from nautilus_trader.model.instruments import Instrument
 from nautilus_trader.trading.strategy import Strategy
 
+from fills_db import FillsDB
+from fills_db import classify_fill_action
 from pods_store import PodLedgerState
 from pods_store import PodStateStore
 
@@ -133,6 +138,14 @@ class BasePodStrategy(Strategy):
         if self._state_store is not None and self._ledger is not None:
             self._state_store.save(self._ledger)
 
+    def _fills_db_path(self) -> Path | None:
+        if self.config.pod_state_path:
+            return Path(self.config.pod_state_path).parent / "quant.db"
+        return None
+
+    def _resolve_fill_reason(self, event: OrderFilled, action: str) -> str:
+        return ""
+
     def _instrument_multiplier(self) -> float:
         if self.instrument is None:
             return 1.0
@@ -231,6 +244,8 @@ class BasePodStrategy(Strategy):
 
         st = self._ledger
         old_qty = st.virtual_qty
+        action = classify_fill_action(old_qty, signed_fill)
+        realized_val: float | None = None
         if abs(old_qty) <= 1e-12:
             st.virtual_qty = signed_fill
             st.entry_price = fill_px
@@ -245,6 +260,7 @@ class BasePodStrategy(Strategy):
             old_sign = 1.0 if old_qty > 0 else -1.0
             prev_px = st.entry_price if st.entry_price is not None else fill_px
             realized = old_sign * closed_abs * mult * (fill_px - prev_px)
+            realized_val = realized
             st.realized_pnl_usdt += realized
             new_qty = old_qty + signed_fill
             if abs(new_qty) <= 1e-12:
@@ -267,10 +283,53 @@ class BasePodStrategy(Strategy):
         st.total_fees_usdt += fee_usdt
         self._persist_ledger()
 
+        eq_after = st.equity_usdt(fill_px, mult)
+        db_path = self._fills_db_path()
+        if db_path is not None:
+            try:
+                ts_ns = int(getattr(event, "ts_event", 0) or 0)
+                if ts_ns > 0:
+                    ts_utc = datetime.fromtimestamp(ts_ns / 1_000_000_000.0, tz=timezone.utc).isoformat()
+                else:
+                    ts_utc = datetime.now(timezone.utc).isoformat()
+                inst_str = str(event.instrument_id)
+                coin = inst_str.split("-")[0] if "-" in inst_str else ""
+                net_pnl_val = (realized_val - fee_usdt) if realized_val is not None else None
+                FillsDB(db_path).record_fill(
+                    {
+                        "ts_utc": ts_utc,
+                        "ts_ns": ts_ns,
+                        "pod_id": self.config.pod_id,
+                        "coin": coin,
+                        "instrument_id": inst_str,
+                        "strategy_id": type(self).__name__,
+                        "side": event.order_side.name,
+                        "action": action,
+                        "reason": self._resolve_fill_reason(event, action),
+                        "order_type": event.order_type.name,
+                        "liquidity": event.liquidity_side.name,
+                        "qty": fill_qty,
+                        "price": fill_px,
+                        "notional_usdt": fill_qty * mult * fill_px,
+                        "fee_usdt": fee_usdt,
+                        "realized_pnl_usdt": realized_val,
+                        "net_pnl_usdt": net_pnl_val,
+                        "pos_before": old_qty,
+                        "pos_after": st.virtual_qty,
+                        "entry_price_after": st.entry_price,
+                        "equity_after": eq_after,
+                        "venue_order_id": str(event.venue_order_id),
+                        "trade_id": str(event.trade_id),
+                        "source": "live",
+                    }
+                )
+            except Exception as exc:
+                self.log.warning(f"{self.log_prefix} Failed to persist fill to SQLite: {exc}")
+
         if self.config.live_logging:
             self.log.info(
                 f"{self.log_prefix} Fill {event.order_side.name} qty={fill_qty} @ {fill_px:.4f} | "
-                f"pod_qty={st.virtual_qty:.4f} | pod_eq={st.equity_usdt(fill_px, mult):.2f} USDT"
+                f"pod_qty={st.virtual_qty:.4f} | pod_eq={eq_after:.2f} USDT"
             )
 
     def check_pod_daily_loss_limit(self, bar: Bar, mark_price: float) -> bool:

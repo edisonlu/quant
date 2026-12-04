@@ -75,6 +75,7 @@ class PerpTrendGrid(BasePodStrategy):
         self._lower_stop: float = 0.0
         self._upper_stop: float = 0.0
         self._cooldown_left: int = 0
+        self._last_reset_reason: str = ""
 
     def on_start(self) -> None:
         self.instrument = self.cache.instrument(self.config.instrument_id)
@@ -250,6 +251,7 @@ class PerpTrendGrid(BasePodStrategy):
         self._step_pct = step
         self._lower_stop = anchor_px / math.pow(1.0 + step, levels + 1.5)
         self._upper_stop = anchor_px * math.pow(1.0 + step, levels + 1.5)
+        self._last_reset_reason = ""
 
         placed = 0
         if er_val < self.config.er_pause_threshold:
@@ -266,6 +268,7 @@ class PerpTrendGrid(BasePodStrategy):
             )
 
     def _reset_grid(self, close_px: float, reason: str) -> None:
+        self._last_reset_reason = reason
         self.cancel_all_orders(self.config.instrument_id)
         if not self.pod_is_flat():
             self.close_pod_position(close_px)
@@ -277,6 +280,17 @@ class PerpTrendGrid(BasePodStrategy):
                 f"{self.log_prefix} Grid reset ({reason}) at close={close_px:.4f}, "
                 f"cooldown={self._cooldown_left} bars"
             )
+
+    def _resolve_fill_reason(self, event: OrderFilled, action: str) -> str:
+        coid_str = str(event.client_order_id)
+        for slot in self._slots:
+            if slot.entry_coid == coid_str:
+                return f"网格开仓 L{slot.idx}"
+            if slot.tp_coid == coid_str:
+                return f"网格止盈 L{slot.idx}"
+        if self._last_reset_reason and action.startswith(("CLOSE", "REDUCE", "FLIP")):
+            return f"网格重置({self._last_reset_reason})"
+        return ""
 
     def _clear_coid_refs(self, coid_str: str) -> None:
         for slot in self._slots:
