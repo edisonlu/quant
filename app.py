@@ -838,6 +838,7 @@ def _pods_snapshot() -> dict[str, Any]:
         },
         "warnings": detect_pod_conflicts(cfg, running_pod_ids=running_ids),
         "ledger": ledger,
+        "fill_counts": FillsDB(ROOT_DIR / DEFAULT_FILLS_DB_PATH).count_by_pod(),
         "proc_status": proc_st,
         "backtest_summary": _read_csv_records(OUTPUT_DIR / "pods_backtest_summary.csv"),
         "equity_2024": _read_equity_curves(OUTPUT_DIR / "pods_equity_2024.csv"),
@@ -1669,6 +1670,8 @@ def _parse_console_telemetry(
             _push_event("SIGNAL", "下单", msg, src)
         elif "OrderRejected(" in msg or "OrderDenied(" in msg or "OrderRejected:" in msg or "OrderDenied:" in msg:
             _push_event("ERROR", "拒单", msg, src)
+        elif "Cannot open NETTING position" in msg and "from reduce-only fill" in msg:
+            continue
         elif "Daily loss limit hit" in msg or lvl == "ERROR":
             _push_event("ERROR", "告警", msg, src)
         elif "Historical warmup finished" in msg:

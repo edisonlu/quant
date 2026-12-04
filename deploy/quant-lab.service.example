@@ -8,8 +8,7 @@ Type=simple
 User=__USER__
 WorkingDirectory=__REPO_DIR__
 Environment=PYTHONIOENCODING=utf-8
-Environment=QUANT_LAB_HOST=127.0.0.1
-Environment=QUANT_LAB_PORT=8001
+# Host, port, reload, and auth are configured via .env
 Environment=QUANT_LAB_RELOAD=0
 ExecStart=__REPO_DIR__/.venv/bin/python app.py
 Restart=always

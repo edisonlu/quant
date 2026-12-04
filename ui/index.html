@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Quant Lab · OKX 量化交易工作台</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230F172A'/%3E%3Cpath d='M12 44 L26 30 L36 37 L52 18' fill='none' stroke='%2310B981' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='52' cy='18' r='5' fill='%233B82F6'/%3E%3C/svg%3E" />
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
   <style>
     :root {
@@ -214,6 +215,8 @@
       font-weight: 600;
       border: 1px solid var(--border);
       background: var(--bg-canvas);
+      white-space: nowrap;
+      flex-shrink: 0;
     }
     .badge-demo {
       color: var(--warn);
@@ -503,34 +506,135 @@
     /* Multi-Pod Cards */
     .pod-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 14px;
+      align-items: start;
+    }
+    @media (max-width: 1359px) {
+      .pod-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 820px) {
+      .pod-grid { grid-template-columns: 1fr; }
     }
     .pod-card {
       background: var(--bg-elevated);
       border: 1px solid var(--border);
-      border-radius: 8px;
+      border-radius: 10px;
       padding: 14px 16px;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 11px;
       min-width: 0;
     }
-    .pod-card.disabled { opacity: 0.58; }
-    .pod-card.dirty { border-color: var(--warn); box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.25); }
-    .pod-card-head {
+    .pod-card.disabled { opacity: 0.60; }
+    .pod-card.dirty { border-color: var(--warn); box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.28); }
+    .pod-card-top {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding-bottom: 9px;
+      border-bottom: 1px solid var(--border);
+    }
+    .pod-card-title-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding-bottom: 8px;
-      border-bottom: 1px solid var(--border);
+      min-width: 0;
     }
-    .pod-card-head-actions {
+    .pod-card-title-left {
       display: flex;
-      gap: 6px;
       align-items: center;
-      flex-shrink: 0;
+      gap: 7px;
+      min-width: 0;
+      flex: 1;
+      cursor: pointer;
+    }
+    .pod-card-name-txt {
+      font-weight: 700;
+      font-size: 14px;
+      color: var(--ink-primary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .pod-card-sub {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      padding-left: 22px;
+      flex-wrap: wrap;
+    }
+    .pod-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .pod-kpi-cell {
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 9px;
+      min-width: 0;
+    }
+    .pod-kpi-lbl {
+      font-size: 11px;
+      color: var(--ink-muted);
+      margin-bottom: 2px;
+    }
+    .pod-kpi-val {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pod-card-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .pod-card-toolbar-btns {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    details.pod-params-drawer {
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      overflow: hidden;
+    }
+    details.pod-params-drawer > summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 7px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-body);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      user-select: none;
+    }
+    details.pod-params-drawer > summary::-webkit-details-marker { display: none; }
+    details.pod-params-drawer[open] > summary {
+      border-bottom: 1px solid var(--border);
+      background: rgba(59, 130, 246, 0.06);
+    }
+    .pod-params-drawer-body {
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
     }
     .pod-params-grid {
       grid-column: 1 / -1;
@@ -594,6 +698,8 @@
       border: 1px solid var(--border);
       color: var(--ink-muted);
       background: var(--bg-input);
+      white-space: nowrap;
+      flex-shrink: 0;
     }
     .pod-state-pill.running-flat {
       color: var(--profit);
@@ -1444,7 +1550,6 @@
           </div>
         </div>
 
-        <div class="warn-box" id="demoPodsWarn" style="margin-bottom: 12px;"></div>
         <div class="status-banner" id="demoActionBanner" style="margin-bottom: 12px;"></div>
 
         <div class="kpi-strip">
@@ -1570,6 +1675,11 @@
             </div>
           </div>
         </div>
+
+        <details class="raw-drawer" id="demoPodsWarn" style="display:none; margin-top:12px;">
+          <summary id="demoPodsWarnSummary" style="color:var(--warn);">运行提示（点击展开说明）</summary>
+          <div id="demoPodsWarnBody" style="padding:10px 14px; font-size:12.5px; line-height:1.6; color:var(--warn);"></div>
+        </details>
 
         <details class="raw-drawer" id="rawLogDrawer">
           <summary>原始引擎日志与预检输出（调试用，默认收起）</summary>
@@ -1800,7 +1910,7 @@
       <section class="view" id="view-pods">
         <div class="kpi-strip">
           <div class="kpi-card">
-            <div class="kpi-label">已启用独立仓</div>
+            <div class="kpi-label">运行中 / 已启用</div>
             <div class="kpi-val" id="podsKpiCount">0 / 0</div>
           </div>
           <div class="kpi-card">
@@ -1812,8 +1922,8 @@
             <div class="kpi-val" id="podsKpiLedger">0.00 U</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">保证金模式</div>
-            <div class="kpi-val" id="podsKpiMode">逐仓 ISOLATED</div>
+            <div class="kpi-label">累计净盈亏 (收益率)</div>
+            <div class="kpi-val" id="podsKpiMode">--</div>
           </div>
         </div>
 
@@ -1886,9 +1996,12 @@
             </div>
           </div>
 
-          <div class="warn-box" id="podsWarnBox" style="margin-bottom: 12px;"></div>
           <div class="status-banner" id="podsBanner" style="margin-bottom: 12px;"></div>
           <div class="pod-grid" id="podsCardGrid"></div>
+          <details class="raw-drawer" id="podsWarnBox" style="display:none; margin-top:12px;">
+            <summary id="podsWarnSummary" style="color:var(--warn);">运行提示（点击展开说明）</summary>
+            <div id="podsWarnBody" style="padding:10px 14px; font-size:12.5px; line-height:1.6; color:var(--warn);"></div>
+          </details>
         </div>
 
         <div class="panel" style="margin-bottom: 16px;">
@@ -2014,6 +2127,7 @@
       sensTrail: 2.5,
       backtestData: null,
       podsData: null,
+      lastOverview: null,
       strategies: [],
       customRun: null,
       activeTimeframes: ["4H"],
@@ -2206,7 +2320,8 @@
         window.scrollTo({ top: 0, behavior: "auto" });
       }
       if (view === "pods") {
-        renderPodsBacktestChartAndTable();
+        if (state.podsData) renderPodsView();
+        else renderPodsBacktestChartAndTable();
       }
       setTimeout(() => {
         Object.values(state.charts).forEach((ch) => ch && ch.resize());
@@ -2368,6 +2483,8 @@
 
     async function refreshDeskOverview() {
       const ov = await apiFetch("/api/desk/overview");
+      const hadOverview = Boolean(state.lastOverview);
+      state.lastOverview = ov;
       const sum = ov.summary || {};
 
       $("deskKpiEquity").textContent = `${fmtNum(sum.total_equity_usdt)} U`;
@@ -2385,13 +2502,23 @@
         : "待连接同步";
 
       const warnEl = $("demoPodsWarn");
+      const warnSum = $("demoPodsWarnSummary");
+      const warnBody = $("demoPodsWarnBody");
       const warns = ov.warnings || [];
-      if (warns.length) {
-        warnEl.className = "warn-box show";
-        warnEl.innerHTML = warns.map((w) => `<div>⚠ ${w}</div>`).join("");
-      } else {
-        warnEl.className = "warn-box";
-        warnEl.innerHTML = "";
+      if (warnEl && warnSum && warnBody) {
+        if (warns.length) {
+          warnEl.style.display = "block";
+          const key = warns.join("\n");
+          if (warnEl.dataset.warnKey !== key) {
+            warnEl.dataset.warnKey = key;
+            warnSum.textContent = `运行提示（${warns.length} 条，点击展开说明）`;
+            warnBody.innerHTML = warns.map((w) => `<div>⚠ ${escHtml(w)}</div>`).join("");
+          }
+        } else {
+          warnEl.style.display = "none";
+          warnEl.dataset.warnKey = "";
+          warnBody.innerHTML = "";
+        }
       }
 
       const pods = ov.pods || [];
@@ -2623,6 +2750,9 @@
 
       const nowStr = new Date().toTimeString().slice(0, 8);
       $("deskLastSync").textContent = `最近同步 ${nowStr}（每 3 秒自动刷新）`;
+      if (!hadOverview && state.podsData && state.activeView === "pods") {
+        renderPodsView();
+      }
     }
 
     const FILL_ACTION_META = {
@@ -3920,138 +4050,243 @@
       const pods = pd.config.pods || [];
       const enabledPods = pods.filter((p) => p.enabled);
       const ledger = pd.ledger || {};
+      const fillCountsMap = pd.fill_counts || {};
+      const ovPodsMap = {};
+      ((state.lastOverview && state.lastOverview.pods) || []).forEach((row) => {
+        if (row && row.pod_id) ovPodsMap[row.pod_id] = row;
+      });
 
       const totalBudget = Number((pd.config && pd.config.total_budget_usdt) || 1000);
       if ($("inTotalBudget") && !opts.preserveBudgetDraft) {
         $("inTotalBudget").value = totalBudget;
       }
 
+      const podsProc = (pd.proc_status && pd.proc_status.pods) || {};
+      const runningCnt = pods.filter((p) => Boolean(podsProc[p.pod_id] && podsProc[p.pod_id].running)).length;
       const totalCap = enabledPods.reduce((acc, p) => acc + Number(p.initial_capital_usdt || 0), 0);
-      let totalLedgerEq = 0;
+      let totalLiveEq = 0;
       enabledPods.forEach((p) => {
-        const entries = Object.values(ledger).filter((st) => st && st.pod_id === p.pod_id);
-        const podEq = entries.reduce(
+        const liveRow = ovPodsMap[p.pod_id];
+        if (liveRow && liveRow.equity_usdt !== undefined && liveRow.equity_usdt !== null) {
+          totalLiveEq += Number(liveRow.equity_usdt);
+          return;
+        }
+        const activeEntries = (p.coins || [])
+          .map((c) => ledger[`${p.pod_id}::${c}-USDT-SWAP.OKX`])
+          .filter(Boolean);
+        const podEq = activeEntries.reduce(
           (acc, st) => acc + Number(st.initial_capital_usdt || 0) + Number(st.realized_pnl_usdt || 0) - Number(st.total_fees_usdt || 0),
           0
         );
-        totalLedgerEq += entries.length ? podEq : Number(p.initial_capital_usdt || 0);
+        totalLiveEq += activeEntries.length ? podEq : Number(p.initial_capital_usdt || 0);
       });
+      const totalNetPnl = totalLiveEq - totalCap;
+      const totalRetPct = totalCap > 0 ? (totalNetPnl / totalCap) * 100 : 0;
 
-      $("podsKpiCount").textContent = `${enabledPods.length} / ${pods.length}`;
+      $("podsKpiCount").textContent = `${runningCnt} 运行 / ${enabledPods.length} 启用`;
       $("podsKpiCapital").textContent = `${fmtNum(totalCap)} U`;
-      $("podsKpiLedger").textContent = `${fmtNum(totalLedgerEq)} U`;
-      const modes = new Set(enabledPods.map((p) => p.margin_mode));
-      $("podsKpiMode").textContent = modes.has("isolated") ? "逐仓 ISOLATED" : "全仓 CROSS";
+      $("podsKpiLedger").textContent = `${fmtNum(totalLiveEq)} U`;
+      const pnlKpiEl = $("podsKpiMode");
+      if (pnlKpiEl) {
+        pnlKpiEl.className = `kpi-val ${clsSigned(totalNetPnl)}`;
+        pnlKpiEl.textContent = `${fmtNum(totalNetPnl, 2, true)} U (${fmtNum(totalRetPct, 2, true)}%)`;
+      }
 
       const warnBox = $("podsWarnBox");
+      const warnSum = $("podsWarnSummary");
+      const warnBody = $("podsWarnBody");
       const warns = pd.warnings || [];
-      if (warns.length) {
-        warnBox.className = "warn-box show";
-        warnBox.innerHTML = warns.map((w) => `<div>⚠ ${w}</div>`).join("");
-      } else {
-        warnBox.className = "warn-box";
-        warnBox.innerHTML = "";
+      if (warnBox && warnSum && warnBody) {
+        if (warns.length) {
+          warnBox.style.display = "block";
+          const wKey = warns.join("\n");
+          if (warnBox.dataset.warnKey !== wKey) {
+            warnBox.dataset.warnKey = wKey;
+            warnSum.textContent = `运行提示（${warns.length} 条，点击展开说明）`;
+            warnBody.innerHTML = warns.map((w) => `<div>⚠ ${escHtml(w)}</div>`).join("");
+          }
+        } else {
+          warnBox.style.display = "none";
+          warnBox.dataset.warnKey = "";
+          warnBody.innerHTML = "";
+        }
       }
 
       const stratOpts = (selectedId) =>
         (state.strategies || [])
           .map((s) => `<option value="${s.strategy_id}" ${s.strategy_id === selectedId ? "selected" : ""}>${s.name}</option>`)
           .join("");
+      const stratShortName = (sid) => {
+        const found = (state.strategies || []).find((s) => s.strategy_id === sid);
+        if (!found) return sid || "-";
+        return String(found.name || sid).replace(/\s*\(.*?\)\s*/g, "").trim();
+      };
 
-      const podsProc = (pd.proc_status && pd.proc_status.pods) || {};
       $("podsCardGrid").innerHTML = pods
         .map((p, idx) => {
           const params = p.params || {};
           const coinStr = (p.coins || []).join(",");
-          const entries = Object.values(ledger).filter((st) => st && st.pod_id === p.pod_id);
-          const openEntry = entries.find((st) => Math.abs(Number(st.virtual_qty || 0)) > 1e-9);
-          const hasOpenPos = Boolean(openEntry);
-          const vQty = openEntry ? Number(openEntry.virtual_qty || 0) : 0;
-          const trades = entries.reduce((acc, st) => acc + Number(st.trades_count || 0), 0);
-          const eqNow = entries.length
-            ? entries.reduce((acc, st) => acc + Number(st.initial_capital_usdt || 0) + Number(st.realized_pnl_usdt || 0) - Number(st.total_fees_usdt || 0), 0)
-            : Number(p.initial_capital_usdt || 0);
+          const activeEntries = (p.coins || [])
+            .map((c) => ledger[`${p.pod_id}::${c}-USDT-SWAP.OKX`])
+            .filter(Boolean);
+          const openEntry = activeEntries.find((st) => Math.abs(Number(st.virtual_qty || 0)) > 1e-9);
+          const liveRow = ovPodsMap[p.pod_id];
+
+          const vQty = liveRow ? Number(liveRow.virtual_qty || 0) : (openEntry ? Number(openEntry.virtual_qty || 0) : 0);
+          const hasOpenPos = Math.abs(vQty) > 1e-9;
+          const entryPx = liveRow && liveRow.entry_price !== undefined ? liveRow.entry_price : (openEntry ? openEntry.entry_price : null);
+          const eqNow = liveRow && liveRow.equity_usdt !== undefined
+            ? Number(liveRow.equity_usdt)
+            : (activeEntries.length
+                ? activeEntries.reduce((acc, st) => acc + Number(st.initial_capital_usdt || 0) + Number(st.realized_pnl_usdt || 0) - Number(st.total_fees_usdt || 0), 0)
+                : Number(p.initial_capital_usdt || 0));
+          const retPct = liveRow && liveRow.return_pct !== undefined
+            ? Number(liveRow.return_pct)
+            : (p.initial_capital_usdt > 0 ? ((eqNow / Number(p.initial_capital_usdt) - 1) * 100) : 0);
+          const realizedNet = liveRow && liveRow.realized_net_usdt !== undefined
+            ? Number(liveRow.realized_net_usdt)
+            : activeEntries.reduce((acc, st) => acc + Number(st.realized_pnl_usdt || 0) - Number(st.total_fees_usdt || 0), 0);
+          const unrealPnl = liveRow && liveRow.unrealized_usdt !== undefined ? Number(liveRow.unrealized_usdt) : 0;
+          const fcObj = fillCountsMap[p.pod_id];
+          const fillCnt = liveRow && liveRow.fill_count !== undefined
+            ? Number(liveRow.fill_count)
+            : (fcObj ? Number(fcObj.fill_count || 0) : activeEntries.reduce((acc, st) => acc + Number(st.trades_count || 0), 0));
 
           const isRunning = Boolean(podsProc[p.pod_id] && podsProc[p.pod_id].running);
           const lockTrading = isRunning && hasOpenPos;
           const lockTradingAttr = lockTrading ? `disabled title="持仓中不可修改交易参数，避免影响移动止损与保证金"` : "";
           const statePillHtml = isRunning
             ? (hasOpenPos
-                ? `<span class="pod-state-pill running-pos">持仓中 · 参数已锁</span>`
-                : `<span class="pod-state-pill running-flat">空仓运行 · 可改参重启</span>`)
+                ? `<span class="pod-state-pill running-pos">持仓中</span>`
+                : `<span class="pod-state-pill running-flat">空仓运行</span>`)
             : (!p.enabled ? `<span class="pod-state-pill">已停用</span>` : `<span class="pod-state-pill">已停止</span>`);
+
+          const sideTag = vQty > 1e-9
+            ? `<span class="side-pill side-long">多 +${Number(vQty.toFixed(4))}</span>`
+            : (vQty < -1e-9
+                ? `<span class="side-pill side-short">空 ${Number(vQty.toFixed(4))}</span>`
+                : `<span class="side-pill side-flat">空仓 FLAT</span>`);
+          const pxDigits = coinStr === "BTC" ? 1 : 2;
+          const entryHint = hasOpenPos && entryPx !== null && entryPx !== undefined
+            ? ` <span class="muted tabular" style="font-size:11px;">@${fmtNum(entryPx, pxDigits)}</span>`
+            : "";
 
           const runBtnHtml = isRunning
             ? `<button class="btn btn-danger btn-sm pod-card-ctl" data-pod-id="${p.pod_id}" data-pod-action="stop">停止</button>`
             : `<button class="btn btn-profit btn-sm pod-card-ctl" data-pod-id="${p.pod_id}" data-pod-action="start">启动</button>`;
           const closeCardBtnHtml = hasOpenPos
-            ? `<button class="btn btn-sm pod-card-ctl" data-pod-id="${p.pod_id}" data-pod-name="${p.name}" data-pod-qty="${vQty.toFixed(4)}" data-pod-action="close" style="background:rgba(245,158,11,.16);color:#fbbf24;border:1px solid rgba(245,158,11,.4);">平仓</button>`
+            ? `<button class="btn btn-sm pod-card-ctl" data-pod-id="${p.pod_id}" data-pod-name="${escHtml(p.name)}" data-pod-qty="${vQty.toFixed(4)}" data-pod-action="close" style="background:rgba(245,158,11,.16);color:#fbbf24;border:1px solid rgba(245,158,11,.4);">平仓</button>`
             : "";
+
+          const drawerOpenAttr = dirtyDrafts[p.pod_id] ? "open" : "";
+          const paramHintRight = lockTrading ? "持仓中仅可改名" : (isRunning ? "保存后自动重启" : "可调参");
 
           return `
             <div class="pod-card ${p.enabled ? "" : "disabled"}" data-pod-idx="${idx}" data-pod-id="${p.pod_id}" data-running="${isRunning ? "1" : "0"}" data-open-pos="${hasOpenPos ? "1" : "0"}">
-              <div class="pod-card-head">
-                <label class="check-item" style="font-weight:600;" ${isRunning ? 'title="运行中不可取消启用，请先停止"' : ""}>
-                  <input type="checkbox" class="pod-enabled" ${p.enabled ? "checked" : ""} ${isRunning ? 'disabled title="运行中不可取消启用，请先停止"' : ""} />
-                  <span class="dot ${isRunning ? "running" : ""}"></span>
-                  <span class="tabular">${p.pod_id}</span>
-                  ${statePillHtml}
-                  <span class="pod-state-pill dirty pod-dirty-badge" style="display:none;">未保存</span>
-                </label>
-                <div class="pod-card-head-actions">
-                  <span class="badge ${p.margin_mode === "isolated" ? "badge-demo" : ""}">${p.margin_mode === "isolated" ? "逐仓" : "全仓"} ${p.leverage}x</span>
+              <div class="pod-card-top">
+                <div class="pod-card-title-row">
+                  <label class="pod-card-title-left" ${isRunning ? 'title="运行中不可取消启用，请先停止"' : ""}>
+                    <input type="checkbox" class="pod-enabled" ${p.enabled ? "checked" : ""} ${isRunning ? 'disabled title="运行中不可取消启用，请先停止"' : ""} />
+                    <span class="dot ${isRunning ? "running" : ""}"></span>
+                    <span class="pod-card-name-txt" title="${escHtml(p.name)}">${escHtml(p.name)}</span>
+                  </label>
+                  <div style="display:flex; align-items:center; gap:5px; flex-shrink:0;">
+                    ${statePillHtml}
+                    <span class="pod-state-pill dirty pod-dirty-badge" style="display:none;">未保存</span>
+                  </div>
+                </div>
+                <div class="pod-card-sub tabular">
+                  <span>${escHtml(coinStr)}-SWAP · ${escHtml(p.timeframe)} · ${p.margin_mode === "isolated" ? "逐仓" : "全仓"} ${p.leverage}x · 本金 ${fmtNum(p.initial_capital_usdt, 0)}U</span>
+                  <span>${escHtml(stratShortName(p.strategy_id))} · ${escHtml(p.pod_id)}</span>
+                </div>
+              </div>
+
+              <div class="pod-kpi-grid">
+                <div class="pod-kpi-cell">
+                  <div class="pod-kpi-lbl">当前持仓 / 均价</div>
+                  <div class="pod-kpi-val">${sideTag}${entryHint}</div>
+                </div>
+                <div class="pod-kpi-cell">
+                  <div class="pod-kpi-lbl">实时权益 (收益率)</div>
+                  <div class="pod-kpi-val tabular">${fmtNum(eqNow)} U <span class="${clsSigned(retPct)}" style="font-size:11px;">(${fmtNum(retPct, 2, true)}%)</span></div>
+                </div>
+                <div class="pod-kpi-cell">
+                  <div class="pod-kpi-lbl">已实现 / 浮盈</div>
+                  <div class="pod-kpi-val tabular">
+                    <span class="${clsSigned(realizedNet)}">${fmtNum(realizedNet, 2, true)}</span>
+                    <span class="muted"> / </span>
+                    <span class="${clsSigned(unrealPnl)}">${fmtNum(unrealPnl, 2, true)} U</span>
+                  </div>
+                </div>
+                <div class="pod-kpi-cell">
+                  <div class="pod-kpi-lbl">成交流水</div>
+                  <div class="pod-kpi-val">
+                    <button type="button" class="pod-drill-btn" data-pod-drill="${p.pod_id}" title="查看该仓逐笔成交明细与权益曲线">
+                      <span>${fillCnt} 笔成交</span><span style="color:var(--accent);font-size:11px;">明细 ›</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="pod-card-toolbar">
+                <span class="pod-card-hint"></span>
+                <div class="pod-card-toolbar-btns">
                   ${runBtnHtml}
                   ${closeCardBtnHtml}
                   <button class="btn btn-danger btn-sm pod-del-btn" data-pod-id="${p.pod_id}" ${(isRunning || hasOpenPos) ? "disabled" : ""}>删除</button>
                 </div>
               </div>
-              <div class="form-grid">
-                <div class="field full">
-                  <label>仓位名称</label>
-                  <input type="text" class="pod-name" value="${p.name}" />
+
+              <details class="pod-params-drawer" ${drawerOpenAttr}>
+                <summary>
+                  <span>⚙ 调整仓位与策略参数</span>
+                  <span class="muted" style="font-size:11px; font-weight:400;">${paramHintRight}</span>
+                </summary>
+                <div class="pod-params-drawer-body">
+                  <div class="form-grid">
+                    <div class="field full">
+                      <label>仓位名称</label>
+                      <input type="text" class="pod-name" value="${escHtml(p.name)}" />
+                    </div>
+                    <div class="field">
+                      <label>原始本金 (USDT)</label>
+                      <input type="number" class="pod-capital" step="10" min="10" value="${p.initial_capital_usdt}" ${lockTradingAttr} />
+                    </div>
+                    <div class="field">
+                      <label>交易币种 (逗号分隔)</label>
+                      <input type="text" class="pod-coins" value="${escHtml(coinStr)}" ${lockTradingAttr} />
+                    </div>
+                    <div class="field full">
+                      <label>运行策略</label>
+                      <select class="pod-strategy" ${lockTradingAttr}>${stratOpts(p.strategy_id)}</select>
+                    </div>
+                    <div class="field">
+                      <label>周期</label>
+                      <select class="pod-tf" ${lockTradingAttr}>
+                        <option value="5M" ${p.timeframe === "5M" ? "selected" : ""}>5min</option>
+                        <option value="15M" ${p.timeframe === "15M" ? "selected" : ""}>15min</option>
+                        <option value="1H" ${p.timeframe === "1H" ? "selected" : ""}>1H</option>
+                        <option value="4H" ${p.timeframe === "4H" ? "selected" : ""}>4H</option>
+                        <option value="1D" ${p.timeframe === "1D" ? "selected" : ""}>1D</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label>逐仓杠杆 (x)</label>
+                      <input type="number" class="pod-lev" min="1" max="20" step="1" value="${p.leverage}" ${lockTradingAttr} />
+                    </div>
+                    <div class="pod-params-grid">
+                      ${renderStrategyParamFields(p.strategy_id || "perp_atr_trend", params, p.daily_loss_limit_pct ?? 0.03, lockTradingAttr)}
+                    </div>
+                  </div>
+                  <div class="pod-card-footer">
+                    <span class="muted" style="font-size:11.5px;">修改后点击保存即可生效</span>
+                    <div class="pod-card-footer-btns">
+                      <button class="btn btn-sm pod-reset-btn" disabled>还原</button>
+                      <button class="btn btn-primary btn-sm pod-save-btn" disabled>保存本仓</button>
+                    </div>
+                  </div>
                 </div>
-                <div class="field">
-                  <label>原始本金 (USDT)</label>
-                  <input type="number" class="pod-capital" step="10" min="10" value="${p.initial_capital_usdt}" ${lockTradingAttr} />
-                </div>
-                <div class="field">
-                  <label>交易币种 (逗号分隔)</label>
-                  <input type="text" class="pod-coins" value="${coinStr}" ${lockTradingAttr} />
-                </div>
-                <div class="field full">
-                  <label>运行策略</label>
-                  <select class="pod-strategy" ${lockTradingAttr}>${stratOpts(p.strategy_id)}</select>
-                </div>
-                <div class="field">
-                  <label>周期</label>
-                  <select class="pod-tf" ${lockTradingAttr}>
-                    <option value="5M" ${p.timeframe === "5M" ? "selected" : ""}>5min</option>
-                    <option value="15M" ${p.timeframe === "15M" ? "selected" : ""}>15min</option>
-                    <option value="1H" ${p.timeframe === "1H" ? "selected" : ""}>1H</option>
-                    <option value="4H" ${p.timeframe === "4H" ? "selected" : ""}>4H</option>
-                    <option value="1D" ${p.timeframe === "1D" ? "selected" : ""}>1D</option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label>逐仓杠杆 (x)</label>
-                  <input type="number" class="pod-lev" min="1" max="20" step="1" value="${p.leverage}" ${lockTradingAttr} />
-                </div>
-                <div class="pod-params-grid">
-                  ${renderStrategyParamFields(p.strategy_id || "perp_atr_trend", params, p.daily_loss_limit_pct ?? 0.03, lockTradingAttr)}
-                </div>
-              </div>
-              <div class="pod-ledger tabular">
-                <span>账本权益: <b class="${clsSigned(eqNow - p.initial_capital_usdt)}">${fmtNum(eqNow)} U</b></span>
-                <span>持仓: <b>${vQty === 0 ? "FLAT" : vQty.toFixed(4)}</b></span>
-                <span>累计平仓: <b>${trades}</b> 笔</span>
-              </div>
-              <div class="pod-card-footer">
-                <span class="pod-card-hint"></span>
-                <div class="pod-card-footer-btns">
-                  <button class="btn btn-sm pod-reset-btn" disabled>还原</button>
-                  <button class="btn btn-primary btn-sm pod-save-btn" disabled>保存本仓</button>
-                </div>
-              </div>
+              </details>
             </div>
           `;
         })
@@ -4259,6 +4494,10 @@
       };
       $("podsCardGrid").addEventListener("input", _onCardEdit);
       $("podsCardGrid").addEventListener("change", _onCardEdit);
+      $("podsCardGrid").addEventListener("click", (ev) => {
+        const drillBtn = ev.target.closest("[data-pod-drill]");
+        if (drillBtn) openPodFillsDrawer(drillBtn.dataset.podDrill).catch(() => {});
+      });
     }
 
     function collectPodsFromDom() {
