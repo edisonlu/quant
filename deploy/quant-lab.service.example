@@ -12,6 +12,7 @@ Environment=PYTHONIOENCODING=utf-8
 Environment=QUANT_LAB_RELOAD=0
 ExecStart=__REPO_DIR__/.venv/bin/python app.py
 Restart=always
+KillMode=process
 RestartSec=5
 StandardOutput=append:__REPO_DIR__/logs/workbench.log
 StandardError=append:__REPO_DIR__/logs/workbench.log

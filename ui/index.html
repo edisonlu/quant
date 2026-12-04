@@ -1767,6 +1767,8 @@
           </div>
         </div>
 
+        <div class="status-banner" id="btRunBanner" style="margin-bottom:12px;"></div>
+
         <div class="kpi-strip" id="btKpiStrip"></div>
 
         <div class="charts-2">
@@ -3203,13 +3205,21 @@
 
     $("btnRunBacktest").addEventListener("click", async () => {
       const btn = $("btnRunBacktest");
+      const banner = $("btRunBanner");
       const coins = Array.from(document.querySelectorAll(".bt-coin:checked")).map((el) => el.value);
       if (coins.length === 0) {
-        alert("请至少选择一个币种");
+        if (banner) {
+          banner.className = "status-banner show err";
+          banner.textContent = "请至少选择一个币种。";
+        }
         return;
       }
       btn.disabled = true;
-      btn.textContent = "回测计算中...";
+      btn.textContent = "检测数据 / 回测中...";
+      if (banner) {
+        banner.className = "status-banner show ok";
+        banner.textContent = "正在检测所需历史行情并运行回测（首次缺少数据时会自动下载，请稍候）...";
+      }
       try {
         const res = await apiFetch("/api/backtest/run", {
           method: "POST",
@@ -3226,8 +3236,17 @@
         });
         state.customRun = res;
         renderPortfolioView();
+        if (banner) {
+          const dlCnt = (res.downloaded_files && res.downloaded_files.length) || 0;
+          const dlHint = dlCnt > 0 ? `（已自动下载 ${dlCnt} 份缺失历史行情）` : "";
+          banner.className = "status-banner show ok";
+          banner.textContent = `自定义回测完成${dlHint}。`;
+        }
       } catch (err) {
-        alert(`回测运行失败: ${err.message}`);
+        if (banner) {
+          banner.className = "status-banner show err";
+          banner.textContent = `回测运行失败: ${err.message}`;
+        }
       } finally {
         btn.disabled = false;
         btn.textContent = "运行自定义回测";
@@ -3307,7 +3326,9 @@
       `).join("");
 
       // Charts
-      if (eqData && eqData.dates && eqData.dates.length > 0) {
+      const hasPresetDates = Boolean(eqData && eqData.dates && eqData.dates.length > 0);
+      const baseDates = hasPresetDates ? eqData.dates : (useCustom ? (state.customRun.dates || []) : []);
+      if (baseDates.length > 0) {
         const seriesLabels = {
           equal_weight_hold: "等权现货持有 (1x)",
           portfolio_btc_eth_sol_okx: "3币组合 (OKX)",
@@ -3327,43 +3348,45 @@
 
         const eqSeries = [];
         const ddSeries = [];
-        for (const [k, label] of Object.entries(seriesLabels)) {
-          const vals = eqData.series[k];
-          if (!vals) continue;
-          const isMain = k.startsWith("portfolio_");
-          eqSeries.push({
-            name: label,
-            type: "line",
-            showSymbol: false,
-            lineStyle: { width: isMain ? 2.4 : 1.5, type: k === "equal_weight_hold" ? "dashed" : "solid" },
-            itemStyle: { color: palette[k] },
-            data: vals,
-          });
-          if (isMain || k === "equal_weight_hold") {
-            let peak = -Infinity;
-            const dds = vals.map((v) => {
-              if (v === null) return null;
-              if (v > peak) peak = v;
-              return Number((((v / peak) - 1) * 100).toFixed(2));
-            });
-            ddSeries.push({
+        if (hasPresetDates) {
+          for (const [k, label] of Object.entries(seriesLabels)) {
+            const vals = eqData.series[k];
+            if (!vals) continue;
+            const isMain = k.startsWith("portfolio_");
+            eqSeries.push({
               name: label,
               type: "line",
               showSymbol: false,
-              lineStyle: { width: 1.6 },
+              lineStyle: { width: isMain ? 2.4 : 1.5, type: k === "equal_weight_hold" ? "dashed" : "solid" },
               itemStyle: { color: palette[k] },
-              data: dds,
+              data: vals,
             });
+            if (isMain || k === "equal_weight_hold") {
+              let peak = -Infinity;
+              const dds = vals.map((v) => {
+                if (v === null) return null;
+                if (v > peak) peak = v;
+                return Number((((v / peak) - 1) * 100).toFixed(2));
+              });
+              ddSeries.push({
+                name: label,
+                type: "line",
+                showSymbol: false,
+                lineStyle: { width: 1.6 },
+                itemStyle: { color: palette[k] },
+                data: dds,
+              });
+            }
           }
         }
 
         if (useCustom) {
           const customMap = {};
           state.customRun.dates.forEach((dt, i) => { customMap[dt] = state.customRun.equity[i]; });
-          const customVals = eqData.dates.map((dt) => customMap[dt] ?? null);
+          const customVals = baseDates.map((dt) => customMap[dt] ?? null);
           const customDdMap = {};
           state.customRun.dates.forEach((dt, i) => { customDdMap[dt] = state.customRun.drawdown[i]; });
-          const customDds = eqData.dates.map((dt) => customDdMap[dt] ?? null);
+          const customDds = baseDates.map((dt) => customDdMap[dt] ?? null);
 
           eqSeries.unshift({
             name: `★ ${state.customRun.metrics.strategy}`,
@@ -3392,7 +3415,7 @@
             tooltip: { trigger: "axis", confine: true, backgroundColor: ct.tooltipBg, borderColor: ct.tooltipBorder, textStyle: { color: ct.tooltipText, fontSize: 12 } },
             legend: { type: mobile ? "scroll" : "plain", top: 0, textStyle: { color: ct.axisLabel, fontSize: mobile ? 11 : 12 } },
             grid: { left: mobile ? 46 : 56, right: mobile ? 12 : 20, top: mobile ? 36 : 40, bottom: mobile ? 54 : 52 },
-            xAxis: { type: "category", data: eqData.dates, axisLabel: { color: ct.axisLabel, fontSize: mobile ? 10 : 12 }, axisLine: { lineStyle: { color: ct.axisLine } } },
+            xAxis: { type: "category", data: baseDates, axisLabel: { color: ct.axisLabel, fontSize: mobile ? 10 : 12 }, axisLine: { lineStyle: { color: ct.axisLine } } },
             yAxis: { type: "value", scale: true, axisLabel: { color: ct.axisLabel, fontSize: mobile ? 10 : 12 }, splitLine: { lineStyle: { color: ct.splitLine } } },
             dataZoom: [{ type: "inside" }, { type: "slider", height: 18, bottom: 8 }],
             series: eqSeries,
@@ -3406,7 +3429,7 @@
             tooltip: { trigger: "axis", confine: true, backgroundColor: ct.tooltipBg, borderColor: ct.tooltipBorder, textStyle: { color: ct.tooltipText, fontSize: 12 } },
             legend: { type: mobile ? "scroll" : "plain", top: 0, textStyle: { color: ct.axisLabel, fontSize: mobile ? 11 : 12 } },
             grid: { left: mobile ? 46 : 56, right: mobile ? 12 : 20, top: mobile ? 34 : 36, bottom: 28 },
-            xAxis: { type: "category", data: eqData.dates, axisLabel: { color: ct.axisLabel, fontSize: mobile ? 10 : 12 }, axisLine: { lineStyle: { color: ct.axisLine } } },
+            xAxis: { type: "category", data: baseDates, axisLabel: { color: ct.axisLabel, fontSize: mobile ? 10 : 12 }, axisLine: { lineStyle: { color: ct.axisLine } } },
             yAxis: { type: "value", axisLabel: { color: ct.axisLabel, fontSize: mobile ? 10 : 12, formatter: "{value}%" }, splitLine: { lineStyle: { color: ct.splitLine } } },
             series: ddSeries,
           }, true);
@@ -4682,16 +4705,18 @@
       }
       const btn = $("btnPodsBacktest");
       btn.disabled = true;
-      btn.textContent = "回测运行中...";
-      setPodsBanner("ok", "正在运行 2024 + 2026 多仓逐仓回测...");
+      btn.textContent = "检测数据 / 回测中...";
+      setPodsBanner("ok", "正在检测缺失历史数据并运行 2024 + 2026 多仓逐仓回测（首次缺少数据时会自动下载，请稍候）...");
       try {
         const res = await apiFetch("/api/pods/backtest", { method: "POST", body: JSON.stringify({ exchange: "okx" }) });
         state.podsData = res;
         renderPodsView({ preserveBudgetDraft: !$("btnSaveBudget").disabled });
+        const dlCnt = (res.downloaded_files && res.downloaded_files.length) || 0;
+        const dlHint = dlCnt > 0 ? `，已自动下载 ${dlCnt} 份历史行情` : "";
         const skippedNote = (res.skipped_pods && res.skipped_pods.length)
           ? `（已跳过分钟级仓位 ${res.skipped_pods.join("、")}，本地历史数据为 1H 粒度）`
           : "";
-        setPodsBanner("ok", `多仓逐仓回测完成${skippedNote}，下方收益率曲线与明细表已刷新。`);
+        setPodsBanner("ok", `多仓逐仓回测完成${dlHint}${skippedNote}，下方收益率曲线与明细表已刷新。`);
       } catch (err) {
         setPodsBanner("err", `多仓回测失败: ${err.message}`);
       } finally {

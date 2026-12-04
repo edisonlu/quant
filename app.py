@@ -61,6 +61,7 @@ from pods_store import load_pods_config
 from pods_store import pod_state_file
 from pods_store import read_all_pod_ledgers
 from pods_store import save_pods_config
+from scripts.download_perp_and_funding import ensure_backtest_data
 from strategies.registry import list_registered_strategies
 
 ROOT_DIR = Path(__file__).resolve().parent
@@ -729,6 +730,23 @@ def api_backtest_data() -> dict[str, Any]:
     }
 
 
+_BACKTEST_DATA_LOCK = threading.Lock()
+
+
+def _ensure_backtest_data_locked(coins: list[str], exchange: str, periods: list[str]) -> list[str]:
+    if not coins:
+        return []
+    proxy_url, _ = resolve_proxy_url()
+    with _BACKTEST_DATA_LOCK:
+        return ensure_backtest_data(
+            coins=coins,
+            exchange=exchange,
+            periods=periods,
+            data_dir=ROOT_DIR / "data",
+            proxy_url=proxy_url or None,
+        )
+
+
 @app.post("/api/backtest/run")
 async def api_backtest_run(payload: BacktestRunPayload) -> dict[str, Any]:
     coins = [c.strip().upper() for c in payload.coins if c.strip()]
@@ -736,6 +754,7 @@ async def api_backtest_run(payload: BacktestRunPayload) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="请至少选择一个币种")
 
     def _run_bt() -> dict[str, Any]:
+        downloaded = _ensure_backtest_data_locked(coins, payload.exchange, [payload.period])
         res = run_multi_coin_portfolio(
             name=f"Custom {'+'.join(coins)} ({payload.exchange.upper()})",
             coins=coins,
@@ -775,9 +794,15 @@ async def api_backtest_run(payload: BacktestRunPayload) -> dict[str, Any]:
             "dates": [ts.strftime("%Y-%m-%d") for ts in eq.index],
             "equity": [round(float(v), 2) for v in eq.values],
             "drawdown": [round(float(v), 2) for v in dd.values],
+            "downloaded_files": downloaded,
         }
 
-    return await asyncio.to_thread(_run_bt)
+    try:
+        return await asyncio.to_thread(_run_bt)
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail=f"自动下载历史行情失败: {exc}") from exc
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _pod_open_position_qty(pod_id: str) -> float:
@@ -996,14 +1021,24 @@ async def api_pods_backtest(payload: PodsBacktestPayload) -> dict[str, Any]:
             for p in cfg.enabled_pods()
             if p.timeframe.strip().upper() in ("5M", "5MIN", "15M", "15MIN")
         ]
+        bt_coins = [
+            c
+            for p in cfg.enabled_pods()
+            if p.timeframe.strip().upper() not in ("5M", "5MIN", "15M", "15MIN")
+            for c in p.coins
+        ]
+        downloaded = _ensure_backtest_data_locked(bt_coins, payload.exchange, ["2024", "2026"])
         run_all_pods_backtest(ROOT_DIR / DEFAULT_PODS_PATH, exchange=payload.exchange)
         snap = _pods_snapshot()
         snap["skipped_pods"] = skipped_pods
+        snap["downloaded_files"] = downloaded
         return snap
 
     try:
         return await asyncio.to_thread(_run)
-    except ValueError as exc:
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail=f"自动下载历史行情失败: {exc}") from exc
+    except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 

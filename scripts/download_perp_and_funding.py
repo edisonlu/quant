@@ -11,6 +11,7 @@ from datetime import datetime
 from datetime import timedelta
 from datetime import timezone
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import requests
@@ -457,6 +458,83 @@ def download_okx_funding(
         f"({combined['timestamp'].iloc[0]} -> {combined['timestamp'].iloc[-1]})"
     )
     return out_path
+
+
+def ensure_backtest_data(
+    coins: list[str],
+    exchange: str = "okx",
+    periods: list[str] | None = None,
+    data_dir: Path = Path("data"),
+    proxy_url: str | None = None,
+) -> list[str]:
+    """Ensure required 1h OHLCV & funding CSVs exist for the requested coins/exchange/periods."""
+    norm_coins = list(dict.fromkeys(c.strip().upper() for c in coins if c and c.strip()))
+    if not norm_coins:
+        return []
+    ex = exchange.strip().lower()
+    if ex not in ("okx", "binance"):
+        raise ValueError(f"Unsupported exchange: {exchange}")
+    req_periods = list(dict.fromkeys(str(p).strip() for p in (periods or ["2024", "2026"]) if str(p).strip()))
+
+    tasks: dict[Path, tuple[str, tuple[Any, ...]]] = {}
+    for coin in norm_coins:
+        bin_sym = f"{coin}USDT"
+        okx_sym = f"{coin}-USDT-SWAP"
+        for period in req_periods:
+            if period == "2024":
+                start_ym, end_ym = "2024-01", "2024-12"
+            elif period == "2026":
+                start_ym, end_ym = "2026-01", "2026-11"
+            else:
+                raise ValueError(f"Unsupported period: {period}")
+
+            if ex == "binance":
+                kp = data_dir / f"{bin_sym}-PERP-1h-{period}.csv"
+                fp = data_dir / f"{bin_sym}-funding-{period}.csv"
+                tasks.setdefault(kp, ("bin_kline", (bin_sym, start_ym, end_ym, kp)))
+                tasks.setdefault(fp, ("bin_fund", (bin_sym, start_ym, end_ym, fp)))
+            else:
+                kp = data_dir / f"OKX-{coin}-SWAP-1h-{period}.csv"
+                tasks.setdefault(kp, ("okx_kline", (okx_sym, start_ym, end_ym, kp)))
+                if period == "2024":
+                    fp = data_dir / f"{bin_sym}-funding-2024.csv"
+                    tasks.setdefault(fp, ("bin_fund", (bin_sym, "2024-01", "2024-12", fp)))
+                else:
+                    fp_bin = data_dir / f"{bin_sym}-funding-2026.csv"
+                    fp_okx = data_dir / f"OKX-{coin}-SWAP-funding.csv"
+                    tasks.setdefault(fp_bin, ("bin_fund", (bin_sym, "2026-01", "2026-11", fp_bin)))
+                    tasks.setdefault(fp_okx, ("okx_fund", (okx_sym, fp_okx)))
+
+    missing = [
+        (path, kind, args)
+        for path, (kind, args) in tasks.items()
+        if not path.exists() or path.stat().st_size == 0
+    ]
+    if not missing:
+        return []
+
+    raw_dir = data_dir / "raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    downloaded: list[str] = []
+    with requests.Session() as session:
+        session.headers.update({"User-Agent": "quant-lab/0.1"})
+        if proxy_url:
+            session.proxies = {"http": proxy_url, "https": proxy_url}
+        for path, kind, args in missing:
+            if kind == "bin_kline":
+                bin_sym, start_ym, end_ym, out_p = args
+                download_binance_perp_klines(session, bin_sym, "1h", start_ym, end_ym, out_p, raw_dir)
+            elif kind == "bin_fund":
+                bin_sym, start_ym, end_ym, out_p = args
+                download_binance_funding(session, bin_sym, start_ym, end_ym, out_p, raw_dir)
+            elif kind == "okx_kline":
+                okx_sym, start_ym, end_ym, out_p = args
+                download_okx_klines(session, okx_sym, start_ym, end_ym, out_p)
+            elif kind == "okx_fund":
+                okx_sym, out_p = args
+                download_okx_funding(session, okx_sym, out_p, raw_dir)
+            downloaded.append(path.name)
+    return downloaded
 
 
 def main() -> None:
