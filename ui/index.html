@@ -6,1492 +6,51 @@
   <title>Quant Lab · OKX 量化交易工作台</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230F172A'/%3E%3Cpath d='M12 44 L26 30 L36 37 L52 18' fill='none' stroke='%2310B981' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='52' cy='18' r='5' fill='%233B82F6'/%3E%3C/svg%3E" />
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <style>
-    :root {
-      --bg-canvas: #0F1419;
-      --bg-sidebar: #0C1116;
-      --bg-panel: #161D26;
-      --bg-elevated: #1C2530;
-      --bg-input: #0B1015;
-      --bg-thead: #11171E;
-      --bg-terminal: #080C10;
-      --border: #243040;
-      --border-strong: #324359;
-      --ink-primary: #E6EDF3;
-      --ink-body: #C9D5E3;
-      --ink-muted: #8B9BB0;
-      --accent: #3B82F6;
-      --accent-hover: #2563EB;
-      --profit: #10B981;
-      --loss: #EF4444;
-      --warn: #F59E0B;
-      --track-bg: #1E2937;
-      --hover-row: rgba(255, 255, 255, 0.02);
-      --btn-bg: #1C2530;
-      --btn-hover: #263342;
-      --font-sans: 'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
-      --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', monospace;
-    }
-
-    :root[data-theme="light"] {
-      --bg-canvas: #F3F6FA;
-      --bg-sidebar: #FFFFFF;
-      --bg-panel: #FFFFFF;
-      --bg-elevated: #F8FAFC;
-      --bg-input: #F1F5F9;
-      --bg-thead: #F1F5F9;
-      --bg-terminal: #F8FAFC;
-      --border: #DCE4EE;
-      --border-strong: #CBD5E1;
-      --ink-primary: #0F172A;
-      --ink-body: #334155;
-      --ink-muted: #52637A;
-      --accent: #2563EB;
-      --accent-hover: #1D4ED8;
-      --profit: #059669;
-      --loss: #DC2626;
-      --warn: #D97706;
-      --track-bg: #E2E8F0;
-      --hover-row: rgba(15, 23, 42, 0.03);
-      --btn-bg: #F1F5F9;
-      --btn-hover: #E2E8F0;
-    }
-
-    * { box-sizing: border-box; }
-    html, body {
-      margin: 0;
-      padding: 0;
-      background: var(--bg-canvas);
-      color: var(--ink-primary);
-      font-family: var(--font-sans);
-      font-size: 14px;
-      line-height: 1.5;
-      min-height: 100vh;
-      overflow-x: clip;
-    }
-
-    button, a, summary { touch-action: manipulation; }
-
-    .tabular { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-    .pos { color: var(--profit); }
-    .neg { color: var(--loss); }
-    .muted { color: var(--ink-muted); }
-
-    .layout {
-      display: grid;
-      grid-template-columns: 220px 1fr;
-      grid-template-rows: 56px 1fr;
-      min-height: 100vh;
-    }
-
-    .sidebar-backdrop { display: none; }
-    .icon-btn {
-      display: none;
-      align-items: center;
-      justify-content: center;
-      width: 34px;
-      height: 34px;
-      padding: 0;
-      border-radius: 6px;
-      border: 1px solid var(--border-strong);
-      background: var(--btn-bg);
-      color: var(--ink-primary);
-      font-size: 16px;
-      line-height: 1;
-      cursor: pointer;
-      flex-shrink: 0;
-    }
-    .icon-btn:hover { background: var(--btn-hover); }
-
-    /* Sidebar */
-    .sidebar {
-      grid-row: 1 / 3;
-      background: var(--bg-sidebar);
-      border-right: 1px solid var(--border);
-      display: flex;
-      flex-direction: column;
-      padding: 18px 12px;
-      gap: 20px;
-    }
-    .brand {
-      padding: 4px 10px 12px;
-      border-bottom: 1px solid var(--border);
-    }
-    .brand-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .brand-title {
-      font-size: 16px;
-      font-weight: 700;
-      letter-spacing: -0.01em;
-      color: var(--ink-primary);
-    }
-    .brand-sub {
-      font-size: 12px;
-      color: var(--ink-muted);
-      margin-top: 2px;
-    }
-    .drawer-mobile-meta {
-      display: none;
-    }
-    .nav-list {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .nav-btn {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      width: 100%;
-      text-align: left;
-      padding: 10px 12px;
-      border: 1px solid transparent;
-      border-radius: 6px;
-      background: transparent;
-      color: var(--ink-muted);
-      font-size: 13.5px;
-      font-weight: 500;
-      cursor: pointer;
-      transition: background 0.15s, color 0.15s, border-color 0.15s;
-    }
-    .nav-btn:hover {
-      background: var(--bg-panel);
-      color: var(--ink-primary);
-    }
-    .nav-btn.active {
-      background: rgba(59, 130, 246, 0.14);
-      color: var(--ink-primary);
-      border-color: rgba(59, 130, 246, 0.4);
-    }
-    .sidebar-foot {
-      margin-top: auto;
-      padding: 12px 10px 4px;
-      border-top: 1px solid var(--border);
-      font-size: 12px;
-      color: var(--ink-muted);
-    }
-
-    /* Topbar */
-    .topbar {
-      grid-column: 2;
-      background: var(--bg-panel);
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 0 24px;
-      gap: 16px;
-    }
-    .topbar-left {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      min-width: 0;
-    }
-    .topbar-title {
-      font-size: 15px;
-      font-weight: 600;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .topbar-badges {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      flex-wrap: wrap;
-    }
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      padding: 4px 10px;
-      border-radius: 4px;
-      font-size: 12px;
-      font-weight: 600;
-      border: 1px solid var(--border);
-      background: var(--bg-canvas);
-      white-space: nowrap;
-      flex-shrink: 0;
-    }
-    .badge-demo {
-      color: var(--warn);
-      border-color: rgba(245, 158, 11, 0.45);
-      background: rgba(245, 158, 11, 0.10);
-    }
-    .badge-ok {
-      color: var(--profit);
-      border-color: rgba(16, 185, 129, 0.45);
-      background: rgba(16, 185, 129, 0.10);
-    }
-    .badge-miss {
-      color: var(--loss);
-      border-color: rgba(239, 68, 68, 0.45);
-      background: rgba(239, 68, 68, 0.10);
-    }
-    .dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--ink-muted);
-    }
-    .dot.running {
-      background: var(--profit);
-      box-shadow: 0 0 8px rgba(16, 185, 129, 0.8);
-    }
-
-    /* Main content */
-    .main {
-      grid-column: 2;
-      padding: 20px 24px 32px;
-      overflow-y: auto;
-      min-width: 0;
-    }
-    .main, .panel, .desk-split > *, .grid-2 > * { min-width: 0; }
-    .view { display: none; }
-    .view.active { display: block; }
-
-    .grid-2 {
-      display: grid;
-      grid-template-columns: 420px 1fr;
-      gap: 18px;
-      align-items: start;
-    }
-    .stack { display: flex; flex-direction: column; gap: 16px; }
-
-    .panel {
-      background: var(--bg-panel);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 16px 18px;
-    }
-    .panel-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 14px;
-      padding-bottom: 10px;
-      border-bottom: 1px solid var(--border);
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-    .panel-title {
-      font-size: 14.5px;
-      font-weight: 600;
-    }
-
-    /* Forms */
-    .form-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px 12px;
-    }
-    .field { display: flex; flex-direction: column; gap: 5px; }
-    .field.full { grid-column: 1 / -1; }
-    label {
-      font-size: 12px;
-      color: var(--ink-muted);
-      font-weight: 500;
-    }
-    input[type="text"],
-    input[type="password"],
-    input[type="number"],
-    select {
-      width: 100%;
-      background: var(--bg-input);
-      border: 1px solid var(--border);
-      border-radius: 5px;
-      color: var(--ink-primary);
-      padding: 7px 10px;
-      font-size: 13px;
-      font-family: var(--font-mono);
-      outline: none;
-    }
-    input:focus, select:focus {
-      border-color: var(--accent);
-    }
-
-    .checks {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      flex-wrap: wrap;
-      padding: 4px 0;
-    }
-    .check-item {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 13px;
-      color: var(--ink-primary);
-      cursor: pointer;
-    }
-
-    /* Buttons */
-    .btn-row {
-      display: flex;
-      gap: 10px;
-      flex-wrap: wrap;
-      margin-top: 14px;
-    }
-    button.btn {
-      padding: 8px 14px;
-      border-radius: 5px;
-      border: 1px solid var(--border-strong);
-      background: var(--btn-bg);
-      color: var(--ink-primary);
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: background 0.15s, border-color 0.15s;
-    }
-    button.btn:hover:not(:disabled) { background: var(--btn-hover); }
-    button.btn:disabled { opacity: 0.5; cursor: not-allowed; }
-    button.btn-primary {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #fff;
-    }
-    button.btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
-    button.btn-profit {
-      background: rgba(16, 185, 129, 0.15);
-      border-color: rgba(16, 185, 129, 0.55);
-      color: var(--profit);
-    }
-    button.btn-profit:hover:not(:disabled) { background: rgba(16, 185, 129, 0.25); }
-    button.btn-danger {
-      background: rgba(239, 68, 68, 0.14);
-      border-color: rgba(239, 68, 68, 0.55);
-      color: var(--loss);
-    }
-    button.btn-danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.24); }
-    button.btn-sm { padding: 4px 10px; font-size: 11.5px; }
-
-    .status-banner {
-      margin-top: 10px;
-      padding: 8px 10px;
-      border-radius: 5px;
-      font-size: 12.5px;
-      background: var(--bg-input);
-      border: 1px solid var(--border);
-      display: none;
-    }
-    .status-banner.show { display: block; }
-    .status-banner.ok { border-color: rgba(16, 185, 129, 0.5); color: var(--profit); }
-    .status-banner.err { border-color: rgba(239, 68, 68, 0.5); color: var(--loss); }
-
-    /* Terminal log */
-    .terminal {
-      background: var(--bg-terminal);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 12px 14px;
-      font-family: var(--font-mono);
-      font-size: 12px;
-      line-height: 1.55;
-      color: var(--ink-body);
-      height: 540px;
-      overflow-y: auto;
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-
-    /* KPI Strip */
-    .kpi-strip {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
-      gap: 12px;
-      margin-bottom: 16px;
-    }
-    .kpi-card {
-      background: var(--bg-panel);
-      border: 1px solid var(--border);
-      border-radius: 7px;
-      padding: 12px 14px;
-    }
-    .kpi-label { font-size: 12px; color: var(--ink-muted); }
-    .kpi-val {
-      margin-top: 4px;
-      font-size: 19px;
-      font-weight: 700;
-      font-family: var(--font-mono);
-      font-variant-numeric: tabular-nums;
-    }
-
-    /* Filter bar */
-    .toolbar {
-      background: var(--bg-panel);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 12px 16px;
-      margin-bottom: 16px;
-      display: flex;
-      align-items: flex-end;
-      gap: 12px;
-      flex-wrap: wrap;
-    }
-    .toolbar .field { min-width: 105px; }
-
-    /* Charts */
-    .charts-2 {
-      display: grid;
-      grid-template-columns: 1fr;
-      gap: 16px;
-      margin-bottom: 16px;
-    }
-    .chart-box {
-      width: 100%;
-      height: 360px;
-    }
-    .chart-box.tall { height: 420px; }
-    .chart-box.small { height: 240px; }
-
-    /* Tables */
-    .table-wrap {
-      overflow-x: auto;
-      -webkit-overflow-scrolling: touch;
-      border: 1px solid var(--border);
-      border-radius: 6px;
-    }
-    .table-scroll-hint {
-      display: none;
-      font-size: 11.5px;
-      color: var(--ink-muted);
-      margin-bottom: 6px;
-      text-align: right;
-    }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 12px;
-    }
-    th, td {
-      padding: 7px 8px;
-      border-bottom: 1px solid var(--border);
-      text-align: right;
-      white-space: nowrap;
-    }
-    th:first-child, td:first-child { text-align: left; }
-    th {
-      background: var(--bg-thead);
-      color: var(--ink-muted);
-      font-weight: 600;
-    }
-    tr:hover td { background: var(--hover-row); }
-    td.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-
-    .seg-group {
-      display: inline-flex;
-      border: 1px solid var(--border);
-      border-radius: 5px;
-      overflow: hidden;
-    }
-    .seg-btn {
-      background: var(--bg-input);
-      border: none;
-      border-right: 1px solid var(--border);
-      color: var(--ink-muted);
-      padding: 6px 12px;
-      font-size: 12.5px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .seg-btn:last-child { border-right: none; }
-    .seg-btn.active { background: var(--accent); color: #fff; }
-
-    /* Multi-Pod Cards */
-    .pod-grid {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 14px;
-      align-items: start;
-    }
-    @media (max-width: 1359px) {
-      .pod-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    }
-    @media (max-width: 820px) {
-      .pod-grid { grid-template-columns: 1fr; }
-    }
-    .pod-card {
-      background: var(--bg-elevated);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 14px 16px;
-      display: flex;
-      flex-direction: column;
-      gap: 11px;
-      min-width: 0;
-    }
-    .pod-card.disabled { opacity: 0.60; }
-    .pod-card.dirty { border-color: var(--warn); box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.28); }
-    .pod-card-top {
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-      padding-bottom: 9px;
-      border-bottom: 1px solid var(--border);
-    }
-    .pod-card-title-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      min-width: 0;
-    }
-    .pod-card-title-left {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      min-width: 0;
-      flex: 1;
-      cursor: pointer;
-    }
-    .pod-card-name-txt {
-      font-weight: 700;
-      font-size: 14px;
-      color: var(--ink-primary);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .pod-card-sub {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      font-size: 11.5px;
-      color: var(--ink-muted);
-      padding-left: 22px;
-      flex-wrap: wrap;
-    }
-    .pod-mini-strip {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      flex-wrap: wrap;
-      background: var(--bg-input);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 7px 10px;
-      font-size: 12px;
-    }
-    .pod-mini-item {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      min-width: 0;
-    }
-    .pod-card-toolbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .pod-card-toolbar-btns {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex-wrap: wrap;
-    }
-    details.pod-params-drawer {
-      background: var(--bg-input);
-      border: 1px solid var(--border);
-      border-radius: 7px;
-      overflow: hidden;
-    }
-    details.pod-params-drawer > summary {
-      list-style: none;
-      cursor: pointer;
-      padding: 7px 10px;
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--ink-body);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      user-select: none;
-    }
-    details.pod-params-drawer > summary::-webkit-details-marker { display: none; }
-    details.pod-params-drawer[open] > summary {
-      border-bottom: 1px solid var(--border);
-      background: rgba(59, 130, 246, 0.06);
-    }
-    .pod-params-drawer-body {
-      padding: 10px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .pod-params-grid {
-      grid-column: 1 / -1;
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-    }
-    .pod-card-footer-btns {
-      display: flex;
-      gap: 6px;
-      flex-shrink: 0;
-    }
-    .budget-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-      flex-wrap: wrap;
-      background: var(--bg-input);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 10px 14px;
-      margin-bottom: 12px;
-    }
-    .budget-input-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .budget-input-row input[type="number"] {
-      width: 115px;
-    }
-    .budget-meter-wrap {
-      flex: 1;
-      min-width: 220px;
-    }
-    .budget-track {
-      height: 6px;
-      background: var(--track-bg);
-      border-radius: 4px;
-      overflow: hidden;
-    }
-    .new-pod-panel {
-      display: none;
-      background: var(--bg-elevated);
-      border: 1px solid var(--border-strong);
-      border-radius: 8px;
-      padding: 14px 16px;
-      margin-bottom: 12px;
-    }
-    .new-pod-grid {
-      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-    }
-    .pod-state-pill {
-      display: inline-block;
-      padding: 2px 7px;
-      border-radius: 4px;
-      font-size: 11px;
-      font-weight: 600;
-      border: 1px solid var(--border);
-      color: var(--ink-muted);
-      background: var(--bg-input);
-      white-space: nowrap;
-      flex-shrink: 0;
-    }
-    .pod-state-pill.running-flat {
-      color: var(--profit);
-      border-color: rgba(16, 185, 129, 0.35);
-      background: rgba(16, 185, 129, 0.10);
-    }
-    .pod-state-pill.running-pos {
-      color: var(--accent);
-      border-color: rgba(59, 130, 246, 0.40);
-      background: rgba(59, 130, 246, 0.12);
-    }
-    .pod-state-pill.dirty {
-      color: var(--warn);
-      border-color: rgba(245, 158, 11, 0.45);
-      background: rgba(245, 158, 11, 0.12);
-    }
-    .pod-card-footer {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding-top: 8px;
-      border-top: 1px solid var(--border);
-    }
-    .pod-card-hint {
-      font-size: 11.5px;
-      color: var(--ink-muted);
-      line-height: 1.4;
-      flex: 1;
-    }
-    .pod-card-hint.err { color: var(--loss); font-weight: 500; }
-    .pod-ledger {
-      display: flex;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 8px;
-      padding-top: 8px;
-      border-top: 1px solid var(--border);
-      font-size: 12px;
-      color: var(--ink-muted);
-    }
-    .warn-box {
-      background: rgba(245, 158, 11, 0.10);
-      border: 1px solid rgba(245, 158, 11, 0.45);
-      color: var(--warn);
-      border-radius: 6px;
-      padding: 10px 12px;
-      font-size: 12.5px;
-      line-height: 1.6;
-      display: none;
-    }
-    .warn-box.show { display: block; }
-
-    /* Trading Desk Layout */
-    .desk-cmdbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 14px;
-      flex-wrap: wrap;
-      background: var(--bg-panel);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 12px 16px;
-      margin-bottom: 14px;
-    }
-    .desk-cmd-left {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      flex-wrap: wrap;
-    }
-    .countdown-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 5px 11px;
-      border-radius: 5px;
-      background: var(--bg-input);
-      border: 1px solid var(--border);
-      font-size: 12.5px;
-      color: var(--ink-muted);
-    }
-    .countdown-pill b {
-      color: var(--ink-primary);
-      font-family: var(--font-mono);
-      font-variant-numeric: tabular-nums;
-    }
-    .desk-split {
-      display: grid;
-      grid-template-columns: 1.55fr 1fr;
-      gap: 16px;
-      margin-top: 16px;
-      align-items: start;
-    }
-    .side-pill {
-      display: inline-block;
-      padding: 2px 7px;
-      border-radius: 4px;
-      font-size: 11px;
-      font-weight: 700;
-      font-family: var(--font-mono);
-    }
-    .side-long { background: rgba(16, 185, 129, 0.16); color: var(--profit); border: 1px solid rgba(16, 185, 129, 0.4); }
-    .side-short { background: rgba(239, 68, 68, 0.16); color: var(--loss); border: 1px solid rgba(239, 68, 68, 0.4); }
-    .side-flat { background: rgba(139, 155, 176, 0.12); color: var(--ink-muted); border: 1px solid var(--border); }
-
-    .event-list {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      max-height: 360px;
-      overflow-y: auto;
-      padding-right: 4px;
-    }
-    .event-row {
-      display: grid;
-      grid-template-columns: 94px 58px 1fr;
-      gap: 10px;
-      align-items: start;
-      padding: 8px 10px;
-      background: var(--bg-input);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      font-size: 12.5px;
-    }
-    .event-tag {
-      text-align: center;
-      padding: 2px 6px;
-      border-radius: 4px;
-      font-size: 11px;
-      font-weight: 600;
-      background: rgba(59, 130, 246, 0.14);
-      color: var(--accent);
-    }
-    .event-tag.FILL { background: rgba(16, 185, 129, 0.18); color: var(--profit); }
-    .event-tag.SIGNAL { background: rgba(59, 130, 246, 0.22); color: var(--accent); }
-    .event-tag.WARN { background: rgba(245, 158, 11, 0.18); color: var(--warn); }
-    .event-tag.ERROR { background: rgba(239, 68, 68, 0.2); color: var(--loss); }
-
-    .ticker-stack {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .ticker-card {
-      background: var(--bg-input);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 11px 13px;
-    }
-    .range-track {
-      position: relative;
-      height: 5px;
-      background: var(--track-bg);
-      border-radius: 3px;
-      margin: 8px 0 5px;
-    }
-    .range-dot {
-      position: absolute;
-      top: -3px;
-      width: 11px;
-      height: 11px;
-      border-radius: 50%;
-      background: var(--accent);
-      border: 2px solid var(--bg-panel);
-      transform: translateX(-50%);
-    }
-    details.raw-drawer {
-      margin-top: 16px;
-      background: var(--bg-panel);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px 14px;
-    }
-    details.raw-drawer summary {
-      cursor: pointer;
-      color: var(--ink-muted);
-      font-size: 12.5px;
-      font-weight: 600;
-      user-select: none;
-    }
-    details.raw-drawer .terminal {
-      height: 260px;
-      margin-top: 10px;
-    }
-    .raw-log-controls {
-      display: flex;
-      gap: 8px;
-      justify-content: space-between;
-      align-items: center;
-      margin-top: 8px;
-      flex-wrap: wrap;
-    }
-    .raw-log-select-wrap {
-      display: flex;
-      gap: 8px;
-      align-items: center;
-    }
-    .log-pod-select {
-      width: 220px;
-      padding: 4px 8px;
-      font-size: 12px;
-    }
-
-    /* Mobile Pod Blotter Cards */
-    #deskPositionsMobile { display: none; }
-    .desk-pod-cards {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .desk-pod-card {
-      background: var(--bg-input);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .desk-pod-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      gap: 8px;
-      padding-bottom: 8px;
-      border-bottom: 1px solid var(--border);
-    }
-    .desk-pod-title {
-      font-weight: 600;
-      font-size: 13.5px;
-      color: var(--ink-primary);
-    }
-    .desk-pod-sub {
-      font-size: 11px;
-      color: var(--ink-muted);
-      margin-top: 2px;
-    }
-    .desk-pod-status-col {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-end;
-      gap: 4px;
-      flex-shrink: 0;
-    }
-    .desk-pod-metrics {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px 10px;
-    }
-    .desk-metric {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      min-width: 0;
-    }
-    .desk-metric-label {
-      font-size: 11px;
-      color: var(--ink-muted);
-    }
-    .desk-metric-val {
-      font-size: 12.5px;
-      font-weight: 600;
-      word-break: break-word;
-    }
-    .desk-pod-signal {
-      background: var(--bg-panel);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 7px 9px;
-      font-size: 11.5px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .desk-pod-actions {
-      display: flex;
-      gap: 8px;
-      align-items: center;
-      flex-wrap: wrap;
-    }
-    .desk-pod-actions .pod-ctl-btn {
-      flex: 1;
-      min-width: 90px;
-    }
-
-    /* Mobile Bottom Tabbar */
-    .mobile-tabbar {
-      display: none;
-    }
-    .mobile-tab-btn {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 3px;
-      padding: 4px 2px;
-      border: none;
-      background: transparent;
-      color: var(--ink-muted);
-      font-size: 11px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .mobile-tab-btn svg {
-      width: 19px;
-      height: 19px;
-      stroke: currentColor;
-      fill: none;
-      stroke-width: 1.8;
-      stroke-linecap: round;
-      stroke-linejoin: round;
-    }
-    .mobile-tab-btn.active {
-      color: var(--accent);
-    }
-
-    .settings-panel { max-width: 560px; }
-
-    @media (max-width: 1024px) {
-      .layout {
-        display: block;
-        min-height: 100vh;
-      }
-      .topbar {
-        position: sticky;
-        top: 0;
-        z-index: 40;
-        min-height: 52px;
-        padding: 8px 14px;
-      }
-      #btnMenuToggle, #btnMenuClose { display: inline-flex; }
-      .sidebar {
-        position: fixed;
-        top: 0;
-        left: 0;
-        bottom: 0;
-        width: 268px;
-        max-width: 82vw;
-        z-index: 60;
-        transform: translateX(-100%);
-        transition: transform 0.22s ease;
-        overflow-y: auto;
-        border-right: 1px solid var(--border);
-        padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
-      }
-      body.drawer-open { overflow: hidden; }
-      body.drawer-open .sidebar {
-        transform: translateX(0);
-        box-shadow: 8px 0 30px rgba(0, 0, 0, 0.45);
-      }
-      .sidebar-backdrop {
-        display: block;
-        position: fixed;
-        inset: 0;
-        z-index: 55;
-        background: rgba(0, 0, 0, 0.5);
-        opacity: 0;
-        pointer-events: none;
-        transition: opacity 0.2s ease;
-      }
-      body.drawer-open .sidebar-backdrop {
-        opacity: 1;
-        pointer-events: auto;
-      }
-      .main { padding: 16px 16px 28px; }
-      .desk-split { grid-template-columns: 1fr; }
-      .grid-2 { grid-template-columns: 1fr; }
-    }
-
-    @media (max-width: 768px) {
-      .desktop-only-badge { display: none !important; }
-      .drawer-mobile-meta {
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-        padding: 12px 10px 0;
-        border-top: 1px solid var(--border);
-      }
-      .topbar { padding: 8px 12px; gap: 8px; }
-      .topbar-title { font-size: 14px; }
-      .topbar-badges { gap: 6px; flex-wrap: nowrap; flex-shrink: 0; }
-      .topbar-badges .badge {
-        padding: 3px 7px;
-        font-size: 11px;
-        max-width: 118px;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-      #credBadge.badge-ok { display: none; }
-      .desk-pod-card { padding: 10px 11px; gap: 8px; }
-      .desk-pod-actions { display: flex; gap: 6px; flex-wrap: nowrap; }
-      .desk-pod-actions .btn,
-      .desk-pod-actions .pod-ctl-btn {
-        flex: 1;
-        min-width: 0;
-        white-space: nowrap;
-        padding: 6px 8px;
-      }
-      .ticker-card { padding: 9px 11px; }
-      .main {
-        padding: 12px 12px calc(76px + env(safe-area-inset-bottom, 0px));
-      }
-      .panel { padding: 12px; }
-      .panel-header { margin-bottom: 10px; padding-bottom: 8px; }
-      .panel-title { font-size: 13.5px; }
-
-      input[type="text"],
-      input[type="password"],
-      input[type="number"],
-      select {
-        font-size: 16px;
-        min-height: 40px;
-      }
-      button.btn { min-height: 38px; padding: 8px 12px; }
-      button.btn-sm { min-height: 32px; padding: 5px 10px; font-size: 12px; }
-
-      .mobile-tabbar {
-        display: grid;
-        grid-template-columns: repeat(4, 1fr);
-        position: fixed;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        z-index: 45;
-        background: var(--bg-panel);
-        border-top: 1px solid var(--border);
-        padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
-      }
-
-      /* View 1: Trading Desk */
-      .desk-cmdbar { padding: 10px 12px; gap: 10px; }
-      .desk-cmd-left { width: 100%; gap: 8px; }
-      .countdown-pill { width: 100%; justify-content: space-between; flex-wrap: wrap; }
-      .desk-cmd-actions {
-        width: 100%;
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 8px;
-      }
-      .desk-cmd-actions .btn { padding: 7px 6px; font-size: 12.5px; }
-
-      .kpi-strip {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 8px;
-        margin-bottom: 12px;
-      }
-      .kpi-card { padding: 10px 11px; }
-      .kpi-val { font-size: 15.5px; line-height: 1.25; word-break: break-word; }
-
-      #deskPositionsTableWrap { display: none; }
-      #deskPositionsMobile { display: flex; }
-
-      .event-row {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 6px 8px;
-      }
-      .event-row > div:last-child { flex: 1 0 100%; }
-
-      details.raw-drawer .terminal { height: 220px; font-size: 11px; }
-
-      /* View 2 & Analytical Tables */
-      .toolbar {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 10px;
-        padding: 12px;
-      }
-      .toolbar .field { min-width: 0; }
-      .toolbar .toolbar-wide { grid-column: 1 / -1; }
-      #btnRunBacktest { width: 100%; }
-
-      .chart-box { height: 270px; }
-      .chart-box.tall { height: 310px; }
-      .chart-box.small { height: 210px; }
-
-      .table-scroll-hint { display: block; }
-      .table-sticky-col th:first-child,
-      .table-sticky-col td:first-child {
-        position: sticky;
-        left: 0;
-        z-index: 2;
-      }
-      .table-sticky-col th:first-child {
-        background: var(--bg-thead);
-        z-index: 3;
-      }
-      .table-sticky-col td:first-child {
-        background: var(--bg-panel);
-        box-shadow: 2px 0 6px rgba(0, 0, 0, 0.14);
-      }
-
-      /* View 5: Pods */
-      .pods-header-actions {
-        width: 100%;
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 8px;
-      }
-
-      /* View 6: Settings */
-      .settings-panel { max-width: 100%; }
-      #btnSaveCreds { width: 100%; }
-    }
-
-    @media (max-width: 640px) {
-      .raw-log-select-wrap { width: 100%; flex-wrap: wrap; }
-      .log-pod-select { width: 100%; }
-      .budget-bar { padding: 10px 12px; gap: 10px; }
-      .budget-input-row { width: 100%; }
-      .budget-input-row input[type="number"] { flex: 1; min-width: 90px; }
-      .budget-meter-wrap { min-width: 0; width: 100%; }
-      .pod-card { padding: 12px; }
-      .pod-card-toolbar { gap: 8px; }
-      .pod-card-toolbar-btns { margin-left: auto; }
-      .pod-params-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-      .pod-card-footer { flex-direction: column; align-items: stretch; gap: 8px; }
-      .pod-card-footer-btns { justify-content: flex-end; }
-      .new-pod-grid { grid-template-columns: 1fr; }
-      .new-pod-actions .btn { flex: 1; }
-    }
-
-    /* Auth Gate Overlay */
-    .auth-overlay {
-      position: fixed;
-      inset: 0;
-      z-index: 999;
-      background: var(--bg-canvas);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 16px;
-    }
-    .auth-overlay.show { display: flex; }
-    .auth-card {
-      width: 100%;
-      max-width: 380px;
-      background: var(--bg-panel);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 24px 22px;
-      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
-    }
-    .auth-logout-btn {
-      display: none;
-      width: 100%;
-      margin-top: 10px;
-    }
-
-    /* Trade Blotter & Pod Fill Drawer */
-    .fill-filter-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      flex-wrap: wrap;
-      padding: 10px 14px;
-      border-bottom: 1px solid var(--border);
-      background: var(--bg-elevated);
-    }
-    .filter-pills {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex-wrap: wrap;
-    }
-    .filter-pill {
-      appearance: none;
-      border: 1px solid var(--border);
-      background: var(--bg-input);
-      color: var(--ink-body);
-      border-radius: 999px;
-      padding: 4px 11px;
-      font-size: 12px;
-      cursor: pointer;
-      transition: all 0.15s ease;
-    }
-    .filter-pill:hover {
-      border-color: var(--border-strong);
-      color: var(--ink-primary);
-    }
-    .filter-pill.active {
-      background: rgba(59, 130, 246, 0.18);
-      border-color: var(--accent);
-      color: var(--accent);
-      font-weight: 600;
-    }
-    .fill-kpi-strip {
-      display: flex;
-      align-items: center;
-      gap: 18px;
-      flex-wrap: wrap;
-      padding: 10px 14px;
-      border-bottom: 1px solid var(--border);
-      font-size: 12.5px;
-      background: var(--bg-panel);
-    }
-    .fill-kpi-item {
-      display: inline-flex;
-      align-items: baseline;
-      gap: 6px;
-    }
-    .fill-kpi-item .muted { font-size: 11.5px; }
-    .fill-action-pill {
-      display: inline-block;
-      padding: 2px 7px;
-      border-radius: 4px;
-      font-size: 11px;
-      font-weight: 600;
-      white-space: nowrap;
-    }
-    .fill-act-open { background: rgba(59, 130, 246, 0.16); color: var(--accent); border: 1px solid rgba(59, 130, 246, 0.35); }
-    .fill-act-add { background: rgba(99, 102, 241, 0.16); color: #818cf8; border: 1px solid rgba(99, 102, 241, 0.35); }
-    .fill-act-reduce { background: rgba(16, 185, 129, 0.15); color: var(--profit); border: 1px solid rgba(16, 185, 129, 0.35); }
-    .fill-act-close { background: rgba(16, 185, 129, 0.22); color: var(--profit); border: 1px solid rgba(16, 185, 129, 0.45); }
-    .fill-act-flip { background: rgba(245, 158, 11, 0.18); color: var(--warn); border: 1px solid rgba(245, 158, 11, 0.4); }
-    .fill-act-manual { background: rgba(239, 68, 68, 0.16); color: var(--loss); border: 1px solid rgba(239, 68, 68, 0.38); }
-    .liq-badge {
-      display: inline-block;
-      padding: 1px 5px;
-      border-radius: 3px;
-      font-size: 10.5px;
-      font-family: var(--font-mono);
-      font-weight: 600;
-    }
-    .liq-maker { background: rgba(16, 185, 129, 0.14); color: var(--profit); }
-    .liq-taker { background: rgba(245, 158, 11, 0.14); color: var(--warn); }
-    .fill-mobile-cards {
-      display: none;
-      flex-direction: column;
-      gap: 10px;
-      padding: 10px 12px;
-    }
-    .fill-mobile-card {
-      background: var(--bg-input);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    .pod-drill-btn {
-      background: transparent;
-      border: 1px dashed var(--border-strong);
-      color: var(--ink-primary);
-      border-radius: 5px;
-      padding: 2px 8px;
-      font-size: 12px;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      transition: all 0.15s ease;
-    }
-    .pod-drill-btn:hover {
-      border-color: var(--accent);
-      color: var(--accent);
-      background: rgba(59, 130, 246, 0.08);
-    }
-
-    /* Slide-over Pod Fills Drawer */
-    .drawer-backdrop {
-      position: fixed;
-      inset: 0;
-      z-index: 950;
-      background: rgba(5, 8, 13, 0.62);
-      backdrop-filter: blur(2px);
-      display: none;
-    }
-    .drawer-backdrop.show { display: block; }
-    .drawer-panel {
-      position: fixed;
-      top: 0;
-      right: 0;
-      bottom: 0;
-      z-index: 960;
-      width: 580px;
-      max-width: 94vw;
-      background: var(--bg-panel);
-      border-left: 1px solid var(--border-strong);
-      box-shadow: -12px 0 36px rgba(0, 0, 0, 0.45);
-      display: flex;
-      flex-direction: column;
-      transform: translateX(100%);
-      transition: transform 0.22s ease;
-    }
-    .drawer-panel.open { transform: translateX(0); }
-    .drawer-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 14px 18px;
-      border-bottom: 1px solid var(--border);
-      background: var(--bg-elevated);
-    }
-    .drawer-body {
-      flex: 1;
-      overflow-y: auto;
-      padding: 14px 18px 24px;
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-    }
-    .drawer-kpis {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 8px;
-    }
-    .drawer-kpi {
-      background: var(--bg-input);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 8px 10px;
-    }
-    .drawer-kpi-label { font-size: 11px; color: var(--ink-muted); }
-    .drawer-kpi-val { font-size: 14px; font-weight: 700; margin-top: 2px; }
-    .drawer-chart-box {
-      background: var(--bg-input);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px 12px;
-    }
-    .drawer-fill-list {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .drawer-fill-item {
-      background: var(--bg-input);
-      border: 1px solid var(--border);
-      border-radius: 7px;
-      padding: 9px 11px;
-      font-size: 12.5px;
-    }
-
-    @media (max-width: 768px) {
-      #deskFillsTableWrap { display: none; }
-      #deskFillsMobile { display: flex; }
-      .fill-filter-bar { padding: 10px 12px; gap: 8px; }
-      .filter-pills {
-        flex-wrap: nowrap;
-        overflow-x: auto;
-        max-width: 100%;
-        padding-bottom: 2px;
-        -webkit-overflow-scrolling: touch;
-        scrollbar-width: none;
-      }
-      .filter-pills::-webkit-scrollbar { display: none; }
-      .filter-pill { flex: 0 0 auto; min-height: 30px; }
-      .fill-kpi-strip {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 8px 12px;
-        padding: 10px 12px;
-      }
-      .fill-kpi-item {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 2px;
-      }
-      .drawer-panel { width: 100vw; max-width: 100vw; }
-      .drawer-header { padding: 12px 14px; }
-      .drawer-header > div:first-child { min-width: 0; flex: 1; }
-      #drawerPodTitle {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-      .drawer-body { padding: 12px 14px calc(24px + env(safe-area-inset-bottom, 0px)); }
-      .drawer-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    }
-  </style>
+  <link rel="stylesheet" href="/static/css/app.css?v=2" />
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
     <div class="auth-card">
-      <div style="margin-bottom:16px; padding-bottom:12px; border-bottom:1px solid var(--border);">
+      <div style="margin-bottom:14px; padding-bottom:10px; border-bottom:1px solid var(--border);">
         <div class="brand-title" style="font-size:18px;">Quant Lab</div>
-        <div class="brand-sub">云端安全访问 · 请输入管理员账号密码</div>
+        <div class="brand-sub">多用户独立量化工作台 · 个人密钥与仓位隔离</div>
       </div>
+      <div class="seg-group auth-mode-seg" id="authModeSeg">
+        <button class="seg-btn active" type="button" data-auth-mode="login">账号登录</button>
+        <button class="seg-btn" type="button" data-auth-mode="register">注册新账号</button>
+      </div>
+      <div class="status-banner" id="authInfoBanner" style="margin-top:0; margin-bottom:10px;"></div>
       <form id="authLoginForm" class="stack" style="gap:12px;">
         <div class="field">
-          <label for="authUser">管理员账号</label>
-          <input type="text" id="authUser" value="admin" autocomplete="username" required />
+          <label for="authUser">用户名</label>
+          <input type="text" id="authUser" placeholder="输入用户名" autocomplete="username" required />
         </div>
         <div class="field">
-          <label for="authPass">访问密码</label>
-          <input type="password" id="authPass" placeholder="输入 .env 中设置的访问密码" autocomplete="current-password" required />
+          <label for="authPass">登录密码</label>
+          <input type="password" id="authPass" placeholder="输入登录密码" autocomplete="current-password" required />
         </div>
         <div class="status-banner err" id="authError" style="margin-top:0;"></div>
         <button class="btn btn-primary" id="btnAuthLogin" type="submit" style="width:100%;">登录工作台</button>
+      </form>
+      <form id="authRegisterForm" class="stack" style="gap:12px; display:none;">
+        <div class="field">
+          <label for="regUser">用户名 (3~32位字母、数字、_ 或 -)</label>
+          <input type="text" id="regUser" placeholder="例如 trader01" autocomplete="username" required />
+        </div>
+        <div class="field">
+          <label for="regDisplayName">昵称（可选）</label>
+          <input type="text" id="regDisplayName" placeholder="展示名称，留空默认使用用户名" autocomplete="nickname" />
+        </div>
+        <div class="field">
+          <label for="regPass">登录密码 (至少6位)</label>
+          <input type="password" id="regPass" placeholder="设置登录密码" autocomplete="new-password" required />
+        </div>
+        <div class="field">
+          <label for="regPassConfirm">确认密码</label>
+          <input type="password" id="regPassConfirm" placeholder="再次输入密码" autocomplete="new-password" required />
+        </div>
+        <div class="status-banner err" id="regError" style="margin-top:0;"></div>
+        <button class="btn btn-primary" id="btnAuthRegister" type="submit" style="width:100%;">注册并登录</button>
       </form>
     </div>
   </div>
@@ -1508,6 +67,7 @@
       <nav class="nav-list">
         <button class="nav-btn active" data-view="demo">模拟盘控制台</button>
         <button class="nav-btn" data-view="pods">独立仓管理 (Multi-Pod)</button>
+        <button class="nav-btn" data-view="strategies">策略工坊 (新增策略)</button>
         <button class="nav-btn" data-view="portfolio">多币种组合回测</button>
         <button class="nav-btn" data-view="sensitivity">参数敏感性检验</button>
         <button class="nav-btn" data-view="compare">策略 A vs B 对比</button>
@@ -1525,7 +85,11 @@
         <span class="badge badge-demo" style="justify-content:center;">OKX 模拟盘模式 (DEMO)</span>
       </div>
       <div class="sidebar-foot">
-        <div>本机离线密钥存储在 <span class="tabular">.env</span></div>
+        <div id="sidebarUserBox" style="display:none; margin-bottom:6px;">
+          <span>账号 </span><strong id="sidebarUserLabel">-</strong>
+          <span class="user-pill" id="sidebarRoleBadge" style="margin-left:4px;">用户</span>
+        </div>
+        <div>多用户隔离 · 密钥与独立仓按账号生效</div>
         <div style="margin-top:4px;">服务地址 <span class="tabular" id="sidebarHostLabel">127.0.0.1:8001</span></div>
         <button class="btn btn-sm auth-logout-btn" id="btnLogout" type="button">退出登录</button>
       </div>
@@ -2041,35 +605,402 @@
         </div>
       </section>
 
+      <!-- View 5B: Strategy Workshop -->
+      <section class="view" id="view-strategies">
+        <div class="workshop-grid">
+          <div class="panel">
+            <div class="panel-header">
+              <span class="panel-title">我的自定义策略</span>
+              <div style="display:flex; align-items:center; gap:6px;">
+                <span class="muted tabular" id="customStratCount">0 个</span>
+                <button class="btn btn-sm" id="btnRefreshCustomStrats" type="button">刷新</button>
+              </div>
+            </div>
+            <div id="customStratList" class="stack" style="gap:10px;"></div>
+          </div>
+
+          <div class="panel" id="stratBuilderPanel">
+            <div class="panel-header">
+              <span class="panel-title" id="sbHeaderTitle">新建自定义策略</span>
+              <button class="btn btn-sm" id="btnSbNew" type="button">清空新建</button>
+            </div>
+
+            <div class="field" style="margin-bottom:10px;">
+              <label>策略引擎类型</label>
+              <div class="seg-group" id="sbEngineSeg" style="width:100%; display:grid; grid-template-columns:1fr 1fr;">
+                <button class="seg-btn active" type="button" data-sb-engine="custom_tpsl">信号 + 分批止盈止损</button>
+                <button class="seg-btn" type="button" data-sb-engine="custom_grid">自定义网格策略</button>
+              </div>
+            </div>
+
+            <div class="form-grid">
+              <div class="field">
+                <label for="sbName">策略名称</label>
+                <input type="text" id="sbName" placeholder="例如：BTC 双均线分批止盈" />
+              </div>
+              <div class="field">
+                <label for="sbTimeframe">默认周期</label>
+                <select id="sbTimeframe">
+                  <option value="15M">15min（仅实盘/模拟盘）</option>
+                  <option value="1H" selected>1H</option>
+                  <option value="4H">4H</option>
+                  <option value="1D">1D</option>
+                </select>
+              </div>
+              <div class="field full">
+                <label for="sbDesc">策略备注（可选）</label>
+                <input type="text" id="sbDesc" placeholder="记录策略思路或适用行情" />
+              </div>
+            </div>
+
+            <!-- Engine 1: Custom Signal + Partial TP / SL -->
+            <div id="sbTpslFields">
+              <div class="sb-section">
+                <div class="sb-section-head">
+                  <span>1. 入场条件（默认 1 个，支持最多 3 个“且/AND”叠加）</span>
+                  <button class="btn btn-sm" id="btnSbAddCond" type="button">+ 添加辅助条件</button>
+                </div>
+                <div class="form-grid" style="margin-bottom:10px;">
+                  <div class="field">
+                    <label for="sbDirection">允许交易方向</label>
+                    <select id="sbDirection">
+                      <option value="both" selected>多空双向</option>
+                      <option value="long_only">仅做多</option>
+                      <option value="short_only">仅做空</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="sbAtrPeriod">ATR 计算周期</label>
+                    <input type="number" id="sbAtrPeriod" min="5" max="100" value="14" />
+                  </div>
+                </div>
+                <div id="sbCondList"></div>
+              </div>
+
+              <div class="sb-section">
+                <div class="sb-section-head">
+                  <span>2. 止损与分批止盈设置</span>
+                </div>
+                <div class="form-grid">
+                  <div class="field">
+                    <label for="sbSlMode">止损方式</label>
+                    <select id="sbSlMode">
+                      <option value="atr" selected>ATR 倍数止损</option>
+                      <option value="price_pct">固定价格跌幅 (%)</option>
+                      <option value="roi_pct">保证金 ROI 止损 (%)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="sbSlValue" id="sbSlValueLabel">止损倍数 (×ATR)</label>
+                    <input type="number" id="sbSlValue" step="0.1" min="0.2" max="95" value="2.0" />
+                  </div>
+                  <div class="field full">
+                    <label for="sbTpMode">止盈方式</label>
+                    <select id="sbTpMode">
+                      <option value="rr" selected>分批止盈 · 按盈亏比 (R 倍数)</option>
+                      <option value="price_pct">分批止盈 · 按价格涨跌幅 (%)</option>
+                      <option value="roi_pct">分批止盈 · 按保证金 ROI (%)</option>
+                      <option value="atr_trail">ATR 移动止盈（整体跟随趋势）</option>
+                      <option value="bb_mid">回归布林中轨全部止盈</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div id="sbTpTiersBox" style="margin-top:10px;">
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px;">
+                    <span style="font-size:12px; font-weight:600;" id="sbTpTierTitle">分批止盈档位（最多 3 档）</span>
+                    <button class="btn btn-sm" id="btnSbAddTier" type="button">+ 添加止盈档位</button>
+                  </div>
+                  <div id="sbTpTierList"></div>
+                  <div class="muted" id="sbTierSummary" style="font-size:11.5px;"></div>
+                  <div class="checks" style="margin-top:8px;">
+                    <label class="check-item"><input type="checkbox" id="sbBreakevenTp1" checked /> TP1 触发后移损至保本价</label>
+                    <label class="check-item"><input type="checkbox" id="sbTrailAfterTp1" /> 剩余仓位启用 ATR 移动止盈</label>
+                  </div>
+                </div>
+
+                <div class="form-grid" id="sbTrailMultWrap" style="margin-top:8px;">
+                  <div class="field">
+                    <label for="sbTrailMult">移动止盈 ATR 倍数</label>
+                    <input type="number" id="sbTrailMult" step="0.1" min="0.5" max="15" value="2.5" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="sb-section">
+                <div class="sb-section-head">
+                  <span>3. 仓位风控与离场辅助</span>
+                </div>
+                <div class="form-grid">
+                  <div class="field">
+                    <label for="sbSizingMode">下单仓位计算方式</label>
+                    <select id="sbSizingMode">
+                      <option value="risk_pct" selected>按止损距离反推单笔风险 %</option>
+                      <option value="margin_pct">固定保证金占比 %</option>
+                    </select>
+                  </div>
+                  <div class="field" id="sbRiskWrap">
+                    <label for="sbRiskPct">单笔止损风险占比 (0.012=1.2%)</label>
+                    <input type="number" id="sbRiskPct" step="0.002" min="0.001" max="0.15" value="0.012" />
+                  </div>
+                  <div class="field" id="sbMarginWrap" style="display:none;">
+                    <label for="sbMarginFrac">固定保证金占比 (0.30=30%)</label>
+                    <input type="number" id="sbMarginFrac" step="0.05" min="0.05" max="1" value="0.30" />
+                  </div>
+                  <div class="field">
+                    <label for="sbMaxLev">名义杠杆上限 (x)</label>
+                    <input type="number" id="sbMaxLev" step="0.1" min="0.2" max="20" value="1.5" />
+                  </div>
+                  <div class="field">
+                    <label for="sbCooldown">平仓后冷却 K 线数</label>
+                    <input type="number" id="sbCooldown" min="0" max="100" value="1" />
+                  </div>
+                  <div class="field">
+                    <label for="sbMaxHold">最大持仓 K 线数 (0=不限)</label>
+                    <input type="number" id="sbMaxHold" min="0" max="500" value="0" />
+                  </div>
+                  <div class="field" style="justify-content:flex-end;">
+                    <label class="check-item"><input type="checkbox" id="sbReverseSig" /> 反向信号直接平仓</label>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Engine 2: Custom Grid -->
+            <div id="sbGridFields" style="display:none;">
+              <div class="sb-section">
+                <div class="sb-section-head">
+                  <span>网格结构与间距设置</span>
+                </div>
+                <div class="form-grid">
+                  <div class="field">
+                    <label for="sbGridDir">网格方向模式</label>
+                    <select id="sbGridDir">
+                      <option value="ema_auto" selected>顺 EMA 自动切换多/空</option>
+                      <option value="long_only">固定仅做多网格</option>
+                      <option value="short_only">固定仅做空网格</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="sbGridStepMode">格距计算模式</label>
+                    <select id="sbGridStepMode">
+                      <option value="atr" selected>动态 ATR 等比格距</option>
+                      <option value="fixed">固定百分比等比格距</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="sbGridLevels">网格层数 (2~20)</label>
+                    <input type="number" id="sbGridLevels" min="2" max="20" value="5" />
+                  </div>
+                  <div class="field">
+                    <label for="sbGridMaxLev">满网名义杠杆上限 (x)</label>
+                    <input type="number" id="sbGridMaxLev" step="0.1" min="0.2" max="20" value="1.5" />
+                  </div>
+                  <div class="field sb-grid-atr-only">
+                    <label for="sbGridAtrMult">ATR 格距倍数</label>
+                    <input type="number" id="sbGridAtrMult" step="0.1" min="0.2" max="6" value="1.2" />
+                  </div>
+                  <div class="field sb-grid-atr-only">
+                    <label for="sbGridStepMin">最小单格间距 (0.012=1.2%)</label>
+                    <input type="number" id="sbGridStepMin" step="0.002" min="0.002" max="0.2" value="0.012" />
+                  </div>
+                  <div class="field sb-grid-atr-only">
+                    <label for="sbGridStepMax">最大单格间距 (0.035=3.5%)</label>
+                    <input type="number" id="sbGridStepMax" step="0.005" min="0.005" max="0.5" value="0.035" />
+                  </div>
+                  <div class="field" id="sbGridFixedWrap" style="display:none;">
+                    <label for="sbGridFixedStep">固定每格间距 (0.015=1.5%)</label>
+                    <input type="number" id="sbGridFixedStep" step="0.001" min="0.003" max="0.2" value="0.015" />
+                  </div>
+                  <div class="field">
+                    <label for="sbGridEmaPeriod">趋势均线 EMA 周期</label>
+                    <input type="number" id="sbGridEmaPeriod" min="10" max="400" value="200" />
+                  </div>
+                  <div class="field">
+                    <label for="sbGridAtrPeriod">ATR 周期</label>
+                    <input type="number" id="sbGridAtrPeriod" min="5" max="100" value="24" />
+                  </div>
+                  <div class="field">
+                    <label for="sbGridErPeriod">ER 效率比周期</label>
+                    <input type="number" id="sbGridErPeriod" min="5" max="100" value="24" />
+                  </div>
+                  <div class="field">
+                    <label for="sbGridErPause">ER 暂停阈值 (1.0=关闭暂停)</label>
+                    <input type="number" id="sbGridErPause" step="0.05" min="0.05" max="1" value="0.35" />
+                  </div>
+                  <div class="field">
+                    <label for="sbGridStopExtra">破位止损外延格数</label>
+                    <input type="number" id="sbGridStopExtra" step="0.5" min="0.5" max="6" value="1.5" />
+                  </div>
+                  <div class="field">
+                    <label for="sbGridCooldown">重置冷却 K 线数</label>
+                    <input type="number" id="sbGridCooldown" min="0" max="100" value="4" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Preview Backtest & Save Controls -->
+            <div class="sb-section">
+              <div class="sb-section-head">
+                <span>4. 保存前试跑回测 &amp; 保存策略</span>
+              </div>
+              <div class="form-grid">
+                <div class="field">
+                  <label for="sbBtCoin">试跑币种</label>
+                  <select id="sbBtCoin">
+                    <option value="BTC" selected>BTC</option>
+                    <option value="ETH">ETH</option>
+                    <option value="SOL">SOL</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="sbBtPeriod">回测区间</label>
+                  <select id="sbBtPeriod">
+                    <option value="2026" selected>2026 年初至今</option>
+                    <option value="2024">2024 牛市</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="sbBtCap">模拟本金 (USDT)</label>
+                  <input type="number" id="sbBtCap" min="10" step="10" value="100" />
+                </div>
+                <div class="field">
+                  <label for="sbBtLev">逐仓杠杆 (x)</label>
+                  <input type="number" id="sbBtLev" min="1" max="20" value="3" />
+                </div>
+              </div>
+              <div class="btn-row" style="margin-top:12px;">
+                <button class="btn" id="btnSbBacktest" type="button">试跑历史回测</button>
+                <button class="btn btn-primary" id="btnSbSave" type="button">保存策略</button>
+              </div>
+              <div class="status-banner" id="sbBanner"></div>
+            </div>
+
+            <div id="sbBtResultBox" style="display:none; margin-top:12px;">
+              <div class="kpi-strip" id="sbBtKpis" style="margin-bottom:10px;"></div>
+              <div class="panel" style="padding:10px;">
+                <div class="chart-box" id="sbBtChart" style="height:260px;"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- View 6: System & API Credentials Settings -->
       <section class="view" id="view-settings">
-        <div class="panel settings-panel">
-          <div class="panel-header">
-            <span class="panel-title">OKX 模拟盘密钥与代理设置（写入本地 .env）</span>
-            <span class="muted tabular" id="credMaskLabel"></span>
+        <div class="settings-stack">
+          <div class="panel settings-panel">
+            <div class="panel-header">
+              <span class="panel-title">个人 OKX 模拟盘密钥与代理设置（仅对当前账号生效）</span>
+              <span class="muted tabular" id="credMaskLabel"></span>
+            </div>
+            <div class="form-grid">
+              <div class="field full">
+                <label for="inApiKey">OKX 模拟盘 API Key（留空保持已保存的值不变）</label>
+                <input type="password" id="inApiKey" placeholder="输入 OKX 模拟交易 API Key" autocomplete="off" />
+              </div>
+              <div class="field full">
+                <label for="inApiSecret">OKX 模拟盘 Secret Key</label>
+                <input type="password" id="inApiSecret" placeholder="输入 Secret Key" autocomplete="off" />
+              </div>
+              <div class="field full">
+                <label for="inPassphrase">密码（Passphrase）</label>
+                <input type="password" id="inPassphrase" placeholder="输入创建 API 时设置的口令" autocomplete="off" />
+              </div>
+              <div class="field full">
+                <label for="inProxy">网络代理（可选，留空不使用个人代理）</label>
+                <input type="text" id="inProxy" placeholder="如 http://127.0.0.1:10808" />
+              </div>
+            </div>
+            <div class="btn-row" style="margin-top: 12px;">
+              <button class="btn btn-primary" id="btnSaveCreds">保存个人密钥</button>
+            </div>
+            <div class="status-banner" id="credBanner"></div>
           </div>
-          <div class="form-grid">
-            <div class="field full">
-              <label for="inApiKey">OKX 模拟盘 API Key（留空保持已保存的值不变）</label>
-              <input type="password" id="inApiKey" placeholder="输入 OKX 模拟交易 API Key" autocomplete="off" />
+
+          <div class="panel settings-panel">
+            <div class="panel-header">
+              <span class="panel-title">账号安全 · 修改登录密码</span>
+              <span class="muted" id="accountSecurityMeta">-</span>
             </div>
-            <div class="field full">
-              <label for="inApiSecret">OKX 模拟盘 Secret Key</label>
-              <input type="password" id="inApiSecret" placeholder="输入 Secret Key" autocomplete="off" />
+            <form id="changePassForm">
+              <div class="form-grid">
+                <div class="field full">
+                  <label for="cpCurrentPass">当前密码</label>
+                  <input type="password" id="cpCurrentPass" placeholder="输入当前登录密码" autocomplete="current-password" required />
+                </div>
+                <div class="field">
+                  <label for="cpNewPass">新密码 (至少6位)</label>
+                  <input type="password" id="cpNewPass" placeholder="输入新密码" autocomplete="new-password" required />
+                </div>
+                <div class="field">
+                  <label for="cpConfirmPass">确认新密码</label>
+                  <input type="password" id="cpConfirmPass" placeholder="再次输入新密码" autocomplete="new-password" required />
+                </div>
+              </div>
+              <div class="btn-row" style="margin-top: 12px;">
+                <button class="btn btn-primary" id="btnChangePass" type="submit">更新登录密码</button>
+              </div>
+            </form>
+            <div class="status-banner" id="cpBanner"></div>
+          </div>
+
+          <div class="panel settings-panel-wide" id="adminUsersPanel" style="display:none;">
+            <div class="panel-header">
+              <span class="panel-title">多用户管理（管理员）</span>
+              <div style="display:flex; align-items:center; gap:8px;">
+                <span class="muted tabular" id="adminUsersCount">0 位用户</span>
+                <button class="btn btn-sm" id="btnRefreshUsers" type="button">刷新列表</button>
+              </div>
             </div>
-            <div class="field full">
-              <label for="inPassphrase">密码（Passphrase）</label>
-              <input type="password" id="inPassphrase" placeholder="输入创建 API 时设置的口令" autocomplete="off" />
-            </div>
-            <div class="field full">
-              <label for="inProxy">本地网络代理（可选，留空自动读取 Windows 系统代理）</label>
-              <input type="text" id="inProxy" placeholder="如 http://127.0.0.1:10808" />
+            <details id="adminCreateUserDrawer" style="margin-bottom:12px; border:1px solid var(--border); border-radius:8px; padding:8px 12px; background:var(--bg-elevated);">
+              <summary style="cursor:pointer; font-weight:600; font-size:13px;">+ 管理员新增用户</summary>
+              <form id="adminCreateUserForm" style="margin-top:10px;">
+                <div class="form-grid">
+                  <div class="field">
+                    <label for="admNewUser">用户名 (3~32位)</label>
+                    <input type="text" id="admNewUser" placeholder="例如 alice" required />
+                  </div>
+                  <div class="field">
+                    <label for="admNewDisplay">昵称（可选）</label>
+                    <input type="text" id="admNewDisplay" placeholder="展示名称" />
+                  </div>
+                  <div class="field">
+                    <label for="admNewRole">角色权限</label>
+                    <select id="admNewRole">
+                      <option value="user" selected>普通用户 (独立工作区)</option>
+                      <option value="admin">管理员 (含用户管理)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="admNewPass">初始密码 (至少6位)</label>
+                    <input type="password" id="admNewPass" placeholder="至少6位" required />
+                  </div>
+                </div>
+                <div class="btn-row" style="margin-top:10px;">
+                  <button class="btn btn-primary btn-sm" id="btnAdmCreateUser" type="submit">创建用户</button>
+                </div>
+              </form>
+            </details>
+            <div class="status-banner" id="admUserBanner" style="margin-bottom:10px;"></div>
+            <div class="table-wrap" style="overflow-x:auto;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>用户</th>
+                    <th>角色</th>
+                    <th>状态</th>
+                    <th>OKX 密钥</th>
+                    <th>独立仓 (运行/总)</th>
+                    <th>最近登录</th>
+                    <th>管理操作</th>
+                  </tr>
+                </thead>
+                <tbody id="adminUsersBody"></tbody>
+              </table>
             </div>
           </div>
-          <div class="btn-row" style="margin-top: 12px;">
-            <button class="btn btn-primary" id="btnSaveCreds">保存密钥到 .env</button>
-          </div>
-          <div class="status-banner" id="credBanner"></div>
         </div>
       </section>
     </main>
@@ -2116,2796 +1047,12 @@
     </div>
   </aside>
 
-  <script>
-    const state = {
-      activeView: "demo",
-      themePref: localStorage.getItem("quant_lab_theme") || "system",
-      btPeriod: "2024",
-      podsPeriod: "2024",
-      sensTrail: 2.5,
-      backtestData: null,
-      podsData: null,
-      lastOverview: null,
-      strategies: [],
-      customRun: null,
-      activeTimeframes: ["4H"],
-      prevPrices: {},
-      deskRefreshing: false,
-      deskTickCount: 0,
-      fillsFilter: { podId: "", category: "all", limit: 80 },
-      fillsPodsMeta: [],
-      drawerPodId: "",
-      logTimer: null,
-      countdownTimer: null,
-      resizeBound: false,
-      authEnabled: false,
-      workbenchStarted: false,
-      charts: {},
-      lastIsMobile: window.innerWidth <= 768,
-    };
-
-    function isMobileViewport() {
-      return window.innerWidth <= 768;
-    }
-
-    const _sysDarkQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
-
-    function resolveEffectiveTheme(pref) {
-      if (pref === "light" || pref === "dark") return pref;
-      return (_sysDarkQuery && !_sysDarkQuery.matches) ? "light" : "dark";
-    }
-
-    function getChartTheme() {
-      const isLight = document.documentElement.dataset.theme === "light";
-      return isLight
-        ? {
-            tooltipBg: "#FFFFFF",
-            tooltipBorder: "#DCE4EE",
-            tooltipText: "#0F172A",
-            axisLabel: "#52637A",
-            axisLine: "#CBD5E1",
-            splitLine: "#E2E8F0",
-            totalLine: "#0F172A",
-          }
-        : {
-            tooltipBg: "#11171E",
-            tooltipBorder: "#243040",
-            tooltipText: "#E6EDF3",
-            axisLabel: "#8B9BB0",
-            axisLine: "#243040",
-            splitLine: "#1E2937",
-            totalLine: "#E6EDF3",
-          };
-    }
-
-    function applyTheme(pref, rerenderCharts = false) {
-      state.themePref = pref;
-      try { localStorage.setItem("quant_lab_theme", pref); } catch (_) {}
-      const eff = resolveEffectiveTheme(pref);
-      document.documentElement.dataset.theme = eff;
-      document.querySelectorAll("[data-theme-pref]").forEach((b) => {
-        b.classList.toggle("active", b.dataset.themePref === pref);
-      });
-      if (rerenderCharts) {
-        renderPortfolioView();
-        renderSensitivityView();
-        renderPodsBacktestChartAndTable();
-      }
-    }
-
-    document.querySelectorAll("[data-theme-pref]").forEach((btn) => {
-      btn.addEventListener("click", () => applyTheme(btn.dataset.themePref, true));
-    });
-    if (_sysDarkQuery) {
-      const _onSysTheme = () => {
-        if (state.themePref === "system") applyTheme("system", true);
-      };
-      if (_sysDarkQuery.addEventListener) _sysDarkQuery.addEventListener("change", _onSysTheme);
-      else if (_sysDarkQuery.addListener) _sysDarkQuery.addListener(_onSysTheme);
-    }
-    applyTheme(state.themePref, false);
-
-    const VIEW_TITLES = {
-      demo: "模拟盘控制台",
-      pods: "独立仓管理 (Multi-Pod)",
-      portfolio: "多币种组合回测",
-      sensitivity: "参数敏感性检验",
-      compare: "策略 A vs B 对比",
-      settings: "系统与密钥设置",
-    };
-
-    function $(id) { return document.getElementById(id); }
-
-    function fmtNum(v, digits = 2, signed = false) {
-      if (v === null || v === undefined || Number.isNaN(v)) return "-";
-      const n = Number(v);
-      const s = n.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
-      return signed && n > 0 ? `+${s}` : s;
-    }
-
-    function clsSigned(v) {
-      if (v === null || v === undefined) return "";
-      return Number(v) > 0 ? "pos" : (Number(v) < 0 ? "neg" : "");
-    }
-
-    function escHtml(str) {
-      return String(str ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-    }
-
-    function showAuthGate(errMsg = "") {
-      if (state.logTimer) {
-        clearInterval(state.logTimer);
-        state.logTimer = null;
-      }
-      const errEl = $("authError");
-      if (errEl) {
-        if (errMsg) {
-          errEl.className = "status-banner show err";
-          errEl.textContent = errMsg;
-        } else {
-          errEl.className = "status-banner err";
-          errEl.textContent = "";
-        }
-      }
-      const overlay = $("authOverlay");
-      if (overlay) {
-        overlay.classList.add("show");
-      }
-      setTimeout(() => {
-        if ($("authPass")) $("authPass").focus();
-      }, 50);
-    }
-
-    function hideAuthGate() {
-      const overlay = $("authOverlay");
-      if (overlay) overlay.classList.remove("show");
-      const errEl = $("authError");
-      if (errEl) {
-        errEl.className = "status-banner err";
-        errEl.textContent = "";
-      }
-    }
-
-    async function apiFetch(url, options = {}) {
-      const resp = await fetch(url, {
-        headers: { "Content-Type": "application/json" },
-        ...options,
-      });
-      let data = {};
-      try {
-        data = await resp.json();
-      } catch (_) {}
-      if (resp.status === 401 && !url.startsWith("/api/auth/")) {
-        showAuthGate("登录会话已过期，请重新登录");
-        throw new Error(data.detail || "未登录或会话已过期");
-      }
-      if (!resp.ok) {
-        throw new Error(data.detail || `HTTP ${resp.status}`);
-      }
-      return data;
-    }
-
-    // Navigation & Mobile Drawer
-    const _MORE_DRAWER_VIEWS = new Set(["sensitivity", "compare", "settings"]);
-
-    function openDrawer() {
-      document.body.classList.add("drawer-open");
-    }
-
-    function closeDrawer() {
-      document.body.classList.remove("drawer-open");
-    }
-
-    function switchView(view) {
-      if (!view) return;
-      state.activeView = view;
-      document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
-      document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${view}`));
-      document.querySelectorAll(".mobile-tab-btn").forEach((b) => {
-        if (b.dataset.view) {
-          b.classList.toggle("active", b.dataset.view === view);
-        } else if (b.dataset.drawerTrigger) {
-          b.classList.toggle("active", _MORE_DRAWER_VIEWS.has(view));
-        }
-      });
-      $("topbarTitle").textContent = VIEW_TITLES[view] || view;
-      closeDrawer();
-      if (window.innerWidth <= 1024) {
-        window.scrollTo({ top: 0, behavior: "auto" });
-      }
-      if (view === "pods") {
-        if (state.podsData) renderPodsView();
-        else renderPodsBacktestChartAndTable();
-      }
-      setTimeout(() => {
-        Object.values(state.charts).forEach((ch) => ch && ch.resize());
-      }, 40);
-    }
-
-    document.querySelectorAll(".nav-btn").forEach((btn) => {
-      btn.addEventListener("click", () => switchView(btn.dataset.view));
-    });
-    document.querySelectorAll(".mobile-tab-btn[data-view]").forEach((btn) => {
-      btn.addEventListener("click", () => switchView(btn.dataset.view));
-    });
-    if ($("btnMobileMore")) {
-      $("btnMobileMore").addEventListener("click", () => {
-        if (document.body.classList.contains("drawer-open")) closeDrawer();
-        else openDrawer();
-      });
-    }
-    if ($("btnMenuToggle")) {
-      $("btnMenuToggle").addEventListener("click", () => {
-        if (document.body.classList.contains("drawer-open")) closeDrawer();
-        else openDrawer();
-      });
-    }
-    if ($("btnMenuClose")) {
-      $("btnMenuClose").addEventListener("click", closeDrawer);
-    }
-    if ($("sidebarBackdrop")) {
-      $("sidebarBackdrop").addEventListener("click", closeDrawer);
-    }
-    document.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape" && document.body.classList.contains("drawer-open")) {
-        closeDrawer();
-      }
-    });
-    if ($("sidebarHostLabel")) {
-      $("sidebarHostLabel").textContent = window.location.host || "127.0.0.1:8001";
-    }
-
-    // Credentials
-    async function loadCredentials() {
-      const creds = await apiFetch("/api/credentials");
-      const badge = $("credBadge");
-      const mask = $("credMaskLabel");
-      if (creds.all_configured) {
-        badge.className = "badge badge-ok";
-        badge.textContent = `密钥已就绪 (${creds.api_key_masked})`;
-        mask.textContent = `已保存: ${creds.api_key_masked}`;
-      } else {
-        badge.className = "badge badge-miss";
-        badge.textContent = "密钥未配置";
-        mask.textContent = "未检测到 .env 密钥";
-      }
-      if (creds.proxy_url) {
-        $("inProxy").value = creds.proxy_url;
-      }
-    }
-
-    $("btnSaveCreds").addEventListener("click", async () => {
-      const banner = $("credBanner");
-      try {
-        const res = await apiFetch("/api/credentials", {
-          method: "POST",
-          body: JSON.stringify({
-            api_key: $("inApiKey").value || null,
-            api_secret: $("inApiSecret").value || null,
-            api_passphrase: $("inPassphrase").value || null,
-            proxy_url: $("inProxy").value,
-          }),
-        });
-        $("inApiKey").value = "";
-        $("inApiSecret").value = "";
-        $("inPassphrase").value = "";
-        banner.className = "status-banner show ok";
-        banner.textContent = res.all_configured
-          ? `已保存到本地 .env (${res.api_key_masked})，无需设置系统环境变量。`
-          : "已更新部分配置；仍需补齐 API Key / Secret / Passphrase 才能启动模拟盘。";
-        await loadCredentials();
-      } catch (err) {
-        banner.className = "status-banner show err";
-        banner.textContent = `保存失败: ${err.message}`;
-      }
-    });
-
-    // Demo process status & logs
-    async function refreshDemoStatus() {
-      const st = await apiFetch("/api/demo/status");
-      const dot = $("nodeDot");
-      const txt = $("nodeStateText");
-      const btnStop = $("btnStopDemo");
-      const btnPodsStop = $("btnPodsStop");
-      const runningCount = Number(st.running_count || (st.running ? 1 : 0));
-      if (runningCount > 0) {
-        dot.classList.add("running");
-        txt.textContent = `${runningCount} 仓运行中`;
-      } else {
-        dot.classList.remove("running");
-        txt.textContent = "未启动";
-      }
-      if (state.podsData && state.podsData.config) {
-        state.podsData.proc_status = st;
-        syncGlobalPodButtons();
-      } else {
-        if (btnStop) btnStop.disabled = runningCount === 0;
-        if (btnPodsStop) btnPodsStop.disabled = runningCount === 0;
-      }
-      return st;
-    }
-
-    async function refreshLogs() {
-      const sel = $("logPodSelect");
-      const podId = sel ? sel.value : "";
-      const url = podId ? `/api/demo/logs?pod_id=${encodeURIComponent(podId)}` : "/api/demo/logs";
-      const res = await apiFetch(url);
-      const term = $("logTerminal");
-      if (res.lines && res.lines.length > 0) {
-        term.textContent = res.lines.join("\n");
-        term.scrollTop = term.scrollHeight;
-      } else {
-        term.textContent = podId ? `暂无 ${podId} 的日志记录。` : "暂无日志记录。";
-      }
-    }
-
-    const _logPodSel = $("logPodSelect");
-    if (_logPodSel) {
-      _logPodSel.addEventListener("change", () => refreshLogs().catch(() => {}));
-    }
-
-    const _gotoPodsBtn = $("btnGotoPods");
-    if (_gotoPodsBtn) {
-      _gotoPodsBtn.addEventListener("click", () => {
-        switchView("pods");
-      });
-    }
-
-    $("credBadge").addEventListener("click", () => {
-      switchView("settings");
-    });
-
-    function _formatRemain(remSec) {
-      const h = Math.floor(remSec / 3600);
-      const m = Math.floor((remSec % 3600) / 60);
-      const s = remSec % 60;
-      return h > 0
-        ? `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
-        : `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-    }
-
-    function updateFourHourCountdown() {
-      const el = $("deskCountdown");
-      if (!el) return;
-      const now = new Date();
-      const utcSec = now.getUTCHours() * 3600 + now.getUTCMinutes() * 60 + now.getUTCSeconds();
-      const periodMap = { "5M": 5 * 60, "15M": 15 * 60, "1H": 3600, "4H": 4 * 3600, "1D": 24 * 3600 };
-      const tfs = (state.activeTimeframes && state.activeTimeframes.length) ? state.activeTimeframes : ["4H"];
-      el.textContent = tfs.map((tf) => {
-        const p = periodMap[tf] || 4 * 3600;
-        const rem = p - (utcSec % p);
-        return `${tf} ${_formatRemain(rem)}`;
-      }).join(" · ");
-    }
-
-    async function refreshDeskOverview() {
-      const ov = await apiFetch("/api/desk/overview");
-      const hadOverview = Boolean(state.lastOverview);
-      state.lastOverview = ov;
-      const sum = ov.summary || {};
-
-      $("deskKpiEquity").textContent = `${fmtNum(sum.total_equity_usdt)} U`;
-      const budgetCap = sum.total_budget_usdt !== undefined ? sum.total_budget_usdt : sum.total_initial_usdt;
-      $("deskKpiInitial").textContent = `已分配 ${fmtNum(sum.total_initial_usdt)} / 总仓位 ${fmtNum(budgetCap)} U`;
-
-      const pnlEl = $("deskKpiPnl");
-      pnlEl.className = `kpi-val ${clsSigned(sum.total_pnl_usdt)}`;
-      pnlEl.textContent = `${fmtNum(sum.total_pnl_usdt, 2, true)} U (${fmtNum(sum.total_return_pct, 2, true)}%)`;
-      $("deskKpiUnrealized").textContent = `未实现盈亏 ${fmtNum(sum.total_unrealized_usdt, 2, true)} U`;
-
-      $("deskKpiPos").textContent = `${sum.active_positions || 0} / ${sum.running_pods || 0} 仓运行`;
-      $("deskKpiOkxUsdt").textContent = sum.okx_usdt_free !== null && sum.okx_usdt_free !== undefined
-        ? `${fmtNum(sum.okx_usdt_free)} U`
-        : "待连接同步";
-
-      const warnEl = $("demoPodsWarn");
-      const warnSum = $("demoPodsWarnSummary");
-      const warnBody = $("demoPodsWarnBody");
-      const warns = ov.warnings || [];
-      if (warnEl && warnSum && warnBody) {
-        if (warns.length) {
-          warnEl.style.display = "block";
-          const key = warns.join("\n");
-          if (warnEl.dataset.warnKey !== key) {
-            warnEl.dataset.warnKey = key;
-            warnSum.textContent = `运行提示（${warns.length} 条，点击展开说明）`;
-            warnBody.innerHTML = warns.map((w) => `<div>⚠ ${escHtml(w)}</div>`).join("");
-          }
-        } else {
-          warnEl.style.display = "none";
-          warnEl.dataset.warnKey = "";
-          warnBody.innerHTML = "";
-        }
-      }
-
-      const pods = ov.pods || [];
-      const tfOrder = { "5M": 0, "15M": 1, "1H": 2, "4H": 3, "1D": 4 };
-      const uniqueTfs = [...new Set(pods.map((p) => p.timeframe).filter(Boolean))]
-        .sort((a, b) => (tfOrder[a] || 9) - (tfOrder[b] || 9));
-      if (uniqueTfs.length) {
-        state.activeTimeframes = uniqueTfs;
-        updateFourHourCountdown();
-      }
-
-      const logSel = $("logPodSelect");
-      if (logSel) {
-        const prevVal = logSel.value;
-        const uniquePods = [];
-        const seenPid = new Set();
-        pods.forEach((p) => {
-          if (!seenPid.has(p.pod_id)) {
-            seenPid.add(p.pod_id);
-            uniquePods.push(p);
-          }
-        });
-        logSel.innerHTML = `<option value="">全部仓位</option>` +
-          uniquePods.map((p) => `<option value="${p.pod_id}">${p.pod_id} · ${p.name}</option>`).join("");
-        if ([...logSel.options].some((o) => o.value === prevVal)) {
-          logSel.value = prevVal;
-        }
-      }
-
-      const nextPrices = {};
-      const tickMap = {};
-      pods.forEach((p) => {
-        if (p.mark_price !== null && p.mark_price !== undefined) {
-          const prev = state.prevPrices[p.coin];
-          if (prev !== undefined && prev !== p.mark_price) {
-            tickMap[p.coin] = p.mark_price > prev ? "up" : "down";
-          }
-          nextPrices[p.coin] = p.mark_price;
-        }
-      });
-
-      const tbody = $("deskPositionsBody");
-      const mobileBox = $("deskPositionsMobile");
-      if (!pods.length) {
-        tbody.innerHTML = `<tr><td colspan="10" class="muted" style="text-align:center; padding:18px;">暂无独立仓配置，请点击「编辑 / 增删独立仓」新增。</td></tr>`;
-        if (mobileBox) {
-          mobileBox.innerHTML = `<div class="muted" style="text-align:center; padding:16px;">暂无独立仓配置，请点击「编辑 / 增删独立仓」新增。</div>`;
-        }
-      } else {
-        const mobileCardsHtml = [];
-        tbody.innerHTML = pods.map((p) => {
-          const sideCls = p.side === "LONG" ? "side-long" : (p.side === "SHORT" ? "side-short" : "side-flat");
-          const sideTxt = p.side === "LONG" ? "多 LONG" : (p.side === "SHORT" ? "空 SHORT" : "空仓 FLAT");
-          const qtyTxt = p.side === "FLAT" ? "-" : p.virtual_qty;
-          const chgStr = p.change_24h_pct !== null && p.change_24h_pct !== undefined
-            ? ` <span class="${clsSigned(p.change_24h_pct)}" style="font-size:11px;">(${fmtNum(p.change_24h_pct, 2, true)}%)</span>`
-            : "";
-          const tkDir = tickMap[p.coin];
-          const pxCls = tkDir === "up" ? "pos" : (tkDir === "down" ? "neg" : "");
-          const tickArrow = tkDir === "up" ? "▲ " : (tkDir === "down" ? "▼ " : "");
-          const markStr = p.mark_price !== null ? fmtNum(p.mark_price, p.coin === "BTC" ? 1 : 2) : "-";
-          const entryStr = p.entry_price !== null ? fmtNum(p.entry_price, p.coin === "BTC" ? 1 : 2) : "-";
-          const ev = p.latest_eval;
-          const evalHtml = ev
-            ? (ev.summary
-                ? `<span class="tabular" style="font-size:11.5px;">${ev.summary} · <b>${ev.action}</b></span>`
-                : `<span class="tabular" style="font-size:11.5px;">ER=${ev.er.toFixed(2)} · <b>${ev.action}</b></span>`)
-            : `<span class="muted" style="font-size:11.5px;">等待 ${p.timeframe} 收线</span>`;
-          const fillCnt = (p.fill_count !== null && p.fill_count !== undefined) ? p.fill_count : p.trades;
-          const wrPart = p.win_rate_pct !== null && p.win_rate_pct !== undefined ? ` · 胜率 ${fmtNum(p.win_rate_pct, 0)}%` : "";
-          const wrStr = `<button class="pod-drill-btn" data-pod-drill="${p.pod_id}" title="点击查看该仓逐笔成交明细与权益曲线"><span>${fillCnt} 笔${wrPart}</span><span style="color:var(--accent);font-size:11px;">明细 ›</span></button>`;
-          const disabledTag = p.enabled ? "" : ` <span class="muted" style="font-size:10.5px;">(已停用)</span>`;
-          const startDisabledAttr = !p.enabled
-            ? `disabled title="该仓已停用，请到独立仓位页勾选启用并保存"`
-            : "";
-          const closeBtnDesk = p.side !== "FLAT"
-            ? `<button class="btn btn-sm pod-ctl-btn" data-pod-action="close" data-pod-id="${p.pod_id}" data-pod-name="${p.name}" data-pod-side="${sideTxt}" data-pod-qty="${p.virtual_qty}" style="background:rgba(245,158,11,.16);color:#fbbf24;border:1px solid rgba(245,158,11,.4);">平仓</button>`
-            : "";
-          const ctrlHtml = p.running
-            ? `<div style="display:inline-flex; align-items:center; gap:8px;">
-                 <span class="dot running"></span>
-                 <span class="pos" style="font-size:12px; font-weight:600;">运行中</span>
-                 <button class="btn btn-danger btn-sm pod-ctl-btn" data-pod-action="stop" data-pod-id="${p.pod_id}">停止</button>
-                 ${closeBtnDesk}
-               </div>`
-            : `<div style="display:inline-flex; align-items:center; gap:8px;">
-                 <span class="dot"></span>
-                 <span class="muted" style="font-size:12px;">已停止</span>
-                 <button class="btn btn-profit btn-sm pod-ctl-btn" data-pod-action="start" data-pod-id="${p.pod_id}" ${startDisabledAttr}>启动</button>
-                 ${closeBtnDesk}
-               </div>`;
-
-          const mobileActionBtn = p.running
-            ? `<button class="btn btn-danger btn-sm pod-ctl-btn" data-pod-action="stop" data-pod-id="${p.pod_id}">停止</button>`
-            : `<button class="btn btn-profit btn-sm pod-ctl-btn" data-pod-action="start" data-pod-id="${p.pod_id}" ${startDisabledAttr}>启动</button>`;
-
-          mobileCardsHtml.push(`
-            <div class="desk-pod-card">
-              <div class="desk-pod-head">
-                <div>
-                  <div class="desk-pod-title">${p.name}${disabledTag}</div>
-                  <div class="desk-pod-sub tabular">${p.coin}-SWAP · ${p.timeframe} · ${p.margin_mode === "isolated" ? "逐仓" : "全仓"} ${p.leverage}x · 本金 ${fmtNum(p.initial_usdt, 0)}U</div>
-                </div>
-                <div class="desk-pod-status-col">
-                  <div style="display:inline-flex; align-items:center; gap:5px; font-size:11.5px;">
-                    <span class="dot ${p.running ? "running" : ""}"></span>
-                    <span class="${p.running ? "pos" : "muted"}" style="font-weight:600;">${p.running ? "运行中" : "已停止"}</span>
-                  </div>
-                  <span class="side-pill ${sideCls}">${sideTxt}</span>
-                </div>
-              </div>
-              <div class="desk-pod-metrics">
-                <div class="desk-metric">
-                  <span class="desk-metric-label">本仓权益 (收益率)</span>
-                  <span class="desk-metric-val tabular">${fmtNum(p.equity_usdt)} U <span class="${clsSigned(p.return_pct)}" style="font-size:11px;">(${fmtNum(p.return_pct, 2, true)}%)</span></span>
-                </div>
-                <div class="desk-metric">
-                  <span class="desk-metric-label">未实现盈亏</span>
-                  <span class="desk-metric-val tabular ${clsSigned(p.unrealized_usdt)}">${fmtNum(p.unrealized_usdt, 2, true)} U</span>
-                </div>
-                <div class="desk-metric">
-                  <span class="desk-metric-label">最新价 / 均价 (持仓 ${qtyTxt})</span>
-                  <span class="desk-metric-val tabular"><span class="${pxCls}">${tickArrow}${markStr}</span>${chgStr} <span class="muted" style="font-weight:400;">/ ${entryStr}</span></span>
-                </div>
-                <div class="desk-metric">
-                  <span class="desk-metric-label">成交 / 胜率</span>
-                  <span class="desk-metric-val tabular">${wrStr}</span>
-                </div>
-              </div>
-              <div class="desk-pod-signal">
-                <span class="muted">最近收线判定</span>
-                <div>${evalHtml}</div>
-              </div>
-              <div class="desk-pod-actions">
-                ${mobileActionBtn}
-                ${closeBtnDesk}
-                <button class="btn btn-sm" data-pod-drill="${p.pod_id}">成交流水</button>
-              </div>
-            </div>
-          `);
-
-          return `
-            <tr>
-              <td>
-                <div style="font-weight:600;">${p.name}${disabledTag}</div>
-                <div class="muted tabular" style="font-size:11px;">${p.margin_mode === "isolated" ? "逐仓" : "全仓"} ${p.leverage}x · 本金 ${fmtNum(p.initial_usdt, 0)}U</div>
-              </td>
-              <td class="num">${p.coin}-SWAP · ${p.timeframe}</td>
-              <td><span class="side-pill ${sideCls}">${sideTxt}</span> <span class="tabular" style="margin-left:4px;">${qtyTxt}</span></td>
-              <td class="num"><span class="${pxCls}">${tickArrow}${markStr}</span>${chgStr}</td>
-              <td class="num">${entryStr}</td>
-              <td class="num ${clsSigned(p.unrealized_usdt)}">${fmtNum(p.unrealized_usdt, 2, true)} U</td>
-              <td class="num">
-                <b>${fmtNum(p.equity_usdt)} U</b>
-                <span class="${clsSigned(p.return_pct)}" style="font-size:11px; margin-left:4px;">(${fmtNum(p.return_pct, 2, true)}%)</span>
-              </td>
-              <td>${evalHtml}</td>
-              <td class="num">${wrStr}</td>
-              <td>${ctrlHtml}</td>
-            </tr>
-          `;
-        }).join("");
-        if (mobileBox) {
-          mobileBox.innerHTML = mobileCardsHtml.join("");
-        }
-      }
-      state.prevPrices = nextPrices;
-      const startDemoBtn = $("btnStartDemo");
-      const stopDemoBtn = $("btnStopDemo");
-      if (startDemoBtn) {
-        const startableCnt = pods.filter((p) => p.enabled && !p.running).length;
-        startDemoBtn.disabled = startableCnt === 0;
-        startDemoBtn.title = startableCnt === 0 ? "没有待启动的已启用独立仓" : "";
-      }
-      if (stopDemoBtn) {
-        const runningCnt = pods.filter((p) => p.running).length;
-        stopDemoBtn.disabled = runningCnt === 0;
-        stopDemoBtn.title = runningCnt === 0 ? "当前没有运行中的独立仓" : "";
-      }
-
-      const events = ov.events || [];
-      const evBox = $("deskEventsList");
-      if (!events.length) {
-        evBox.innerHTML = `<div class="muted" style="padding:12px 4px;">暂无关键事件，启动独立仓模拟盘后将实时显示预热、K线收线判定与成交记录。</div>`;
-      } else {
-        evBox.innerHTML = events.map((e) => `
-          <div class="event-row">
-            <span class="muted tabular">${e.ts_bj}</span>
-            <span class="event-tag ${e.level}">${e.tag}</span>
-            <div>
-              <div style="color:var(--ink-primary); word-break:break-word;">${e.title}</div>
-              ${e.detail ? `<div class="muted tabular" style="font-size:11.5px; margin-top:2px;">${e.detail}</div>` : ""}
-            </div>
-          </div>
-        `).join("");
-      }
-
-      const tickers = ov.tickers || {};
-      const tkBox = $("deskTickersBox");
-      const tkCoins = Object.keys(tickers);
-      if (!tkCoins.length) {
-        tkBox.innerHTML = `<div class="muted" style="padding:12px 4px;">暂未获取到 OKX 实时行情（请检查代理或网络）。</div>`;
-      } else {
-        tkBox.innerHTML = tkCoins.map((c) => {
-          const t = tickers[c];
-          const lo = Number(t.low_24h || 0);
-          const hi = Number(t.high_24h || 0);
-          const last = Number(t.last || 0);
-          const pctPos = hi > lo ? Math.max(0, Math.min(100, ((last - lo) / (hi - lo)) * 100)) : 50;
-          const d = c === "BTC" ? 1 : 2;
-          return `
-            <div class="ticker-card">
-              <div style="display:flex; justify-content:space-between; align-items:baseline;">
-                <span style="font-weight:700;">${c}-USDT-SWAP</span>
-                <span class="tabular" style="font-size:15px; font-weight:700;">
-                  ${fmtNum(last, d)}
-                  <span class="${clsSigned(t.change_24h_pct)}" style="font-size:12px; margin-left:6px;">${fmtNum(t.change_24h_pct, 2, true)}%</span>
-                </span>
-              </div>
-              <div class="range-track"><div class="range-dot" style="left:${pctPos.toFixed(1)}%;"></div></div>
-              <div style="display:flex; justify-content:space-between; font-size:11.5px;" class="muted tabular">
-                <span>24H 低 ${fmtNum(lo, d)}</span>
-                <span>24H 高 ${fmtNum(hi, d)}</span>
-              </div>
-            </div>
-          `;
-        }).join("");
-      }
-
-      const nowStr = new Date().toTimeString().slice(0, 8);
-      $("deskLastSync").textContent = `最近同步 ${nowStr}（每 3 秒自动刷新）`;
-      if (!hadOverview && state.podsData && state.activeView === "pods") {
-        renderPodsView();
-      }
-    }
-
-    const FILL_ACTION_META = {
-      OPEN_LONG: { label: "开多", cls: "fill-act-open" },
-      OPEN_SHORT: { label: "开空", cls: "fill-act-open" },
-      ADD_LONG: { label: "加多", cls: "fill-act-add" },
-      ADD_SHORT: { label: "加空", cls: "fill-act-add" },
-      REDUCE_LONG: { label: "减多", cls: "fill-act-reduce" },
-      REDUCE_SHORT: { label: "减空", cls: "fill-act-reduce" },
-      CLOSE_LONG: { label: "平多", cls: "fill-act-close" },
-      CLOSE_SHORT: { label: "平空", cls: "fill-act-close" },
-      FLIP_TO_LONG: { label: "反手多", cls: "fill-act-flip" },
-      FLIP_TO_SHORT: { label: "反手空", cls: "fill-act-flip" },
-      MANUAL_CLOSE: { label: "手动平仓", cls: "fill-act-manual" },
-    };
-
-    function _fillPriceDigits(coin) {
-      if (coin === "BTC") return 1;
-      if (coin === "DOGE" || coin === "XRP" || coin === "ADA") return 4;
-      return 2;
-    }
-
-    function _fmtPosQty(q) {
-      const n = Number(q || 0);
-      if (Math.abs(n) <= 1e-9) return "0";
-      return `${n > 0 ? "+" : ""}${Number(n.toFixed(4))}`;
-    }
-
-    function _renderActionBadge(action) {
-      const m = FILL_ACTION_META[action] || { label: action || "-", cls: "fill-act-open" };
-      return `<span class="fill-action-pill ${m.cls}">${escHtml(m.label)}</span>`;
-    }
-
-    function _renderLiqBadge(liq) {
-      const u = String(liq || "").toUpperCase();
-      if (!u) return "";
-      const cls = u === "MAKER" ? "liq-maker" : "liq-taker";
-      return `<span class="liq-badge ${cls}">${u === "MAKER" ? "M" : "T"}</span>`;
-    }
-
-    function _syncFillsPodTabs(podsMeta) {
-      const box = $("fillsPodTabs");
-      if (!box || !Array.isArray(podsMeta)) return;
-      state.fillsPodsMeta = podsMeta;
-      const cur = state.fillsFilter.podId || "";
-      const pills = [`<button class="filter-pill ${cur === "" ? "active" : ""}" data-fill-pod="">全部仓</button>`];
-      podsMeta.forEach((m) => {
-        const shortName = String(m.name || m.pod_id).split(" - ")[0];
-        pills.push(
-          `<button class="filter-pill ${cur === m.pod_id ? "active" : ""}" data-fill-pod="${escHtml(m.pod_id)}" title="${escHtml(m.name)}">${escHtml(shortName)}</button>`
-        );
-      });
-      box.innerHTML = pills.join("");
-    }
-
-    function renderFillsTable(data) {
-      if (data.pods_meta) _syncFillsPodTabs(data.pods_meta);
-      const sum = data.summary || {};
-      const strip = $("fillsSummaryStrip");
-      if (strip) {
-        const wrTxt = sum.win_rate_pct !== null && sum.win_rate_pct !== undefined ? `${fmtNum(sum.win_rate_pct, 0)}%` : "-";
-        const mkTxt = sum.maker_ratio_pct !== null && sum.maker_ratio_pct !== undefined ? `${fmtNum(sum.maker_ratio_pct, 0)}%` : "-";
-        strip.innerHTML = `
-          <div class="fill-kpi-item"><span class="muted">成交笔数</span><b class="tabular">${sum.total_fills || 0}</b><span class="muted">(平仓/减仓 ${sum.closing_fills || 0})</span></div>
-          <div class="fill-kpi-item"><span class="muted">已实现毛利</span><b class="tabular ${clsSigned(sum.realized_pnl_usdt)}">${fmtNum(sum.realized_pnl_usdt, 2, true)} U</b></div>
-          <div class="fill-kpi-item"><span class="muted">累计手续费</span><b class="tabular neg">-${fmtNum(sum.total_fees_usdt, 4)} U</b></div>
-          <div class="fill-kpi-item"><span class="muted">净盈亏</span><b class="tabular ${clsSigned(sum.net_pnl_usdt)}">${fmtNum(sum.net_pnl_usdt, 2, true)} U</b></div>
-          <div class="fill-kpi-item"><span class="muted">胜率 / Maker占比</span><b class="tabular">${wrTxt} / ${mkTxt}</b></div>
-        `;
-      }
-
-      const fills = data.fills || [];
-      const tbody = $("deskFillsBody");
-      const mobBox = $("deskFillsMobile");
-      const moreWrap = $("fillsLoadMoreWrap");
-      if (!fills.length) {
-        tbody.innerHTML = `<tr><td colspan="8" class="muted" style="text-align:center; padding:18px;">暂无匹配的成交记录（可点击右上角「同步历史」从日志导入）。</td></tr>`;
-        if (mobBox) mobBox.innerHTML = `<div class="muted" style="text-align:center; padding:14px;">暂无匹配的成交记录。</div>`;
-        if (moreWrap) moreWrap.style.display = "none";
-        return;
-      }
-
-      const mobHtml = [];
-      tbody.innerHTML = fills.map((f) => {
-        const d = _fillPriceDigits(f.coin);
-        const podLabel = escHtml((f.pod_name || f.pod_id || "").split(" - ")[0]);
-        const reasonHtml = f.reason ? `<span class="muted" style="font-size:11.5px; margin-left:6px;">${escHtml(f.reason)}</span>` : "";
-        const pnlVal = f.net_pnl_usdt;
-        const pnlStr = pnlVal !== null && pnlVal !== undefined
-          ? `<span class="${clsSigned(pnlVal)} tabular" style="font-weight:600;">${fmtNum(pnlVal, 2, true)} U</span>`
-          : `<span class="muted">-</span>`;
-        const feeStr = `<span class="tabular">-${fmtNum(f.fee_usdt, 4)}</span> ${_renderLiqBadge(f.liquidity)}`;
-        const posChange = `<span class="tabular muted">${_fmtPosQty(f.pos_before)} →</span> <b class="tabular">${_fmtPosQty(f.pos_after)}</b>`;
-        const eqStr = f.equity_after !== null && f.equity_after !== undefined ? `${fmtNum(f.equity_after, 2)} U` : "-";
-        const notionalStr = f.notional_usdt ? `${fmtNum(f.notional_usdt, 1)} U` : "";
-
-        mobHtml.push(`
-          <div class="fill-mobile-card">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-              <div>${_renderActionBadge(f.action)} <b style="margin-left:4px;">${podLabel}</b> <span class="muted" style="font-size:11.5px;">${escHtml(f.coin)}</span></div>
-              <span class="muted tabular" style="font-size:11.5px;">${escHtml(f.ts_bj)}</span>
-            </div>
-            <div style="display:flex; justify-content:space-between; align-items:baseline; font-size:12.5px;">
-              <span class="tabular">${fmtNum(f.price, d)} × ${Number(f.qty)} <span class="muted">(${notionalStr})</span></span>
-              <span>净盈亏: ${pnlStr}</span>
-            </div>
-            <div style="display:flex; justify-content:space-between; align-items:center; font-size:11.5px;" class="muted">
-              <span>${f.reason ? escHtml(f.reason) + " · " : ""}持仓 ${posChange}</span>
-              <span>费 ${feeStr} · 权益 ${eqStr}</span>
-            </div>
-          </div>
-        `);
-
-        return `
-          <tr>
-            <td class="tabular muted" style="font-size:12px;">${escHtml(f.ts_bj)}</td>
-            <td>
-              <button class="pod-drill-btn" data-pod-drill="${escHtml(f.pod_id)}" title="点击查看 ${escHtml(f.pod_name || f.pod_id)} 详情">
-                <span>${podLabel}</span><span class="muted" style="font-size:11px;">${escHtml(f.coin)}</span>
-              </button>
-            </td>
-            <td>${_renderActionBadge(f.action)}${reasonHtml}</td>
-            <td class="num tabular">${fmtNum(f.price, d)} × ${Number(f.qty)} <span class="muted" style="font-size:11px;">(${notionalStr})</span></td>
-            <td class="num">${pnlStr}</td>
-            <td class="num">${feeStr}</td>
-            <td class="num">${posChange}</td>
-            <td class="num tabular">${eqStr}</td>
-          </tr>
-        `;
-      }).join("");
-      if (mobBox) mobBox.innerHTML = mobHtml.join("");
-      if (moreWrap) {
-        moreWrap.style.display = (data.total || 0) > fills.length ? "block" : "none";
-      }
-    }
-
-    async function refreshDeskFills() {
-      const params = new URLSearchParams();
-      if (state.fillsFilter.podId) params.set("pod_id", state.fillsFilter.podId);
-      if (state.fillsFilter.category) params.set("category", state.fillsFilter.category);
-      params.set("limit", String(state.fillsFilter.limit || 80));
-      const data = await apiFetch(`/api/desk/fills?${params.toString()}`);
-      renderFillsTable(data);
-      return data;
-    }
-
-    function renderDrawerEquitySvg(points, initialCap) {
-      const box = $("drawerEquityChart");
-      if (!box) return;
-      if (!points || points.length < 2) {
-        box.innerHTML = `<div class="muted" style="font-size:12px; padding:12px 4px; text-align:center;">成交点数不足（需至少 1 笔带权益快照的成交），暂不绘制权益曲线。</div>`;
-        return;
-      }
-      const W = 520, H = 136, PAD_X = 12, PAD_Y = 16;
-      const vals = points.map((p) => Number(p.equity_after));
-      const minV = Math.min(...vals);
-      const maxV = Math.max(...vals);
-      const span = Math.max(maxV - minV, 0.5);
-      const coords = points.map((p, idx) => {
-        const x = PAD_X + (idx / Math.max(1, points.length - 1)) * (W - PAD_X * 2);
-        const y = H - PAD_Y - ((Number(p.equity_after) - minV) / span) * (H - PAD_Y * 2);
-        return { x, y, p };
-      });
-      const polyPts = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
-      const areaPts = `${coords[0].x.toFixed(1)},${(H - PAD_Y).toFixed(1)} ${polyPts} ${coords[coords.length - 1].x.toFixed(1)},${(H - PAD_Y).toFixed(1)}`;
-      const lastVal = vals[vals.length - 1];
-      const baseVal = initialCap || vals[0];
-      const lineColor = lastVal >= baseVal ? "var(--profit)" : "var(--loss)";
-      const fillRgba = lastVal >= baseVal ? "rgba(16,185,129,0.16)" : "rgba(239,68,68,0.16)";
-      const dots = coords.map((c) => {
-        const tip = `${c.p.ts_bj} | 权益 ${fmtNum(c.p.equity_after, 2)} U${c.p.net_pnl_usdt !== null && c.p.net_pnl_usdt !== undefined ? ` | 净盈亏 ${fmtNum(c.p.net_pnl_usdt, 2, true)} U` : ""}`;
-        return `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="3.2" fill="${lineColor}"><title>${escHtml(tip)}</title></circle>`;
-      }).join("");
-
-      box.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; font-size:12px;">
-          <span class="muted">单仓成交权益变化（逐笔快照）</span>
-          <span class="tabular muted">最高 <b>${fmtNum(maxV, 2)} U</b> · 最低 <b>${fmtNum(minV, 2)} U</b> · 最新 <b class="${clsSigned(lastVal - baseVal)}">${fmtNum(lastVal, 2)} U</b></span>
-        </div>
-        <svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="display:block; overflow:visible;">
-          <polygon points="${areaPts}" fill="${fillRgba}" />
-          <polyline points="${polyPts}" fill="none" stroke="${lineColor}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
-          ${dots}
-        </svg>
-      `;
-    }
-
-    async function openPodFillsDrawer(podId) {
-      state.drawerPodId = podId;
-      const bd = $("podFillsBackdrop");
-      const dr = $("podFillsDrawer");
-      if (bd) bd.classList.add("show");
-      if (dr) dr.classList.add("open");
-      const meta = (state.fillsPodsMeta || []).find((m) => m.pod_id === podId);
-      $("drawerPodTitle").textContent = meta ? meta.name : podId;
-      $("drawerPodSub").textContent = meta ? `${meta.pod_id} · ${meta.coin}-SWAP · ${meta.timeframe} · 本金 ${fmtNum(meta.initial_capital_usdt, 0)} U` : podId;
-      $("drawerKpis").innerHTML = `<div class="muted" style="grid-column:1/-1; font-size:12px;">正在加载成交流水...</div>`;
-      $("drawerEquityChart").innerHTML = "";
-      $("drawerFillsList").innerHTML = "";
-
-      const data = await apiFetch(`/api/desk/fills?pod_id=${encodeURIComponent(podId)}&limit=200`);
-      const sum = data.summary || {};
-      const wrTxt = sum.win_rate_pct !== null && sum.win_rate_pct !== undefined ? `${fmtNum(sum.win_rate_pct, 0)}%` : "-";
-      const mkTxt = sum.maker_ratio_pct !== null && sum.maker_ratio_pct !== undefined ? `${fmtNum(sum.maker_ratio_pct, 0)}%` : "-";
-      $("drawerKpis").innerHTML = `
-        <div class="drawer-kpi"><div class="drawer-kpi-label">总成交 / 平仓</div><div class="drawer-kpi-val tabular">${sum.total_fills || 0} / ${sum.closing_fills || 0}</div></div>
-        <div class="drawer-kpi"><div class="drawer-kpi-label">已实现净盈亏</div><div class="drawer-kpi-val tabular ${clsSigned(sum.net_pnl_usdt)}">${fmtNum(sum.net_pnl_usdt, 2, true)} U</div></div>
-        <div class="drawer-kpi"><div class="drawer-kpi-label">累计手续费</div><div class="drawer-kpi-val tabular neg">-${fmtNum(sum.total_fees_usdt, 4)} U</div></div>
-        <div class="drawer-kpi"><div class="drawer-kpi-label">胜率 / Maker</div><div class="drawer-kpi-val tabular">${wrTxt} / ${mkTxt}</div></div>
-      `;
-      renderDrawerEquitySvg(data.equity_curve || [], meta ? meta.initial_capital_usdt : null);
-
-      const fills = data.fills || [];
-      if (!fills.length) {
-        $("drawerFillsList").innerHTML = `<div class="muted" style="text-align:center; padding:18px;">该仓位暂无成交记录。</div>`;
-        return;
-      }
-      $("drawerFillsList").innerHTML = fills.map((f) => {
-        const d = _fillPriceDigits(f.coin);
-        const pnlHtml = f.net_pnl_usdt !== null && f.net_pnl_usdt !== undefined
-          ? `<span class="${clsSigned(f.net_pnl_usdt)} tabular" style="font-weight:700;">净盈亏 ${fmtNum(f.net_pnl_usdt, 2, true)} U</span>`
-          : `<span class="muted">开/加仓</span>`;
-        const eqStr = f.equity_after !== null && f.equity_after !== undefined ? `${fmtNum(f.equity_after, 2)} U` : "-";
-        return `
-          <div class="drawer-fill-item">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-              <div>${_renderActionBadge(f.action)} ${f.reason ? `<span class="muted" style="margin-left:6px;">${escHtml(f.reason)}</span>` : ""}</div>
-              <span class="muted tabular" style="font-size:11.5px;">${escHtml(f.ts_bj)}</span>
-            </div>
-            <div style="display:flex; justify-content:space-between; align-items:baseline; margin-top:6px;">
-              <span class="tabular"><b>${fmtNum(f.price, d)}</b> × ${Number(f.qty)} <span class="muted">(${fmtNum(f.notional_usdt, 1)} U)</span></span>
-              ${pnlHtml}
-            </div>
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px; font-size:11.5px;" class="muted tabular">
-              <span>持仓 ${_fmtPosQty(f.pos_before)} → <b style="color:var(--ink-primary);">${_fmtPosQty(f.pos_after)}</b></span>
-              <span>费 -${fmtNum(f.fee_usdt, 4)} ${_renderLiqBadge(f.liquidity)} · 权益 ${eqStr}</span>
-            </div>
-          </div>
-        `;
-      }).join("");
-    }
-
-    function closePodFillsDrawer() {
-      state.drawerPodId = "";
-      const bd = $("podFillsBackdrop");
-      const dr = $("podFillsDrawer");
-      if (bd) bd.classList.remove("show");
-      if (dr) dr.classList.remove("open");
-    }
-
-    function renderDemoPodsSummary() {
-      refreshDeskOverview().catch(() => {});
-    }
-
-    $("btnCheckDemo").addEventListener("click", async () => {
-      const banner = $("demoActionBanner");
-      const btn = $("btnCheckDemo");
-      btn.disabled = true;
-      banner.className = "status-banner show";
-      banner.textContent = "正在连接 OKX DEMO 公共节点并校验所有独立仓配置...";
-      try {
-        const res = await apiFetch("/api/pods/demo/check", { method: "POST" });
-        $("logTerminal").textContent = res.output || "(无输出)";
-        banner.className = `status-banner show ${res.exit_code === 0 ? "ok" : "err"}`;
-        if (res.exit_code === 0) {
-          banner.textContent = "独立仓连通性预检通过（exit_code=0）。";
-        } else {
-          const lines = (res.output || "").split(/\r?\n/).filter((l) => l.trim());
-          const tail = lines.length ? lines[lines.length - 1] : "未知错误";
-          banner.textContent = `预检返回异常 (exit_code=${res.exit_code}): ${tail}`;
-          const drawer = $("rawLogDrawer");
-          if (drawer) drawer.open = true;
-        }
-      } catch (err) {
-        banner.className = "status-banner show err";
-        banner.textContent = `预检失败: ${err.message}`;
-      } finally {
-        btn.disabled = false;
-      }
-    });
-
-    async function handleSinglePodAction(podId, action, btnEl = null) {
-      const banner = $("demoActionBanner");
-      if (action === "close") {
-        const pname = (btnEl && btnEl.dataset && btnEl.dataset.podName) || podId;
-        const pqty = (btnEl && btnEl.dataset && btnEl.dataset.podQty) || "";
-        const qtyHint = pqty ? `（当前虚拟持仓 ${pqty}）` : "";
-        const ok = window.confirm(
-          `确认一键平仓【${pname}】${qtyHint}？\n\n将自动执行：\n1. 停止该仓策略进程\n2. 仅按该仓账本数量向 OKX 模拟盘市价平仓（不影响同币种其他仓位）\n3. 结算该仓已实现盈亏并归零持仓`
-        );
-        if (!ok) return null;
-      }
-      if (btnEl) btnEl.disabled = true;
-      try {
-        const res = await apiFetch(`/api/pods/${encodeURIComponent(podId)}/${action}`, { method: "POST" });
-        if (banner) {
-          banner.className = "status-banner show ok";
-          if (action === "close") {
-            banner.textContent = (res && res.message) || `独立仓 ${podId} 已完成平仓与结算。`;
-          } else {
-            banner.textContent = action === "start"
-              ? `独立仓 ${podId} 已独立启动，正在加载历史 K 线并恢复账本...`
-              : `已发送停止信号给独立仓 ${podId}。`;
-          }
-        }
-        await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods(), refreshDeskFills()]);
-        return res || { ok: true };
-      } catch (err) {
-        if (banner) {
-          banner.className = "status-banner show err";
-          const actName = action === "start" ? "启动" : (action === "close" ? "平仓" : "停止");
-          banner.textContent = `${podId} ${actName}失败: ${err.message}`;
-        }
-        throw err;
-      } finally {
-        if (btnEl) btnEl.disabled = false;
-      }
-    }
-
-    const _onDeskPodCtlClick = (ev) => {
-      const drillBtn = ev.target.closest("[data-pod-drill]");
-      if (drillBtn) {
-        openPodFillsDrawer(drillBtn.dataset.podDrill).catch(() => {});
-        return;
-      }
-      const btn = ev.target.closest(".pod-ctl-btn");
-      if (!btn) return;
-      handleSinglePodAction(btn.dataset.podId, btn.dataset.podAction, btn).catch(() => {});
-    };
-    $("deskPositionsBody").addEventListener("click", _onDeskPodCtlClick);
-    if ($("deskPositionsMobile")) {
-      $("deskPositionsMobile").addEventListener("click", _onDeskPodCtlClick);
-    }
-    if ($("deskFillsBody")) {
-      $("deskFillsBody").addEventListener("click", (ev) => {
-        const drillBtn = ev.target.closest("[data-pod-drill]");
-        if (drillBtn) openPodFillsDrawer(drillBtn.dataset.podDrill).catch(() => {});
-      });
-    }
-    if ($("fillsPodTabs")) {
-      $("fillsPodTabs").addEventListener("click", (ev) => {
-        const pill = ev.target.closest("[data-fill-pod]");
-        if (!pill) return;
-        state.fillsFilter.podId = pill.dataset.fillPod || "";
-        state.fillsFilter.limit = 80;
-        refreshDeskFills().catch(() => {});
-      });
-    }
-    if ($("fillsCatTabs")) {
-      $("fillsCatTabs").addEventListener("click", (ev) => {
-        const pill = ev.target.closest("[data-fill-cat]");
-        if (!pill) return;
-        state.fillsFilter.category = pill.dataset.fillCat || "all";
-        document.querySelectorAll("#fillsCatTabs .filter-pill").forEach((b) => {
-          b.classList.toggle("active", b === pill);
-        });
-        refreshDeskFills().catch(() => {});
-      });
-    }
-    if ($("btnRefreshFills")) {
-      $("btnRefreshFills").addEventListener("click", () => {
-        refreshDeskFills().catch(() => {});
-      });
-    }
-    if ($("btnLoadMoreFills")) {
-      $("btnLoadMoreFills").addEventListener("click", () => {
-        state.fillsFilter.limit = (state.fillsFilter.limit || 80) + 100;
-        refreshDeskFills().catch(() => {});
-      });
-    }
-    if ($("btnBackfillFills")) {
-      $("btnBackfillFills").addEventListener("click", async () => {
-        const btn = $("btnBackfillFills");
-        const banner = $("demoActionBanner");
-        btn.disabled = true;
-        btn.textContent = "同步中...";
-        try {
-          const res = await apiFetch("/api/desk/fills/backfill", { method: "POST" });
-          await Promise.all([refreshDeskFills(), refreshDeskOverview()]);
-          if (banner) {
-            banner.className = "status-banner show ok";
-            banner.textContent = `历史成交同步完成：新增 ${res.inserted || 0} 笔，已去重跳过 ${res.skipped || 0} 笔。`;
-          }
-        } catch (err) {
-          if (banner) {
-            banner.className = "status-banner show err";
-            banner.textContent = `历史成交同步失败: ${err.message}`;
-          }
-        } finally {
-          btn.disabled = false;
-          btn.textContent = "同步历史";
-        }
-      });
-    }
-    if ($("podFillsBackdrop")) $("podFillsBackdrop").addEventListener("click", closePodFillsDrawer);
-    if ($("btnClosePodDrawer")) $("btnClosePodDrawer").addEventListener("click", closePodFillsDrawer);
-    if ($("btnDrawerFilterTable")) {
-      $("btnDrawerFilterTable").addEventListener("click", () => {
-        const pid = state.drawerPodId;
-        closePodFillsDrawer();
-        if (pid) {
-          state.fillsFilter.podId = pid;
-          refreshDeskFills().catch(() => {});
-          const panel = $("deskFillsPanel");
-          if (panel) panel.scrollIntoView({ behavior: "smooth", block: "start" });
-        }
-      });
-    }
-
-    $("btnStartDemo").addEventListener("click", async () => {
-      const banner = $("demoActionBanner");
-      try {
-        await apiFetch("/api/pods/start-all", { method: "POST" });
-        banner.className = "status-banner show ok";
-        banner.textContent = "已启动全部勾选的独立仓，正在加载历史K线并恢复独立账本...";
-        await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods()]);
-      } catch (err) {
-        banner.className = "status-banner show err";
-        banner.textContent = `全部启动失败: ${err.message}`;
-      }
-    });
-
-    $("btnStopDemo").addEventListener("click", async () => {
-      const banner = $("demoActionBanner");
-      try {
-        await apiFetch("/api/pods/stop-all", { method: "POST" });
-        banner.className = "status-banner show ok";
-        banner.textContent = "已停止全部运行中的独立仓。";
-        await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods()]);
-      } catch (err) {
-        banner.className = "status-banner show err";
-        banner.textContent = `全部停止失败: ${err.message}`;
-      }
-    });
-
-    $("btnRefreshLogs").addEventListener("click", refreshLogs);
-    $("btnClearLogBox").addEventListener("click", () => {
-      $("logTerminal").textContent = "";
-    });
-
-    // Portfolio Backtest View
-    document.querySelectorAll("[data-period]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.btPeriod = btn.dataset.period;
-        document.querySelectorAll("[data-period]").forEach((b) => b.classList.toggle("active", b === btn));
-        renderPortfolioView();
-      });
-    });
-
-    $("btnRunBacktest").addEventListener("click", async () => {
-      const btn = $("btnRunBacktest");
-      const banner = $("btRunBanner");
-      const coins = Array.from(document.querySelectorAll(".bt-coin:checked")).map((el) => el.value);
-      if (coins.length === 0) {
-        if (banner) {
-          banner.className = "status-banner show err";
-          banner.textContent = "请至少选择一个币种。";
-        }
-        return;
-      }
-      btn.disabled = true;
-      btn.textContent = "检测数据 / 回测中...";
-      if (banner) {
-        banner.className = "status-banner show ok";
-        banner.textContent = "正在检测所需历史行情并运行回测（首次缺少数据时会自动下载，请稍候）...";
-      }
-      try {
-        const res = await apiFetch("/api/backtest/run", {
-          method: "POST",
-          body: JSON.stringify({
-            coins,
-            exchange: $("btExchange").value,
-            period: state.btPeriod,
-            donchian: Number($("btDonchian").value),
-            er: Number($("btEr").value),
-            trail: Number($("btTrail").value),
-            risk: Number($("btRisk").value) / 100.0,
-            max_leverage: Number($("btLev").value),
-          }),
-        });
-        state.customRun = res;
-        renderPortfolioView();
-        if (banner) {
-          const dlCnt = (res.downloaded_files && res.downloaded_files.length) || 0;
-          const dlHint = dlCnt > 0 ? `（已自动下载 ${dlCnt} 份缺失历史行情）` : "";
-          banner.className = "status-banner show ok";
-          banner.textContent = `自定义回测完成${dlHint}。`;
-        }
-      } catch (err) {
-        if (banner) {
-          banner.className = "status-banner show err";
-          banner.textContent = `回测运行失败: ${err.message}`;
-        }
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "运行自定义回测";
-      }
-    });
-
-    function ensureChart(key, elId) {
-      if (!window.echarts) return null;
-      if (!state.charts[key]) {
-        state.charts[key] = echarts.init(document.getElementById(elId));
-      }
-      return state.charts[key];
-    }
-
-    function renderPortfolioView() {
-      const d = state.backtestData;
-      if (!d) return;
-
-      const periodLabel = state.btPeriod === "2024" ? "2024" : "2026-YTD";
-      const rows = (d.portfolio_comparison || []).filter((r) => r.period === periodLabel);
-      const eqData = state.btPeriod === "2024" ? d.equity_2024 : d.equity_2026;
-
-      // Determine KPI source: customRun (if matches period) or OKX 3-coin preset
-      const useCustom = state.customRun && state.customRun.metrics.period === periodLabel;
-      const presetOkx = rows.find((r) => r.strategy.includes("Portfolio BTC+ETH+SOL (OKX)")) || rows[0];
-      const kpiSrc = useCustom ? state.customRun.metrics : presetOkx;
-
-      if (kpiSrc) {
-        const kpis = [
-          { label: `${useCustom ? "自定义" : "预设 OKX 3币"}期末净值`, val: `${fmtNum(kpiSrc.end_usdt)} U`, cls: "" },
-          { label: "净收益率", val: `${fmtNum(kpiSrc.total_ret_pct, 2, true)}%`, cls: clsSigned(kpiSrc.total_ret_pct) },
-          { label: "最大回撤", val: `${fmtNum(kpiSrc.max_dd_pct)}%`, cls: "neg" },
-          { label: "年化夏普", val: fmtNum(kpiSrc.sharpe), cls: "" },
-          { label: "完整交易次数", val: `${kpiSrc.trades}`, cls: "" },
-          { label: "手续费磨损", val: `${fmtNum(kpiSrc.fees_usdt)} U`, cls: "" },
-          { label: "资金费率净收支", val: `${fmtNum(kpiSrc.funding_usdt, 2, true)} U`, cls: clsSigned(kpiSrc.funding_usdt) },
-        ];
-        $("btKpiStrip").innerHTML = kpis.map((k) => `
-          <div class="kpi-card">
-            <div class="kpi-label">${k.label}</div>
-            <div class="kpi-val ${k.cls}">${k.val}</div>
-          </div>
-        `).join("");
-      }
-
-      // Custom breakdown table
-      if (useCustom && state.customRun.coin_breakdown) {
-        $("customBreakdownPanel").style.display = "block";
-        $("customBreakdownBody").innerHTML = Object.entries(state.customRun.coin_breakdown).map(([c, st]) => `
-          <tr>
-            <td><strong>${c}</strong></td>
-            <td class="num">${st.trades}</td>
-            <td class="num">${st.wins}</td>
-            <td class="num">${fmtNum(st.fees)}</td>
-            <td class="num ${clsSigned(st.funding)}">${fmtNum(st.funding, 2, true)}</td>
-            <td class="num ${clsSigned(st.net_pnl)}">${fmtNum(st.net_pnl, 2, true)}</td>
-          </tr>
-        `).join("");
-      } else {
-        $("customBreakdownPanel").style.display = "none";
-      }
-
-      // Portfolio comparison table
-      $("portfolioTableBody").innerHTML = rows.map((r) => `
-        <tr>
-          <td>${r.strategy}</td>
-          <td class="num">${r.days}</td>
-          <td class="num">${fmtNum(r.end_usdt)}</td>
-          <td class="num ${clsSigned(r.net_pnl)}">${fmtNum(r.net_pnl, 2, true)}</td>
-          <td class="num ${clsSigned(r.total_ret_pct)}">${fmtNum(r.total_ret_pct, 2, true)}%</td>
-          <td class="num neg">${fmtNum(r.max_dd_pct)}%</td>
-          <td class="num">${fmtNum(r.sharpe)}</td>
-          <td class="num">${r.trades}${r.win_rate_pct !== null ? ` (${fmtNum(r.win_rate_pct, 1)}%)` : ""}</td>
-          <td class="num">${fmtNum(r.fees_usdt)}</td>
-          <td class="num ${clsSigned(r.funding_usdt)}">${fmtNum(r.funding_usdt, 2, true)}</td>
-        </tr>
-      `).join("");
-
-      // Charts
-      const hasPresetDates = Boolean(eqData && eqData.dates && eqData.dates.length > 0);
-      const baseDates = hasPresetDates ? eqData.dates : (useCustom ? (state.customRun.dates || []) : []);
-      if (baseDates.length > 0) {
-        const seriesLabels = {
-          equal_weight_hold: "等权现货持有 (1x)",
-          portfolio_btc_eth_sol_okx: "3币组合 (OKX)",
-          portfolio_btc_eth_sol_binance: "3币组合 (Binance)",
-          btc_only_okx: "BTC 单币",
-          eth_only_okx: "ETH 单币",
-          sol_only_okx: "SOL 单币",
-        };
-        const palette = {
-          equal_weight_hold: "#64748B",
-          portfolio_btc_eth_sol_okx: "#3B82F6",
-          portfolio_btc_eth_sol_binance: "#10B981",
-          btc_only_okx: "#F59E0B",
-          eth_only_okx: "#A855F7",
-          sol_only_okx: "#EC4899",
-        };
-
-        const eqSeries = [];
-        const ddSeries = [];
-        if (hasPresetDates) {
-          for (const [k, label] of Object.entries(seriesLabels)) {
-            const vals = eqData.series[k];
-            if (!vals) continue;
-            const isMain = k.startsWith("portfolio_");
-            eqSeries.push({
-              name: label,
-              type: "line",
-              showSymbol: false,
-              lineStyle: { width: isMain ? 2.4 : 1.5, type: k === "equal_weight_hold" ? "dashed" : "solid" },
-              itemStyle: { color: palette[k] },
-              data: vals,
-            });
-            if (isMain || k === "equal_weight_hold") {
-              let peak = -Infinity;
-              const dds = vals.map((v) => {
-                if (v === null) return null;
-                if (v > peak) peak = v;
-                return Number((((v / peak) - 1) * 100).toFixed(2));
-              });
-              ddSeries.push({
-                name: label,
-                type: "line",
-                showSymbol: false,
-                lineStyle: { width: 1.6 },
-                itemStyle: { color: palette[k] },
-                data: dds,
-              });
-            }
-          }
-        }
-
-        if (useCustom) {
-          const customMap = {};
-          state.customRun.dates.forEach((dt, i) => { customMap[dt] = state.customRun.equity[i]; });
-          const customVals = baseDates.map((dt) => customMap[dt] ?? null);
-          const customDdMap = {};
-          state.customRun.dates.forEach((dt, i) => { customDdMap[dt] = state.customRun.drawdown[i]; });
-          const customDds = baseDates.map((dt) => customDdMap[dt] ?? null);
-
-          eqSeries.unshift({
-            name: `★ ${state.customRun.metrics.strategy}`,
-            type: "line",
-            showSymbol: false,
-            lineStyle: { width: 3 },
-            itemStyle: { color: "#FBBF24" },
-            data: customVals,
-          });
-          ddSeries.unshift({
-            name: `★ ${state.customRun.metrics.strategy}`,
-            type: "line",
-            showSymbol: false,
-            lineStyle: { width: 2.2 },
-            itemStyle: { color: "#FBBF24" },
-            data: customDds,
-          });
-        }
-
-        const ct = getChartTheme();
-        const mobile = isMobileViewport();
-        const chEq = ensureChart("eq", "chartEquity");
-        if (chEq) {
-          chEq.setOption({
-            backgroundColor: "transparent",
-            tooltip: { trigger: "axis", confine: true, backgroundColor: ct.tooltipBg, borderColor: ct.tooltipBorder, textStyle: { color: ct.tooltipText, fontSize: 12 } },
-            legend: { type: mobile ? "scroll" : "plain", top: 0, textStyle: { color: ct.axisLabel, fontSize: mobile ? 11 : 12 } },
-            grid: { left: mobile ? 46 : 56, right: mobile ? 12 : 20, top: mobile ? 36 : 40, bottom: mobile ? 54 : 52 },
-            xAxis: { type: "category", data: baseDates, axisLabel: { color: ct.axisLabel, fontSize: mobile ? 10 : 12 }, axisLine: { lineStyle: { color: ct.axisLine } } },
-            yAxis: { type: "value", scale: true, axisLabel: { color: ct.axisLabel, fontSize: mobile ? 10 : 12 }, splitLine: { lineStyle: { color: ct.splitLine } } },
-            dataZoom: [{ type: "inside" }, { type: "slider", height: 18, bottom: 8 }],
-            series: eqSeries,
-          }, true);
-        }
-
-        const chDd = ensureChart("dd", "chartDrawdown");
-        if (chDd) {
-          chDd.setOption({
-            backgroundColor: "transparent",
-            tooltip: { trigger: "axis", confine: true, backgroundColor: ct.tooltipBg, borderColor: ct.tooltipBorder, textStyle: { color: ct.tooltipText, fontSize: 12 } },
-            legend: { type: mobile ? "scroll" : "plain", top: 0, textStyle: { color: ct.axisLabel, fontSize: mobile ? 11 : 12 } },
-            grid: { left: mobile ? 46 : 56, right: mobile ? 12 : 20, top: mobile ? 34 : 36, bottom: 28 },
-            xAxis: { type: "category", data: baseDates, axisLabel: { color: ct.axisLabel, fontSize: mobile ? 10 : 12 }, axisLine: { lineStyle: { color: ct.axisLine } } },
-            yAxis: { type: "value", axisLabel: { color: ct.axisLabel, fontSize: mobile ? 10 : 12, formatter: "{value}%" }, splitLine: { lineStyle: { color: ct.splitLine } } },
-            series: ddSeries,
-          }, true);
-        }
-      }
-    }
-
-    // Sensitivity View
-    document.querySelectorAll("[data-trail]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.sensTrail = Number(btn.dataset.trail);
-        document.querySelectorAll("[data-trail]").forEach((b) => b.classList.toggle("active", b === btn));
-        renderSensitivityView();
-      });
-    });
-
-    function renderSensitivityView() {
-      const grid = (state.backtestData && state.backtestData.sensitivity_grid) || [];
-      if (grid.length === 0) return;
-
-      const prof24 = grid.filter((r) => r.ret_2024_pct > 0).length;
-      const prof26 = grid.filter((r) => r.ret_2026_pct > 0).length;
-      const profBoth = grid.filter((r) => r.both_profitable).length;
-      const sortedComp = grid.map((r) => r.compounded_usdt).sort((a, b) => a - b);
-      const medianComp = sortedComp[Math.floor(sortedComp.length / 2)];
-      const worstDd = Math.min(...grid.map((r) => r.worst_dd_pct));
-
-      $("sensKpiStrip").innerHTML = [
-        { label: "2024 盈利组合", val: `${prof24} / ${grid.length} (${((prof24 / grid.length) * 100).toFixed(0)}%)`, cls: "pos" },
-        { label: "2026 盈利组合", val: `${prof26} / ${grid.length} (${((prof26 / grid.length) * 100).toFixed(0)}%)`, cls: "pos" },
-        { label: "双期同时盈利", val: `${profBoth} / ${grid.length}`, cls: "pos" },
-        { label: "两期复利净值中位数", val: `${fmtNum(medianComp)} U`, cls: "" },
-        { label: "27 组最差回撤", val: `${fmtNum(worstDd)}%`, cls: "neg" },
-      ].map((k) => `
-        <div class="kpi-card">
-          <div class="kpi-label">${k.label}</div>
-          <div class="kpi-val ${k.cls}">${k.val}</div>
-        </div>
-      `).join("");
-
-      $("sensTableBody").innerHTML = grid.map((r) => `
-        <tr>
-          <td class="num">${r.donchian}</td>
-          <td class="num">${fmtNum(r.er_threshold)}</td>
-          <td class="num">${fmtNum(r.trail_atr_mult, 1)}</td>
-          <td class="num ${clsSigned(r.ret_2024_pct)}">${fmtNum(r.ret_2024_pct, 2, true)}%</td>
-          <td class="num neg">${fmtNum(r.dd_2024_pct)}%</td>
-          <td class="num">${fmtNum(r.sharpe_2024)}</td>
-          <td class="num ${clsSigned(r.ret_2026_pct)}">${fmtNum(r.ret_2026_pct, 2, true)}%</td>
-          <td class="num neg">${fmtNum(r.dd_2026_pct)}%</td>
-          <td class="num">${fmtNum(r.sharpe_2026)}</td>
-          <td class="num"><strong>${fmtNum(r.compounded_usdt)}</strong></td>
-          <td class="num neg">${fmtNum(r.worst_dd_pct)}%</td>
-          <td class="pos">${r.both_profitable ? "是" : "否"}</td>
-        </tr>
-      `).join("");
-
-      const dcs = [15, 20, 25];
-      const ers = [0.22, 0.28, 0.34];
-      const slice = grid.filter((r) => Math.abs(r.trail_atr_mult - state.sensTrail) < 1e-6);
-      const heatData = [];
-      for (let xi = 0; xi < dcs.length; xi++) {
-        for (let yi = 0; yi < ers.length; yi++) {
-          const match = slice.find((r) => r.donchian === dcs[xi] && Math.abs(r.er_threshold - ers[yi]) < 1e-6);
-          heatData.push([xi, yi, match ? match.compounded_usdt : 0, match]);
-        }
-      }
-
-      const ct = getChartTheme();
-      const mobile = isMobileViewport();
-      const chHm = ensureChart("hm", "chartHeatmap");
-      if (chHm) {
-        chHm.setOption({
-          backgroundColor: "transparent",
-          tooltip: {
-            confine: true,
-            backgroundColor: ct.tooltipBg,
-            borderColor: ct.tooltipBorder,
-            textStyle: { color: ct.tooltipText, fontSize: 12 },
-            formatter: (p) => {
-              const r = p.data[3];
-              if (!r) return "";
-              return `Donchian=${r.donchian}, ER=${r.er_threshold}, Trail=${r.trail_atr_mult}<br/>` +
-                `两期复利净值: <b>${r.compounded_usdt} USDT</b><br/>` +
-                `2024: +${r.ret_2024_pct}% (回撤 ${r.dd_2024_pct}%)<br/>` +
-                `2026: +${r.ret_2026_pct}% (回撤 ${r.dd_2026_pct}%)`;
-            },
-          },
-          grid: { left: mobile ? 54 : 90, right: mobile ? 14 : 40, top: 20, bottom: mobile ? 66 : 70 },
-          xAxis: { type: "category", data: dcs.map((x) => `DC ${x}`), axisLabel: { color: ct.tooltipText, fontSize: mobile ? 11 : 12 } },
-          yAxis: { type: "category", data: ers.map((y) => `ER ${y}`), axisLabel: { color: ct.tooltipText, fontSize: mobile ? 11 : 12 } },
-          visualMap: {
-            dimension: 2,
-            min: 1450,
-            max: 2100,
-            calculable: true,
-            orient: "horizontal",
-            left: "center",
-            bottom: 8,
-            itemWidth: mobile ? 14 : 20,
-            itemHeight: mobile ? 110 : 140,
-            inRange: { color: ["#1E3A5F", "#2563EB", "#10B981"] },
-            textStyle: { color: ct.axisLabel, fontSize: mobile ? 11 : 12 },
-          },
-          series: [{
-            type: "heatmap",
-            data: heatData,
-            label: {
-              show: true,
-              color: "#FFFFFF",
-              fontWeight: "bold",
-              fontSize: mobile ? 11 : 12,
-              formatter: (p) => `${p.data[2].toFixed(0)} U`,
-            },
-            emphasis: { itemStyle: { shadowBlur: 10, shadowColor: "rgba(0,0,0,0.5)" } },
-          }],
-        }, true);
-      }
-    }
-
-    // Strategy A vs B View
-    function renderCompareView() {
-      const rows = (state.backtestData && state.backtestData.comparison_summary) || [];
-      $("compareTableBody").innerHTML = rows.map((r) => `
-        <tr>
-          <td class="num">${r.period}</td>
-          <td>${r.strategy}</td>
-          <td class="num">${r.days}</td>
-          <td class="num">${fmtNum(r.end_usdt)}</td>
-          <td class="num ${clsSigned(r.net_pnl)}">${fmtNum(r.net_pnl, 2, true)}</td>
-          <td class="num ${clsSigned(r.total_ret_pct)}">${fmtNum(r.total_ret_pct, 2, true)}%</td>
-          <td class="num ${clsSigned(r.ann_ret_pct)}">${fmtNum(r.ann_ret_pct, 2, true)}%</td>
-          <td class="num neg">${fmtNum(r.max_dd_pct)}%</td>
-          <td class="num">${fmtNum(r.sharpe)}</td>
-          <td class="num">${r.trades}</td>
-          <td class="num">${fmtNum(r.fees_usdt)}</td>
-          <td class="num ${clsSigned(r.funding_usdt)}">${fmtNum(r.funding_usdt, 2, true)}</td>
-        </tr>
-      `).join("");
-    }
-
-    // Multi-Pod View
-    async function loadPods(opts = {}) {
-      const [stratRes, podsRes] = await Promise.all([
-        apiFetch("/api/strategies"),
-        apiFetch("/api/pods"),
-      ]);
-      state.strategies = stratRes.strategies || [];
-      state.podsData = podsRes;
-      renderPodsView(opts);
-    }
-
-    function setPodsBanner(kind, text) {
-      const el = $("podsBanner");
-      if (!text) {
-        el.className = "status-banner";
-        el.textContent = "";
-        return;
-      }
-      el.className = `status-banner show ${kind}`;
-      el.textContent = text;
-    }
-
-    function defaultParamsForStrategy(strategyId, timeframe, leverage) {
-      const lev = Number(leverage) || 3;
-      const spec = (state.strategies || []).find((s) => s.strategy_id === strategyId);
-      if (strategyId === "perp_candle_flip") {
-        return {
-          tp_roi_pct: 0.10,
-          sl_roi_pct: 0.15,
-          margin_fraction: 0.35,
-          ema_period: 200,
-          atr_period: 14,
-          min_body_atr: 0.5,
-          min_streak: 1,
-          require_engulfing: true,
-          min_vol_ratio: 0.0,
-          ...(spec && spec.default_params ? spec.default_params : {}),
-        };
-      }
-      if (strategyId === "perp_trend_grid") {
-        const maxLevGrid = Number(Math.min(1.5, lev).toFixed(2));
-        return {
-          levels: 5,
-          atr_mult: 1.2,
-          step_min_pct: 0.012,
-          step_max_pct: 0.035,
-          ema_period: 200,
-          atr_period: 24,
-          er_period: 24,
-          er_pause_threshold: 0.35,
-          cooldown_bars: 4,
-          ...(spec && spec.default_params ? spec.default_params : {}),
-          max_leverage: maxLevGrid,
-        };
-      }
-      const maxLev = Number(Math.min(1.5, lev).toFixed(2));
-      return ["5M", "15M", "1H"].includes(String(timeframe || "").toUpperCase())
-        ? { donchian_period: 40, er_threshold: 0.30, trail_atr_mult: 3.5, risk_per_trade: 0.012, max_leverage: maxLev }
-        : { donchian_period: 25, er_threshold: 0.28, trail_atr_mult: 3.0, risk_per_trade: 0.012, max_leverage: maxLev };
-    }
-
-    function renderStrategyParamFields(strategyId, params = {}, dll = 0.03, lockTradingAttr = "") {
-      if (strategyId === "perp_trend_grid") {
-        return `
-          <div class="field">
-            <label>网格层数 / 名义杠杆</label>
-            <div style="display:flex;gap:6px;">
-              <input type="number" class="pod-levels" step="1" min="2" max="20" value="${params.levels ?? 5}" ${lockTradingAttr} />
-              <input type="number" class="pod-maxlev" step="0.1" min="0.2" max="5" value="${params.max_leverage ?? 1.5}" ${lockTradingAttr} />
-            </div>
-          </div>
-          <div class="field">
-            <label>ATR倍数 / 顺势EMA</label>
-            <div style="display:flex;gap:6px;">
-              <input type="number" class="pod-atrmult" step="0.1" min="0.2" max="5" value="${params.atr_mult ?? 1.2}" ${lockTradingAttr} />
-              <input type="number" class="pod-ema" step="10" min="10" max="1000" value="${params.ema_period ?? 200}" ${lockTradingAttr} />
-            </div>
-          </div>
-          <div class="field">
-            <label>最小格距 / 最大格距</label>
-            <div style="display:flex;gap:6px;">
-              <input type="number" class="pod-stepmin" step="0.002" min="0.002" max="0.2" value="${params.step_min_pct ?? 0.012}" ${lockTradingAttr} />
-              <input type="number" class="pod-stepmax" step="0.005" min="0.005" max="0.5" value="${params.step_max_pct ?? 0.035}" ${lockTradingAttr} />
-            </div>
-          </div>
-          <div class="field">
-            <label>ER暂停阈值 / 日熔断</label>
-            <div style="display:flex;gap:6px;">
-              <input type="number" class="pod-erpause" step="0.01" min="0.05" max="1" value="${params.er_pause_threshold ?? 0.35}" ${lockTradingAttr} />
-              <input type="number" class="pod-dll" step="0.01" min="0" max="0.2" value="${dll ?? 0.03}" ${lockTradingAttr} />
-            </div>
-          </div>
-        `;
-      }
-      if (strategyId === "perp_candle_flip") {
-        const engulf = params.require_engulfing !== false;
-        return `
-          <div class="field">
-            <label>止盈 ROI / 止损 ROI</label>
-            <div style="display:flex;gap:6px;">
-              <input type="number" class="pod-tp" step="0.01" min="0.01" max="2" value="${params.tp_roi_pct ?? 0.10}" ${lockTradingAttr} title="如 0.10 表示 +10% 保证金止盈" />
-              <input type="number" class="pod-sl" step="0.01" min="0.01" max="0.95" value="${params.sl_roi_pct ?? 0.15}" ${lockTradingAttr} title="如 0.15 表示 -15% 保证金止损" />
-            </div>
-          </div>
-          <div class="field">
-            <label>保证金占比 / EMA</label>
-            <div style="display:flex;gap:6px;">
-              <input type="number" class="pod-mfrac" step="0.05" min="0.05" max="1" value="${params.margin_fraction ?? 0.35}" ${lockTradingAttr} title="每笔占用本金比例 (0.35 = 35%)" />
-              <input type="number" class="pod-ema" step="10" min="0" max="1000" value="${params.ema_period ?? 200}" ${lockTradingAttr} title="0 表示关闭顺势均线过滤" />
-            </div>
-          </div>
-          <div class="field">
-            <label>实体 ATR 倍数 / 连根</label>
-            <div style="display:flex;gap:6px;">
-              <input type="number" class="pod-bodyatr" step="0.1" min="0" max="5" value="${params.min_body_atr ?? 0.5}" ${lockTradingAttr} />
-              <input type="number" class="pod-streak" step="1" min="1" max="10" value="${params.min_streak ?? 1}" ${lockTradingAttr} />
-            </div>
-          </div>
-          <div class="field">
-            <label>吞没形态 / 日熔断</label>
-            <div style="display:flex;gap:6px;">
-              <select class="pod-engulf" ${lockTradingAttr}>
-                <option value="1" ${engulf ? "selected" : ""}>吞没: 是</option>
-                <option value="0" ${!engulf ? "selected" : ""}>吞没: 否</option>
-              </select>
-              <input type="number" class="pod-dll" step="0.01" min="0" max="0.2" value="${dll ?? 0.03}" ${lockTradingAttr} />
-            </div>
-          </div>
-        `;
-      }
-      return `
-        <div class="field">
-          <label>单笔止损风险</label>
-          <input type="number" class="pod-risk" step="0.001" min="0.002" max="0.05" value="${params.risk_per_trade ?? 0.012}" ${lockTradingAttr} />
-        </div>
-        <div class="field">
-          <label>名义杠杆上限</label>
-          <input type="number" class="pod-maxlev" step="0.1" min="0.2" max="5" value="${params.max_leverage ?? 1.5}" ${lockTradingAttr} />
-        </div>
-        <div class="field">
-          <label>Donchian / ER</label>
-          <div style="display:flex;gap:6px;">
-            <input type="number" class="pod-dc" min="5" max="100" value="${params.donchian_period ?? 25}" ${lockTradingAttr} />
-            <input type="number" class="pod-er" step="0.01" min="0" max="1" value="${params.er_threshold ?? 0.28}" ${lockTradingAttr} />
-          </div>
-        </div>
-        <div class="field">
-          <label>移动止损 / 日熔断</label>
-          <div style="display:flex;gap:6px;">
-            <input type="number" class="pod-trail" step="0.5" min="1" max="10" value="${params.trail_atr_mult ?? 3.0}" ${lockTradingAttr} />
-            <input type="number" class="pod-dll" step="0.01" min="0" max="0.2" value="${dll ?? 0.03}" ${lockTradingAttr} />
-          </div>
-        </div>
-      `;
-    }
-
-    function collectPodFromCard(card, base = {}) {
-      const coins = card.querySelector(".pod-coins").value
-        .split(",")
-        .map((s) => s.trim().toUpperCase())
-        .filter(Boolean);
-      const uniqCoins = [...new Set(coins)];
-      const strategyId = card.querySelector(".pod-strategy").value || "perp_atr_trend";
-      const dllEl = card.querySelector(".pod-dll");
-      const dllVal = dllEl ? Number(dllEl.value) : Number(base.daily_loss_limit_pct ?? 0.03);
-
-      let params;
-      if (strategyId === "perp_trend_grid") {
-        params = {
-          ...(base.strategy_id === strategyId ? (base.params || {}) : {}),
-          levels: Number(card.querySelector(".pod-levels").value),
-          max_leverage: Number(card.querySelector(".pod-maxlev").value),
-          atr_mult: Number(card.querySelector(".pod-atrmult").value),
-          ema_period: Number(card.querySelector(".pod-ema").value),
-          step_min_pct: Number(card.querySelector(".pod-stepmin").value),
-          step_max_pct: Number(card.querySelector(".pod-stepmax").value),
-          er_pause_threshold: Number(card.querySelector(".pod-erpause").value),
-          atr_period: Number((base.params && base.params.atr_period) ?? 24),
-          er_period: Number((base.params && base.params.er_period) ?? 24),
-          cooldown_bars: Number((base.params && base.params.cooldown_bars) ?? 4),
-        };
-      } else if (strategyId === "perp_candle_flip") {
-        params = {
-          ...(base.strategy_id === strategyId ? (base.params || {}) : {}),
-          tp_roi_pct: Number(card.querySelector(".pod-tp").value),
-          sl_roi_pct: Number(card.querySelector(".pod-sl").value),
-          margin_fraction: Number(card.querySelector(".pod-mfrac").value),
-          ema_period: Number(card.querySelector(".pod-ema").value),
-          atr_period: Number((base.params && base.params.atr_period) ?? 14),
-          min_body_atr: Number(card.querySelector(".pod-bodyatr").value),
-          min_streak: Number(card.querySelector(".pod-streak").value),
-          require_engulfing: card.querySelector(".pod-engulf").value === "1",
-          min_vol_ratio: Number((base.params && base.params.min_vol_ratio) ?? 0.0),
-        };
-      } else {
-        params = {
-          ...(base.strategy_id === strategyId ? (base.params || {}) : {}),
-          donchian_period: Number(card.querySelector(".pod-dc").value),
-          er_threshold: Number(card.querySelector(".pod-er").value),
-          trail_atr_mult: Number(card.querySelector(".pod-trail").value),
-          risk_per_trade: Number(card.querySelector(".pod-risk").value),
-          max_leverage: Number(card.querySelector(".pod-maxlev").value),
-        };
-      }
-
-      return {
-        pod_id: card.dataset.podId || base.pod_id,
-        name: card.querySelector(".pod-name").value.trim(),
-        enabled: card.querySelector(".pod-enabled").checked,
-        account: base.account || "default",
-        initial_capital_usdt: Number(card.querySelector(".pod-capital").value),
-        margin_mode: base.margin_mode || "isolated",
-        leverage: Number(card.querySelector(".pod-lev").value),
-        strategy_id: strategyId,
-        timeframe: card.querySelector(".pod-tf").value || "4H",
-        coins: uniqCoins,
-        daily_loss_limit_pct: dllVal,
-        params,
-      };
-    }
-
-    function captureDirtyPodDrafts() {
-      const drafts = {};
-      document.querySelectorAll("#podsCardGrid .pod-card.dirty").forEach((card) => {
-        const pid = card.dataset.podId;
-        if (!pid) return;
-        drafts[pid] = collectPodFromCard(card);
-      });
-      return drafts;
-    }
-
-    function getDirtyPodIds() {
-      return Array.from(document.querySelectorAll("#podsCardGrid .pod-card.dirty"))
-        .map((c) => c.dataset.podId)
-        .filter(Boolean);
-    }
-
-    function diffPodCard(card, origPod) {
-      const cur = collectPodFromCard(card, origPod);
-      const op = origPod.params || {};
-      const cp = cur.params || {};
-      const nameChanged = cur.name !== String(origPod.name || "").trim();
-      const enabledChanged = cur.enabled !== Boolean(origPod.enabled);
-
-      let paramsChanged = cur.strategy_id !== (origPod.strategy_id || "perp_atr_trend");
-      if (!paramsChanged) {
-        if (cur.strategy_id === "perp_candle_flip") {
-          paramsChanged = (
-            Math.abs((Number.isFinite(cp.tp_roi_pct) ? cp.tp_roi_pct : -1) - Number(op.tp_roi_pct ?? 0.10)) > 1e-6 ||
-            Math.abs((Number.isFinite(cp.sl_roi_pct) ? cp.sl_roi_pct : -1) - Number(op.sl_roi_pct ?? 0.15)) > 1e-6 ||
-            Math.abs((Number.isFinite(cp.margin_fraction) ? cp.margin_fraction : -1) - Number(op.margin_fraction ?? 0.35)) > 1e-6 ||
-            cp.ema_period !== Number(op.ema_period ?? 200) ||
-            Math.abs((Number.isFinite(cp.min_body_atr) ? cp.min_body_atr : -1) - Number(op.min_body_atr ?? 0.5)) > 1e-6 ||
-            cp.min_streak !== Number(op.min_streak ?? 1) ||
-            Boolean(cp.require_engulfing) !== Boolean(op.require_engulfing !== false)
-          );
-        } else if (cur.strategy_id === "perp_trend_grid") {
-          paramsChanged = (
-            cp.levels !== Number(op.levels ?? 5) ||
-            Math.abs((Number.isFinite(cp.max_leverage) ? cp.max_leverage : -1) - Number(op.max_leverage ?? 1.5)) > 1e-6 ||
-            Math.abs((Number.isFinite(cp.atr_mult) ? cp.atr_mult : -1) - Number(op.atr_mult ?? 1.2)) > 1e-6 ||
-            cp.ema_period !== Number(op.ema_period ?? 200) ||
-            Math.abs((Number.isFinite(cp.step_min_pct) ? cp.step_min_pct : -1) - Number(op.step_min_pct ?? 0.012)) > 1e-6 ||
-            Math.abs((Number.isFinite(cp.step_max_pct) ? cp.step_max_pct : -1) - Number(op.step_max_pct ?? 0.035)) > 1e-6 ||
-            Math.abs((Number.isFinite(cp.er_pause_threshold) ? cp.er_pause_threshold : -1) - Number(op.er_pause_threshold ?? 0.35)) > 1e-6
-          );
-        } else {
-          paramsChanged = (
-            cp.donchian_period !== Number(op.donchian_period ?? 25) ||
-            Math.abs((Number.isFinite(cp.er_threshold) ? cp.er_threshold : -1) - Number(op.er_threshold ?? 0.28)) > 1e-6 ||
-            Math.abs((Number.isFinite(cp.trail_atr_mult) ? cp.trail_atr_mult : -1) - Number(op.trail_atr_mult ?? 3.0)) > 1e-6 ||
-            Math.abs((Number.isFinite(cp.risk_per_trade) ? cp.risk_per_trade : -1) - Number(op.risk_per_trade ?? 0.012)) > 1e-6 ||
-            Math.abs((Number.isFinite(cp.max_leverage) ? cp.max_leverage : -1) - Number(op.max_leverage ?? 1.5)) > 1e-6
-          );
-        }
-      }
-
-      const tradingChanged = (
-        paramsChanged ||
-        Math.abs((Number.isFinite(cur.initial_capital_usdt) ? cur.initial_capital_usdt : -1) - Number(origPod.initial_capital_usdt || 0)) > 1e-6 ||
-        cur.coins.join(",") !== (origPod.coins || []).join(",") ||
-        cur.timeframe !== (origPod.timeframe || "4H") ||
-        cur.leverage !== Number(origPod.leverage) ||
-        Math.abs((Number.isFinite(cur.daily_loss_limit_pct) ? cur.daily_loss_limit_pct : -1) - Number(origPod.daily_loss_limit_pct ?? 0.03)) > 1e-6
-      );
-      return {
-        cur,
-        nameChanged,
-        enabledChanged,
-        tradingChanged,
-        isDirty: nameChanged || enabledChanged || tradingChanged,
-      };
-    }
-
-    function validatePodCardData(cur, origPod, allSavedPods, savedBudget) {
-      const p = cur.params || {};
-      if (!cur.name) return "仓位名称不能为空";
-      if (!Number.isFinite(cur.initial_capital_usdt) || cur.initial_capital_usdt <= 0) return "原始本金必须大于 0";
-      if (!cur.coins.length) return "请填写至少一个交易币种";
-      if (!Number.isInteger(cur.leverage) || cur.leverage < 1 || cur.leverage > 20) return "逐仓杠杆需为 1–20 的整数";
-
-      if (cur.strategy_id === "perp_candle_flip") {
-        if (!Number.isFinite(p.tp_roi_pct) || p.tp_roi_pct <= 0 || p.tp_roi_pct > 5.0) return "止盈 ROI 需在 0.01–5.0 之间";
-        if (!Number.isFinite(p.sl_roi_pct) || p.sl_roi_pct <= 0 || p.sl_roi_pct > 0.95) return "止损 ROI 需在 0.01–0.95 之间";
-        if (!Number.isFinite(p.margin_fraction) || p.margin_fraction <= 0 || p.margin_fraction > 1.0) return "单笔保证金占比需在 0.05–1.0 之间";
-        if (!Number.isInteger(p.ema_period) || p.ema_period < 0) return "EMA 周期需为 >= 0 的整数";
-        if (!Number.isFinite(p.min_body_atr) || p.min_body_atr < 0) return "实体 ATR 倍数需 >= 0";
-        if (!Number.isInteger(p.min_streak) || p.min_streak < 1) return "连根数需为 >= 1 的整数";
-      } else if (cur.strategy_id === "perp_trend_grid") {
-        if (!Number.isInteger(p.levels) || p.levels < 2 || p.levels > 20) return "网格层数需为 2–20 的整数";
-        if (!Number.isFinite(p.max_leverage) || p.max_leverage <= 0 || p.max_leverage > cur.leverage) {
-          return `满网名义杠杆上限 (${p.max_leverage}x) 需 > 0 且不能大于逐仓杠杆 (${cur.leverage}x)`;
-        }
-        if (!Number.isFinite(p.atr_mult) || p.atr_mult <= 0) return "ATR 倍数必须大于 0";
-        if (!Number.isInteger(p.ema_period) || p.ema_period < 10) return "EMA 周期需为 >= 10 的整数";
-        if (!Number.isFinite(p.step_min_pct) || p.step_min_pct < 0.002 || p.step_min_pct > 0.2) return "最小格距需在 0.002–0.20 之间";
-        if (!Number.isFinite(p.step_max_pct) || p.step_max_pct < p.step_min_pct || p.step_max_pct > 0.5) return "最大格距需 >= 最小格距 且 <= 0.50";
-        if (!Number.isFinite(p.er_pause_threshold) || p.er_pause_threshold <= 0 || p.er_pause_threshold > 1.0) return "ER 暂停阈值需在 (0, 1] 之间";
-      } else {
-        if (!Number.isFinite(p.max_leverage) || p.max_leverage <= 0 || p.max_leverage > cur.leverage) {
-          return `名义杠杆上限 (${p.max_leverage}x) 需 > 0 且不能大于逐仓杠杆 (${cur.leverage}x)`;
-        }
-        if (!Number.isFinite(p.risk_per_trade) || p.risk_per_trade < 0.001 || p.risk_per_trade > 0.2) {
-          return "单笔止损风险需在 0.001–0.20 之间";
-        }
-        if (!Number.isInteger(p.donchian_period) || p.donchian_period < 2) return "Donchian 周期需为 >= 2 的整数";
-        if (!Number.isFinite(p.er_threshold) || p.er_threshold < 0 || p.er_threshold > 1) return "ER 阈值需在 0–1 之间";
-        if (!Number.isFinite(p.trail_atr_mult) || p.trail_atr_mult <= 0) return "移动止损 ATR 倍数必须大于 0";
-      }
-
-      if (!Number.isFinite(cur.daily_loss_limit_pct) || cur.daily_loss_limit_pct < 0 || cur.daily_loss_limit_pct > 0.5) {
-        return "日熔断比例需在 0–0.5 之间";
-      }
-      if (cur.enabled) {
-        const otherSavedEnabledSum = allSavedPods
-          .filter((x) => x.pod_id !== origPod.pod_id && x.enabled)
-          .reduce((acc, x) => acc + Number(x.initial_capital_usdt || 0), 0);
-        if (otherSavedEnabledSum + cur.initial_capital_usdt > savedBudget + 1e-6) {
-          const left = Math.max(0, savedBudget - otherSavedEnabledSum);
-          return `已启用本金累计超出总上限（本仓当前最多可分配 ${fmtNum(left)} U）`;
-        }
-      }
-      return "";
-    }
-
-    function resetPodCardToSaved(card, origPod) {
-      const isRunning = card.dataset.running === "1";
-      const hasOpenPos = card.dataset.openPos === "1";
-      const lockAttr = (isRunning && hasOpenPos) ? 'disabled title="持仓中不可修改交易参数，避免影响移动止损与保证金"' : "";
-      card.querySelector(".pod-enabled").checked = Boolean(origPod.enabled);
-      card.querySelector(".pod-name").value = origPod.name || "";
-      card.querySelector(".pod-capital").value = origPod.initial_capital_usdt;
-      card.querySelector(".pod-coins").value = (origPod.coins || []).join(",");
-      card.querySelector(".pod-strategy").value = origPod.strategy_id || "perp_atr_trend";
-      card.querySelector(".pod-tf").value = origPod.timeframe || "4H";
-      card.querySelector(".pod-lev").value = origPod.leverage;
-      const paramBox = card.querySelector(".pod-params-grid");
-      if (paramBox) {
-        paramBox.innerHTML = renderStrategyParamFields(
-          origPod.strategy_id || "perp_atr_trend",
-          origPod.params || {},
-          origPod.daily_loss_limit_pct ?? 0.03,
-          lockAttr
-        );
-      }
-    }
-
-    function syncGlobalPodButtons() {
-      const pd = state.podsData;
-      const pods = (pd && pd.config && pd.config.pods) || [];
-      const podsProc = (pd && pd.proc_status && pd.proc_status.pods) || {};
-      const startableCnt = pods.filter((p) => p.enabled && !(podsProc[p.pod_id] && podsProc[p.pod_id].running)).length;
-      const runningCnt = pods.filter((p) => podsProc[p.pod_id] && podsProc[p.pod_id].running).length;
-
-      for (const btn of [$("btnPodsStart"), $("btnStartDemo")]) {
-        if (!btn) continue;
-        btn.disabled = startableCnt === 0;
-        btn.title = startableCnt === 0 ? "没有待启动的已启用独立仓" : "";
-      }
-      for (const btn of [$("btnPodsStop"), $("btnStopDemo")]) {
-        if (!btn) continue;
-        btn.disabled = runningCnt === 0;
-        btn.title = runningCnt === 0 ? "当前没有运行中的独立仓" : "";
-      }
-
-      const btnBudget = $("btnSaveBudget");
-      const inBudget = $("inTotalBudget");
-      if (btnBudget && inBudget && pd && pd.config) {
-        const savedBudget = Number(pd.config.total_budget_usdt || 1000);
-        const curBudget = Number(inBudget.value);
-        const savedEnabledSum = pods
-          .filter((p) => p.enabled)
-          .reduce((acc, p) => acc + Number(p.initial_capital_usdt || 0), 0);
-        const changed = Number.isFinite(curBudget) && Math.abs(curBudget - savedBudget) > 1e-6;
-        const valid = Number.isFinite(curBudget) && curBudget > 0 && curBudget + 1e-6 >= savedEnabledSum;
-        btnBudget.disabled = !changed || !valid;
-        if (Number.isFinite(curBudget) && curBudget + 1e-6 < savedEnabledSum) {
-          btnBudget.title = `总上限不能低于当前已启用仓位之和 (${fmtNum(savedEnabledSum)} U)`;
-        } else {
-          btnBudget.title = changed ? "保存总仓位资金上限" : "上限未修改";
-        }
-      }
-    }
-
-    function syncPodCardState(card) {
-      const pd = state.podsData;
-      if (!pd || !pd.config) return;
-      const pods = pd.config.pods || [];
-      const savedBudget = Number(pd.config.total_budget_usdt || 1000);
-      const pid = card.dataset.podId;
-      const origPod = pods.find((x) => x.pod_id === pid);
-      if (!origPod) return;
-
-      const isRunning = card.dataset.running === "1";
-      const hasOpenPos = card.dataset.openPos === "1";
-      const { cur, nameChanged, tradingChanged, isDirty } = diffPodCard(card, origPod);
-      const errMsg = isDirty ? validatePodCardData(cur, origPod, pods, savedBudget) : "";
-
-      card.classList.toggle("dirty", isDirty);
-      card.classList.toggle("disabled", !cur.enabled);
-
-      const dirtyBadge = card.querySelector(".pod-dirty-badge");
-      if (dirtyBadge) dirtyBadge.style.display = isDirty ? "inline-block" : "none";
-
-      const saveBtn = card.querySelector(".pod-save-btn");
-      const resetBtn = card.querySelector(".pod-reset-btn");
-      const hintEl = card.querySelector(".pod-card-hint");
-      const ctlBtn = card.querySelector(".pod-card-ctl");
-      const delBtn = card.querySelector(".pod-del-btn");
-
-      if (saveBtn) {
-        saveBtn.disabled = !isDirty || Boolean(errMsg);
-        if (isRunning && tradingChanged) {
-          saveBtn.textContent = "保存并重启生效";
-        } else if (isRunning && nameChanged && !tradingChanged) {
-          saveBtn.textContent = "保存名称";
-        } else {
-          saveBtn.textContent = "保存本仓";
-        }
-      }
-      if (resetBtn) {
-        resetBtn.disabled = !isDirty;
-      }
-      if (hintEl) {
-        if (errMsg) {
-          hintEl.className = "pod-card-hint err";
-          hintEl.textContent = `⚠ ${errMsg}`;
-        } else if (isRunning && hasOpenPos) {
-          hintEl.className = "pod-card-hint";
-          hintEl.textContent = "持仓中 · 交易参数已锁定（仅可改名称）";
-        } else if (isRunning && tradingChanged) {
-          hintEl.className = "pod-card-hint";
-          hintEl.textContent = "空仓运行中 · 修改交易参数需重启本仓生效";
-        } else if (isRunning) {
-          hintEl.className = "pod-card-hint";
-          hintEl.textContent = "空仓运行中 · 可调整参数后一键保存并重启";
-        } else if (isDirty) {
-          hintEl.className = "pod-card-hint";
-          hintEl.textContent = "本仓有未保存修改";
-        } else {
-          hintEl.className = "pod-card-hint";
-          hintEl.textContent = origPod.enabled ? "已保存 · 就绪" : "已停用 · 勾选启用并保存后可启动";
-        }
-      }
-
-      if (ctlBtn && !isRunning) {
-        const blockStart = !origPod.enabled || isDirty;
-        ctlBtn.disabled = blockStart;
-        if (!origPod.enabled) {
-          ctlBtn.title = "未勾选启用，请先勾选启用并保存后再启动";
-        } else if (isDirty) {
-          ctlBtn.title = "本仓有未保存修改，请先保存或还原后再启动";
-        } else {
-          ctlBtn.title = "";
-        }
-      }
-      if (delBtn) {
-        const blockDel = isRunning || hasOpenPos || isDirty;
-        delBtn.disabled = blockDel;
-        if (isRunning) {
-          delBtn.title = "运行中不可删除，请先停止";
-        } else if (hasOpenPos) {
-          delBtn.title = "账本仍有未平持仓，请先平仓后再删除";
-        } else if (isDirty) {
-          delBtn.title = "请先保存或还原修改后再删除";
-        } else {
-          delBtn.title = "";
-        }
-      }
-
-      updateBudgetMeter();
-      syncGlobalPodButtons();
-    }
-
-    function renderPodsView(opts = {}) {
-      const pd = state.podsData;
-      if (!pd || !pd.config) return;
-      const dirtyDrafts = opts.discardDrafts ? {} : captureDirtyPodDrafts();
-      const pods = pd.config.pods || [];
-      const enabledPods = pods.filter((p) => p.enabled);
-      const ledger = pd.ledger || {};
-      const fillCountsMap = pd.fill_counts || {};
-      const ovPodsMap = {};
-      ((state.lastOverview && state.lastOverview.pods) || []).forEach((row) => {
-        if (row && row.pod_id) ovPodsMap[row.pod_id] = row;
-      });
-
-      const totalBudget = Number((pd.config && pd.config.total_budget_usdt) || 1000);
-      if ($("inTotalBudget") && !opts.preserveBudgetDraft) {
-        $("inTotalBudget").value = totalBudget;
-      }
-
-      const podsProc = (pd.proc_status && pd.proc_status.pods) || {};
-      const runningCnt = pods.filter((p) => Boolean(podsProc[p.pod_id] && podsProc[p.pod_id].running)).length;
-      const totalCap = enabledPods.reduce((acc, p) => acc + Number(p.initial_capital_usdt || 0), 0);
-      let totalLiveEq = 0;
-      enabledPods.forEach((p) => {
-        const liveRow = ovPodsMap[p.pod_id];
-        if (liveRow && liveRow.equity_usdt !== undefined && liveRow.equity_usdt !== null) {
-          totalLiveEq += Number(liveRow.equity_usdt);
-          return;
-        }
-        const activeEntries = (p.coins || [])
-          .map((c) => ledger[`${p.pod_id}::${c}-USDT-SWAP.OKX`])
-          .filter(Boolean);
-        const podEq = activeEntries.reduce(
-          (acc, st) => acc + Number(st.initial_capital_usdt || 0) + Number(st.realized_pnl_usdt || 0) - Number(st.total_fees_usdt || 0),
-          0
-        );
-        totalLiveEq += activeEntries.length ? podEq : Number(p.initial_capital_usdt || 0);
-      });
-      const totalNetPnl = totalLiveEq - totalCap;
-      const totalRetPct = totalCap > 0 ? (totalNetPnl / totalCap) * 100 : 0;
-
-      if ($("podsKpiCount")) $("podsKpiCount").textContent = `${runningCnt} 运行 / ${enabledPods.length} 启用`;
-      if ($("podsKpiCapital")) $("podsKpiCapital").textContent = `${fmtNum(totalCap)} U`;
-      if ($("podsKpiLedger")) $("podsKpiLedger").textContent = `${fmtNum(totalLiveEq)} U`;
-      const pnlKpiEl = $("podsKpiMode");
-      if (pnlKpiEl) {
-        pnlKpiEl.className = `kpi-val ${clsSigned(totalNetPnl)}`;
-        pnlKpiEl.textContent = `${fmtNum(totalNetPnl, 2, true)} U (${fmtNum(totalRetPct, 2, true)}%)`;
-      }
-
-      const warnBox = $("podsWarnBox");
-      const warnSum = $("podsWarnSummary");
-      const warnBody = $("podsWarnBody");
-      const warns = pd.warnings || [];
-      if (warnBox && warnSum && warnBody) {
-        if (warns.length) {
-          warnBox.style.display = "block";
-          const wKey = warns.join("\n");
-          if (warnBox.dataset.warnKey !== wKey) {
-            warnBox.dataset.warnKey = wKey;
-            warnSum.textContent = `运行提示（${warns.length} 条，点击展开说明）`;
-            warnBody.innerHTML = warns.map((w) => `<div>⚠ ${escHtml(w)}</div>`).join("");
-          }
-        } else {
-          warnBox.style.display = "none";
-          warnBox.dataset.warnKey = "";
-          warnBody.innerHTML = "";
-        }
-      }
-
-      const stratOpts = (selectedId) =>
-        (state.strategies || [])
-          .map((s) => `<option value="${s.strategy_id}" ${s.strategy_id === selectedId ? "selected" : ""}>${s.name}</option>`)
-          .join("");
-      const stratShortName = (sid) => {
-        const found = (state.strategies || []).find((s) => s.strategy_id === sid);
-        if (!found) return sid || "-";
-        return String(found.name || sid).replace(/\s*\(.*?\)\s*/g, "").trim();
-      };
-
-      $("podsCardGrid").innerHTML = pods
-        .map((p, idx) => {
-          const params = p.params || {};
-          const coinStr = (p.coins || []).join(",");
-          const activeEntries = (p.coins || [])
-            .map((c) => ledger[`${p.pod_id}::${c}-USDT-SWAP.OKX`])
-            .filter(Boolean);
-          const openEntry = activeEntries.find((st) => Math.abs(Number(st.virtual_qty || 0)) > 1e-9);
-          const liveRow = ovPodsMap[p.pod_id];
-
-          const vQty = liveRow ? Number(liveRow.virtual_qty || 0) : (openEntry ? Number(openEntry.virtual_qty || 0) : 0);
-          const hasOpenPos = Math.abs(vQty) > 1e-9;
-          const entryPx = liveRow && liveRow.entry_price !== undefined ? liveRow.entry_price : (openEntry ? openEntry.entry_price : null);
-          const eqNow = liveRow && liveRow.equity_usdt !== undefined
-            ? Number(liveRow.equity_usdt)
-            : (activeEntries.length
-                ? activeEntries.reduce((acc, st) => acc + Number(st.initial_capital_usdt || 0) + Number(st.realized_pnl_usdt || 0) - Number(st.total_fees_usdt || 0), 0)
-                : Number(p.initial_capital_usdt || 0));
-          const retPct = liveRow && liveRow.return_pct !== undefined
-            ? Number(liveRow.return_pct)
-            : (p.initial_capital_usdt > 0 ? ((eqNow / Number(p.initial_capital_usdt) - 1) * 100) : 0);
-          const realizedNet = liveRow && liveRow.realized_net_usdt !== undefined
-            ? Number(liveRow.realized_net_usdt)
-            : activeEntries.reduce((acc, st) => acc + Number(st.realized_pnl_usdt || 0) - Number(st.total_fees_usdt || 0), 0);
-          const unrealPnl = liveRow && liveRow.unrealized_usdt !== undefined ? Number(liveRow.unrealized_usdt) : 0;
-          const fcObj = fillCountsMap[p.pod_id];
-          const fillCnt = liveRow && liveRow.fill_count !== undefined
-            ? Number(liveRow.fill_count)
-            : (fcObj ? Number(fcObj.fill_count || 0) : activeEntries.reduce((acc, st) => acc + Number(st.trades_count || 0), 0));
-
-          const isRunning = Boolean(podsProc[p.pod_id] && podsProc[p.pod_id].running);
-          const lockTrading = isRunning && hasOpenPos;
-          const lockTradingAttr = lockTrading ? `disabled title="持仓中不可修改交易参数，避免影响移动止损与保证金"` : "";
-          const statePillHtml = isRunning
-            ? (hasOpenPos
-                ? `<span class="pod-state-pill running-pos">持仓中</span>`
-                : `<span class="pod-state-pill running-flat">空仓运行</span>`)
-            : (!p.enabled ? `<span class="pod-state-pill">已停用</span>` : `<span class="pod-state-pill">已停止</span>`);
-
-          const sideTag = vQty > 1e-9
-            ? `<span class="side-pill side-long">多 +${Number(vQty.toFixed(4))}</span>`
-            : (vQty < -1e-9
-                ? `<span class="side-pill side-short">空 ${Number(vQty.toFixed(4))}</span>`
-                : `<span class="side-pill side-flat">空仓 FLAT</span>`);
-          const pxDigits = coinStr === "BTC" ? 1 : 2;
-          const entryHint = hasOpenPos && entryPx !== null && entryPx !== undefined
-            ? ` <span class="muted tabular" style="font-size:11px;">@${fmtNum(entryPx, pxDigits)}</span>`
-            : "";
-
-          const runBtnHtml = isRunning
-            ? `<button class="btn btn-danger btn-sm pod-card-ctl" data-pod-id="${p.pod_id}" data-pod-action="stop">停止</button>`
-            : `<button class="btn btn-profit btn-sm pod-card-ctl" data-pod-id="${p.pod_id}" data-pod-action="start">启动</button>`;
-          const closeCardBtnHtml = hasOpenPos
-            ? `<button class="btn btn-sm pod-card-ctl" data-pod-id="${p.pod_id}" data-pod-name="${escHtml(p.name)}" data-pod-qty="${vQty.toFixed(4)}" data-pod-action="close" style="background:rgba(245,158,11,.16);color:#fbbf24;border:1px solid rgba(245,158,11,.4);">平仓</button>`
-            : "";
-
-          const drawerOpenAttr = dirtyDrafts[p.pod_id] ? "open" : "";
-          const paramHintRight = lockTrading ? "持仓中仅可改名" : (isRunning ? "保存后自动重启" : "可调参");
-
-          return `
-            <div class="pod-card ${p.enabled ? "" : "disabled"}" data-pod-idx="${idx}" data-pod-id="${p.pod_id}" data-running="${isRunning ? "1" : "0"}" data-open-pos="${hasOpenPos ? "1" : "0"}">
-              <div class="pod-card-top">
-                <div class="pod-card-title-row">
-                  <label class="pod-card-title-left" ${isRunning ? 'title="运行中不可取消启用，请先停止"' : ""}>
-                    <input type="checkbox" class="pod-enabled" ${p.enabled ? "checked" : ""} ${isRunning ? 'disabled title="运行中不可取消启用，请先停止"' : ""} />
-                    <span class="dot ${isRunning ? "running" : ""}"></span>
-                    <span class="pod-card-name-txt" title="${escHtml(p.name)}">${escHtml(p.name)}</span>
-                  </label>
-                  <div style="display:flex; align-items:center; gap:5px; flex-shrink:0;">
-                    ${statePillHtml}
-                    <span class="pod-state-pill dirty pod-dirty-badge" style="display:none;">未保存</span>
-                  </div>
-                </div>
-                <div class="pod-card-sub tabular">
-                  <span>${escHtml(coinStr)}-SWAP · ${escHtml(p.timeframe)} · ${p.margin_mode === "isolated" ? "逐仓" : "全仓"} ${p.leverage}x · 本金 ${fmtNum(p.initial_capital_usdt, 0)}U</span>
-                  <span>${escHtml(stratShortName(p.strategy_id))} · ${escHtml(p.pod_id)}</span>
-                </div>
-              </div>
-
-              <div class="pod-mini-strip">
-                <div class="pod-mini-item">${sideTag}${entryHint}</div>
-                <div class="pod-mini-item tabular">
-                  <span class="muted">权益</span>
-                  <b>${fmtNum(eqNow)}U</b>
-                  <span class="${clsSigned(retPct)}" style="font-size:11px;">(${fmtNum(retPct, 2, true)}%)</span>
-                </div>
-                <button type="button" class="pod-drill-btn" data-pod-drill="${p.pod_id}" title="查看该仓逐笔成交明细与权益曲线">
-                  <span>${fillCnt} 笔</span><span style="color:var(--accent);font-size:11px;">明细 ›</span>
-                </button>
-              </div>
-
-              <div class="pod-card-toolbar">
-                <span class="pod-card-hint"></span>
-                <div class="pod-card-toolbar-btns">
-                  ${runBtnHtml}
-                  ${closeCardBtnHtml}
-                  <button class="btn btn-danger btn-sm pod-del-btn" data-pod-id="${p.pod_id}" ${(isRunning || hasOpenPos) ? "disabled" : ""}>删除</button>
-                </div>
-              </div>
-
-              <details class="pod-params-drawer" ${drawerOpenAttr}>
-                <summary>
-                  <span>⚙ 调整仓位与策略参数</span>
-                  <span class="muted" style="font-size:11px; font-weight:400;">${paramHintRight}</span>
-                </summary>
-                <div class="pod-params-drawer-body">
-                  <div class="form-grid">
-                    <div class="field full">
-                      <label>仓位名称</label>
-                      <input type="text" class="pod-name" value="${escHtml(p.name)}" />
-                    </div>
-                    <div class="field">
-                      <label>原始本金 (USDT)</label>
-                      <input type="number" class="pod-capital" step="10" min="10" value="${p.initial_capital_usdt}" ${lockTradingAttr} />
-                    </div>
-                    <div class="field">
-                      <label>交易币种 (逗号分隔)</label>
-                      <input type="text" class="pod-coins" value="${escHtml(coinStr)}" ${lockTradingAttr} />
-                    </div>
-                    <div class="field full">
-                      <label>运行策略</label>
-                      <select class="pod-strategy" ${lockTradingAttr}>${stratOpts(p.strategy_id)}</select>
-                    </div>
-                    <div class="field">
-                      <label>周期</label>
-                      <select class="pod-tf" ${lockTradingAttr}>
-                        <option value="5M" ${p.timeframe === "5M" ? "selected" : ""}>5min</option>
-                        <option value="15M" ${p.timeframe === "15M" ? "selected" : ""}>15min</option>
-                        <option value="1H" ${p.timeframe === "1H" ? "selected" : ""}>1H</option>
-                        <option value="4H" ${p.timeframe === "4H" ? "selected" : ""}>4H</option>
-                        <option value="1D" ${p.timeframe === "1D" ? "selected" : ""}>1D</option>
-                      </select>
-                    </div>
-                    <div class="field">
-                      <label>逐仓杠杆 (x)</label>
-                      <input type="number" class="pod-lev" min="1" max="20" step="1" value="${p.leverage}" ${lockTradingAttr} />
-                    </div>
-                    <div class="pod-params-grid">
-                      ${renderStrategyParamFields(p.strategy_id || "perp_atr_trend", params, p.daily_loss_limit_pct ?? 0.03, lockTradingAttr)}
-                    </div>
-                  </div>
-                  <div class="pod-card-footer">
-                    <span class="muted" style="font-size:11.5px;">修改后点击保存即可生效</span>
-                    <div class="pod-card-footer-btns">
-                      <button class="btn btn-sm pod-reset-btn" disabled>还原</button>
-                      <button class="btn btn-primary btn-sm pod-save-btn" disabled>保存本仓</button>
-                    </div>
-                  </div>
-                </div>
-              </details>
-            </div>
-          `;
-        })
-        .join("");
-
-      document.querySelectorAll("#podsCardGrid .pod-card").forEach((card) => {
-        const pid = card.dataset.podId;
-        const origPod = pods.find((x) => x.pod_id === pid);
-        const draft = dirtyDrafts[pid];
-        if (draft && origPod) {
-          const isRun = card.dataset.running === "1";
-          const hasPos = card.dataset.openPos === "1";
-          card.querySelector(".pod-name").value = draft.name || "";
-          if (!isRun) card.querySelector(".pod-enabled").checked = Boolean(draft.enabled);
-          if (!(isRun && hasPos)) {
-            card.querySelector(".pod-capital").value = draft.initial_capital_usdt;
-            card.querySelector(".pod-coins").value = (draft.coins || []).join(",");
-            card.querySelector(".pod-strategy").value = draft.strategy_id;
-            card.querySelector(".pod-tf").value = draft.timeframe;
-            card.querySelector(".pod-lev").value = draft.leverage;
-            const paramBox = card.querySelector(".pod-params-grid");
-            if (paramBox) {
-              paramBox.innerHTML = renderStrategyParamFields(
-                draft.strategy_id || "perp_atr_trend",
-                draft.params || {},
-                draft.daily_loss_limit_pct ?? 0.03,
-                ""
-              );
-            }
-          }
-        }
-        syncPodCardState(card);
-      });
-
-      document.querySelectorAll(".pod-save-btn").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const card = btn.closest(".pod-card");
-          const pid = card.dataset.podId;
-          const origPod = (state.podsData.config.pods || []).find((x) => x.pod_id === pid);
-          if (!origPod) return;
-          const { cur } = diffPodCard(card, origPod);
-          const budgetNow = Number((state.podsData.config && state.podsData.config.total_budget_usdt) || 1000);
-          const errMsg = validatePodCardData(cur, origPod, state.podsData.config.pods || [], budgetNow);
-          if (errMsg) {
-            setPodsBanner("err", `${pid} 参数校验失败: ${errMsg}`);
-            return;
-          }
-          btn.disabled = true;
-          try {
-            const res = await apiFetch(`/api/pods/${encodeURIComponent(pid)}`, {
-              method: "PUT",
-              body: JSON.stringify(cur),
-            });
-            card.classList.remove("dirty"); // Exclude this saved card from preserved drafts
-            state.podsData = res;
-            renderPodsView({ preserveBudgetDraft: !$("btnSaveBudget").disabled });
-            await Promise.all([refreshDemoStatus(), refreshDeskOverview()]);
-            setPodsBanner(
-              "ok",
-              res.restarted
-                ? `独立仓 ${pid} 已保存修改并自动重启生效！`
-                : `独立仓 ${pid} 配置已保存。`
-            );
-          } catch (err) {
-            setPodsBanner("err", `${pid} 保存失败: ${err.message}`);
-            syncPodCardState(card);
-          }
-        });
-      });
-
-      document.querySelectorAll(".pod-reset-btn").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const card = btn.closest(".pod-card");
-          const pid = card.dataset.podId;
-          const origPod = (state.podsData.config.pods || []).find((x) => x.pod_id === pid);
-          if (!origPod) return;
-          resetPodCardToSaved(card, origPod);
-          syncPodCardState(card);
-          setPodsBanner("ok", `已还原 ${pid} 的未保存修改。`);
-        });
-      });
-
-      document.querySelectorAll(".pod-del-btn").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const card = btn.closest(".pod-card");
-          const pid = btn.dataset.podId;
-          if (!window.confirm(`确认永久删除独立仓 ${pid}？删除后不可恢复。`)) return;
-          btn.disabled = true;
-          try {
-            const res = await apiFetch(`/api/pods/${encodeURIComponent(pid)}`, { method: "DELETE" });
-            card.classList.remove("dirty");
-            state.podsData = res;
-            renderPodsView({ preserveBudgetDraft: !$("btnSaveBudget").disabled });
-            await Promise.all([refreshDemoStatus(), refreshDeskOverview()]);
-            setPodsBanner("ok", `独立仓 ${pid} 已删除并写入 pods.json。`);
-          } catch (err) {
-            setPodsBanner("err", `删除 ${pid} 失败: ${err.message}`);
-            syncPodCardState(card);
-          }
-        });
-      });
-
-      document.querySelectorAll(".pod-card-ctl").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const card = btn.closest(".pod-card");
-          const pid = btn.dataset.podId;
-          const act = btn.dataset.podAction;
-          if (act === "start" && card.classList.contains("dirty")) {
-            setPodsBanner("err", `${pid} 有未保存修改，请先点击「保存本仓」或「还原」后再启动。`);
-            return;
-          }
-          btn.disabled = true;
-          try {
-            const res = await handleSinglePodAction(pid, act, btn);
-            if (!res) return;
-            if (act === "close") {
-              setPodsBanner("ok", res.message || `独立仓 ${pid} 已平仓结算。`);
-            } else {
-              setPodsBanner("ok", act === "start" ? `独立仓 ${pid} 已启动。` : `独立仓 ${pid} 已停止。`);
-            }
-          } catch (err) {
-            setPodsBanner("err", `${pid} 操作失败: ${err.message}`);
-          } finally {
-            btn.disabled = false;
-          }
-        });
-      });
-
-      renderPodsBacktestChartAndTable();
-      renderDemoPodsSummary();
-      updateBudgetMeter();
-      syncGlobalPodButtons();
-    }
-
-    function updateBudgetMeter() {
-      const budgetEl = $("inTotalBudget");
-      const statusEl = $("podsBudgetStatus");
-      const fillEl = $("podsBudgetFill");
-      if (!budgetEl || !statusEl || !fillEl) return;
-
-      const budget = Math.max(0, Number(budgetEl.value) || 0);
-      let allocated = 0;
-      const cards = document.querySelectorAll("#podsCardGrid .pod-card");
-      if (cards.length > 0) {
-        cards.forEach((c) => {
-          if (c.querySelector(".pod-enabled").checked) {
-            allocated += Number(c.querySelector(".pod-capital").value) || 0;
-          }
-        });
-      } else if (state.podsData && state.podsData.config) {
-        (state.podsData.config.pods || []).forEach((p) => {
-          if (p.enabled) allocated += Number(p.initial_capital_usdt) || 0;
-        });
-      }
-
-      const remaining = budget - allocated;
-      const pct = budget > 0 ? Math.min(100, (allocated / budget) * 100) : 100;
-      fillEl.style.width = `${pct.toFixed(1)}%`;
-      fillEl.style.background = remaining < -1e-6 ? "var(--loss)" : (pct >= 90 ? "var(--warn)" : "var(--accent)");
-
-      if (remaining < -1e-6) {
-        statusEl.className = "tabular neg";
-        statusEl.textContent = `已分配 ${fmtNum(allocated)} U / 总仓位 ${fmtNum(budget)} U · 超出上限 ${fmtNum(-remaining)} U`;
-      } else {
-        statusEl.className = "tabular";
-        statusEl.textContent = `已分配 ${fmtNum(allocated)} U / 总仓位 ${fmtNum(budget)} U · 剩余可分配 ${fmtNum(remaining)} U`;
-      }
-
-      const hint = $("npRemainingHint");
-      if (hint) {
-        hint.textContent = remaining >= 0
-          ? `当前剩余可分配 ${fmtNum(remaining)} U`
-          : `已超出上限 ${fmtNum(-remaining)} U`;
-      }
-      return { budget, allocated, remaining };
-    }
-
-    if ($("inTotalBudget")) {
-      $("inTotalBudget").addEventListener("input", () => {
-        updateBudgetMeter();
-        syncGlobalPodButtons();
-      });
-    }
-    if ($("podsCardGrid")) {
-      const _onCardEdit = (ev) => {
-        const card = ev.target.closest(".pod-card");
-        if (!card) return;
-        if (ev.target.classList.contains("pod-strategy")) {
-          const newStrat = ev.target.value || "perp_atr_trend";
-          const tf = card.querySelector(".pod-tf").value || "4H";
-          const lev = Number(card.querySelector(".pod-lev").value) || 3;
-          const dllEl = card.querySelector(".pod-dll");
-          const dll = dllEl ? Number(dllEl.value) : 0.03;
-          const paramBox = card.querySelector(".pod-params-grid");
-          if (paramBox) {
-            paramBox.innerHTML = renderStrategyParamFields(
-              newStrat,
-              defaultParamsForStrategy(newStrat, tf, lev),
-              dll,
-              ""
-            );
-          }
-        }
-        syncPodCardState(card);
-      };
-      $("podsCardGrid").addEventListener("input", _onCardEdit);
-      $("podsCardGrid").addEventListener("change", _onCardEdit);
-      $("podsCardGrid").addEventListener("click", (ev) => {
-        const drillBtn = ev.target.closest("[data-pod-drill]");
-        if (drillBtn) openPodFillsDrawer(drillBtn.dataset.podDrill).catch(() => {});
-      });
-    }
-
-    function collectPodsFromDom() {
-      const origPods = (state.podsData && state.podsData.config && state.podsData.config.pods) || [];
-      const cards = Array.from(document.querySelectorAll("#podsCardGrid .pod-card"));
-      const pods = cards.map((card, i) => collectPodFromCard(card, origPods[i] || {}));
-      return {
-        version: 1,
-        region: (state.podsData && state.podsData.config && state.podsData.config.region) || "global",
-        close_on_stop: Boolean(state.podsData && state.podsData.config && state.podsData.config.close_on_stop),
-        total_budget_usdt: $("inTotalBudget") ? (Number($("inTotalBudget").value) || 1000) : 1000,
-        pods,
-      };
-    }
-
-    function renderPodsBacktestChartAndTable() {
-      const pd = state.podsData;
-      if (!pd) return;
-      const rows = pd.backtest_summary || [];
-      $("podsSummaryBody").innerHTML = rows
-        .map((r) => `
-          <tr style="${r.pod_id === "TOTAL_PORTFOLIO" ? "font-weight:700;background:rgba(59,130,246,0.08);" : ""}">
-            <td class="num">${r.period}</td>
-            <td>${r.name}</td>
-            <td class="num">${fmtNum(r.initial_usdt)}</td>
-            <td class="num">${fmtNum(r.end_usdt)}</td>
-            <td class="num ${clsSigned(r.ret_pct)}">${fmtNum(r.ret_pct, 2, true)}%</td>
-            <td class="num neg">${fmtNum(r.dd_pct)}%</td>
-            <td class="num">${fmtNum(r.sharpe)}</td>
-            <td class="num">${r.trades}</td>
-            <td class="num">${r.win_rate_pct === null || r.win_rate_pct === undefined ? "-" : fmtNum(r.win_rate_pct, 1) + "%"}</td>
-            <td class="num">${fmtNum(r.fees)}</td>
-            <td class="num ${clsSigned(r.funding)}">${fmtNum(r.funding, 2, true)}</td>
-          </tr>
-        `)
-        .join("");
-
-      const ct = getChartTheme();
-      const mobile = isMobileViewport();
-      const eqObj = state.podsPeriod === "2024" ? pd.equity_2024 : pd.equity_2026;
-      const ch = ensureChart("podsEq", "chartPodsEquity");
-      if (!ch || !eqObj || !eqObj.dates || !eqObj.dates.length) return;
-      const palette = ["#3B82F6", "#10B981", "#F59E0B", "#EC4899", "#8B5CF6", "#06B6D4"];
-      const keys = Object.keys(eqObj.series || {});
-      const series = keys.map((k, idx) => {
-        const raw = eqObj.series[k] || [];
-        const base = raw.find((v) => v !== null && v > 0) || 100;
-        const pctVals = raw.map((v) => (v === null ? null : Number((((v / base) - 1) * 100).toFixed(2))));
-        const isTotal = k === "TOTAL";
-        return {
-          name: isTotal ? "合并总账户 (%)" : `${k} (%)`,
-          type: "line",
-          showSymbol: false,
-          smooth: false,
-          lineStyle: { width: isTotal ? 3 : 1.8, type: "solid" },
-          itemStyle: { color: isTotal ? ct.totalLine : palette[idx % palette.length] },
-          data: pctVals,
-        };
-      });
-      ch.setOption({
-        backgroundColor: "transparent",
-        tooltip: {
-          trigger: "axis",
-          confine: true,
-          backgroundColor: ct.tooltipBg,
-          borderColor: ct.tooltipBorder,
-          textStyle: { color: ct.tooltipText, fontSize: 12 },
-          valueFormatter: (v) => (v === null || v === undefined ? "-" : `${Number(v).toFixed(2)}%`),
-        },
-        legend: { type: mobile ? "scroll" : "plain", top: 4, textStyle: { color: ct.axisLabel, fontSize: mobile ? 11 : 12 } },
-        grid: { left: mobile ? 46 : 56, right: mobile ? 12 : 24, top: mobile ? 38 : 42, bottom: 30 },
-        xAxis: { type: "category", data: eqObj.dates, axisLabel: { color: ct.axisLabel, fontSize: mobile ? 10 : 12 } },
-        yAxis: {
-          type: "value",
-          axisLabel: { color: ct.axisLabel, fontSize: mobile ? 10 : 12, formatter: "{value}%" },
-          splitLine: { lineStyle: { color: ct.splitLine } },
-        },
-        series,
-      }, true);
-    }
-
-    $("podsPeriodSeg").querySelectorAll(".seg-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.podsPeriod = btn.dataset.period;
-        $("podsPeriodSeg").querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
-        renderPodsBacktestChartAndTable();
-      });
-    });
-
-    $("btnAddPod").addEventListener("click", () => {
-      if (!state.podsData) return;
-      const panel = $("newPodPanel");
-      const isOpen = panel.style.display !== "none";
-      if (isOpen) {
-        panel.style.display = "none";
-        return;
-      }
-      const cur = collectPodsFromDom();
-      const nextNum = cur.pods.length + 1;
-      const { remaining } = updateBudgetMeter();
-
-      $("npName").value = `${nextNum}号仓 - 新独立仓`;
-      $("npCapital").value = remaining > 0 ? Math.min(100, Math.floor(remaining)) : "";
-      $("npCoins").value = "SOL";
-      $("npTf").value = "1H";
-      $("npLev").value = "3";
-      $("npStrategy").innerHTML = (state.strategies || [])
-        .map((s) => `<option value="${s.strategy_id}">${s.name}</option>`)
-        .join("");
-
-      panel.style.display = "block";
-      $("npCapital").focus();
-    });
-
-    $("btnCancelNewPod").addEventListener("click", () => {
-      $("newPodPanel").style.display = "none";
-    });
-
-    $("btnConfirmNewPod").addEventListener("click", async () => {
-      try {
-        const cfg = (state.podsData && state.podsData.config) || {};
-        const savedPods = cfg.pods || [];
-        const savedBudget = Number(cfg.total_budget_usdt || 1000);
-        const name = $("npName").value.trim() || `${savedPods.length + 1}号仓 - 新独立仓`;
-        const capital = Number($("npCapital").value);
-        const coins = [...new Set(
-          $("npCoins").value.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean)
-        )];
-        if (!capital || capital <= 0) {
-          setPodsBanner("err", "请输入大于 0 的分配本金金额 (USDT)。");
-          return;
-        }
-        if (!coins.length) {
-          setPodsBanner("err", "请填写至少一个交易币种（如 BTC / ETH / SOL）。");
-          return;
-        }
-        const allocated = savedPods.filter((p) => p.enabled).reduce((a, p) => a + Number(p.initial_capital_usdt || 0), 0);
-        if (allocated + capital > savedBudget + 1e-6) {
-          const left = Math.max(0, savedBudget - allocated);
-          setPodsBanner("err", `当前仅剩可分配金额 ${fmtNum(left)} U，无法新增 ${fmtNum(capital)} U 独立仓（累计不能超过总仓位 ${fmtNum(savedBudget)} U）。`);
-          return;
-        }
-        const tf = $("npTf").value || "1H";
-        const lev = Math.max(1, Math.min(20, Math.round(Number($("npLev").value) || 3)));
-        const stratId = $("npStrategy").value || "perp_atr_trend";
-        const nextNum = savedPods.length + 1;
-        const newPod = {
-          pod_id: `pod_${nextNum}_${Date.now().toString().slice(-3)}`,
-          name,
-          enabled: true,
-          account: "default",
-          initial_capital_usdt: capital,
-          margin_mode: "isolated",
-          leverage: lev,
-          strategy_id: stratId,
-          timeframe: tf,
-          coins,
-          daily_loss_limit_pct: 0.03,
-          params: defaultParamsForStrategy(stratId, tf, lev),
-        };
-        state.podsData = await apiFetch("/api/pods/create", { method: "POST", body: JSON.stringify(newPod) });
-        $("newPodPanel").style.display = "none";
-        renderPodsView({ preserveBudgetDraft: !$("btnSaveBudget").disabled });
-        await refreshDeskOverview();
-        setPodsBanner("ok", `已创建并保存「${name}」（本金 ${fmtNum(capital)} U）。`);
-      } catch (err) {
-        setPodsBanner("err", `创建失败: ${err.message}`);
-      }
-    });
-
-    $("btnSaveBudget").addEventListener("click", async () => {
-      const btn = $("btnSaveBudget");
-      const val = Number($("inTotalBudget").value);
-      if (!Number.isFinite(val) || val <= 0) {
-        setPodsBanner("err", "总仓位资金上限必须大于 0。");
-        return;
-      }
-      btn.disabled = true;
-      try {
-        state.podsData = await apiFetch("/api/pods/budget", {
-          method: "PATCH",
-          body: JSON.stringify({ total_budget_usdt: val }),
-        });
-        renderPodsView();
-        await refreshDeskOverview();
-        setPodsBanner("ok", `已更新总仓位资金上限为 ${fmtNum(val)} U。`);
-      } catch (err) {
-        setPodsBanner("err", `保存上限失败: ${err.message}`);
-        syncGlobalPodButtons();
-      }
-    });
-
-    $("btnPodsBacktest").addEventListener("click", async () => {
-      const dirtyIds = getDirtyPodIds();
-      if (dirtyIds.length) {
-        setPodsBanner("err", `存在未保存的仓位修改 (${dirtyIds.join(", ")})，请先逐仓保存或还原后再运行回测。`);
-        return;
-      }
-      const btn = $("btnPodsBacktest");
-      btn.disabled = true;
-      btn.textContent = "检测数据 / 回测中...";
-      setPodsBanner("ok", "正在检测缺失历史数据并运行 2024 + 2026 多仓逐仓回测（首次缺少数据时会自动下载，请稍候）...");
-      try {
-        const res = await apiFetch("/api/pods/backtest", { method: "POST", body: JSON.stringify({ exchange: "okx" }) });
-        state.podsData = res;
-        renderPodsView({ preserveBudgetDraft: !$("btnSaveBudget").disabled });
-        const dlCnt = (res.downloaded_files && res.downloaded_files.length) || 0;
-        const dlHint = dlCnt > 0 ? `，已自动下载 ${dlCnt} 份历史行情` : "";
-        const skippedNote = (res.skipped_pods && res.skipped_pods.length)
-          ? `（已跳过分钟级仓位 ${res.skipped_pods.join("、")}，本地历史数据为 1H 粒度）`
-          : "";
-        setPodsBanner("ok", `多仓逐仓回测完成${dlHint}${skippedNote}，下方收益率曲线与明细表已刷新。`);
-      } catch (err) {
-        setPodsBanner("err", `多仓回测失败: ${err.message}`);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "运行多仓逐仓回测";
-      }
-    });
-
-    if ($("btnPodsCheck")) {
-      $("btnPodsCheck").addEventListener("click", async () => {
-        const dirtyIds = getDirtyPodIds();
-        if (dirtyIds.length) {
-          setPodsBanner("err", `存在未保存的仓位修改 (${dirtyIds.join(", ")})，请先逐仓保存或还原后再执行预检。`);
-          return;
-        }
-        const btn = $("btnPodsCheck");
-        btn.disabled = true;
-        btn.textContent = "预检中...";
-        try {
-          const res = await apiFetch("/api/pods/demo/check", { method: "POST" });
-          $("logTerminal").textContent = res.output || "(无输出)";
-          if (res.exit_code === 0) {
-            setPodsBanner("ok", "多仓逐仓连通性预检通过！完整输出已写入「模拟盘控制台」日志区。");
-          } else {
-            const lines = (res.output || "").trim().split(/\r?\n/).filter(Boolean);
-            setPodsBanner("err", `预检异常 (exit_code=${res.exit_code}): ${lines[lines.length - 1] || ""}`);
-          }
-        } catch (err) {
-          setPodsBanner("err", `预检请求失败: ${err.message}`);
-        } finally {
-          btn.disabled = false;
-          btn.textContent = "多仓连通性预检";
-        }
-      });
-    }
-
-    if ($("btnPodsStart")) {
-      $("btnPodsStart").addEventListener("click", async () => {
-        const dirtyIds = getDirtyPodIds();
-        if (dirtyIds.length) {
-          setPodsBanner("err", `存在未保存的仓位修改 (${dirtyIds.join(", ")})，请先逐仓保存或还原后再全部启动。`);
-          return;
-        }
-        try {
-          await apiFetch("/api/pods/start-all", { method: "POST" });
-          await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods({ preserveBudgetDraft: !$("btnSaveBudget").disabled })]);
-          setPodsBanner("ok", "已启动全部已启用的独立仓！可在「模拟盘控制台」实时查看持仓与事件。");
-        } catch (err) {
-          setPodsBanner("err", `全部启动失败: ${err.message}`);
-        }
-      });
-    }
-
-    if ($("btnPodsStop")) {
-      $("btnPodsStop").addEventListener("click", async () => {
-        try {
-          await apiFetch("/api/pods/stop-all", { method: "POST" });
-          await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods()]);
-          setPodsBanner("ok", "已停止全部运行中的独立仓。");
-        } catch (err) {
-          setPodsBanner("err", `全部停止失败: ${err.message}`);
-        }
-      });
-    }
-
-    function startPollingLoop() {
-      if (state.logTimer) return;
-      state.logTimer = setInterval(async () => {
-        if (state.deskRefreshing) return;
-        state.deskRefreshing = true;
-        try {
-          const st = await refreshDemoStatus();
-          if (state.activeView === "demo") {
-            await refreshDeskOverview();
-            state.deskTickCount = (state.deskTickCount || 0) + 1;
-            if (state.deskTickCount % 2 === 0) {
-              await refreshDeskFills();
-            }
-            const drawer = $("rawLogDrawer");
-            if (st && st.running && drawer && drawer.open) {
-              await refreshLogs();
-            }
-          }
-        } catch (_) {
-        } finally {
-          state.deskRefreshing = false;
-        }
-      }, 3000);
-    }
-
-    async function startWorkbench() {
-      if (!state.countdownTimer) {
-        updateFourHourCountdown();
-        state.countdownTimer = setInterval(updateFourHourCountdown, 1000);
-      }
-      await Promise.all([loadCredentials(), refreshDemoStatus(), refreshLogs(), loadPods(), refreshDeskOverview(), refreshDeskFills()]);
-      state.backtestData = await apiFetch("/api/backtest/data");
-      renderPortfolioView();
-      renderSensitivityView();
-      renderCompareView();
-      state.workbenchStarted = true;
-      startPollingLoop();
-
-      if (!state.resizeBound) {
-        state.resizeBound = true;
-        let _resizeTimer = null;
-        window.addEventListener("resize", () => {
-          clearTimeout(_resizeTimer);
-          _resizeTimer = setTimeout(() => {
-            Object.values(state.charts).forEach((ch) => ch && ch.resize());
-            const nowMob = isMobileViewport();
-            if (nowMob !== state.lastIsMobile) {
-              state.lastIsMobile = nowMob;
-              renderPortfolioView();
-              renderSensitivityView();
-              renderPodsBacktestChartAndTable();
-            }
-          }, 120);
-        });
-      }
-    }
-
-    if ($("authLoginForm")) {
-      $("authLoginForm").addEventListener("submit", async (ev) => {
-        ev.preventDefault();
-        const btn = $("btnAuthLogin");
-        const errEl = $("authError");
-        btn.disabled = true;
-        btn.textContent = "登录中...";
-        if (errEl) {
-          errEl.className = "status-banner err";
-          errEl.textContent = "";
-        }
-        try {
-          await apiFetch("/api/auth/login", {
-            method: "POST",
-            body: JSON.stringify({
-              username: $("authUser").value.trim(),
-              password: $("authPass").value,
-            }),
-          });
-          $("authPass").value = "";
-          hideAuthGate();
-          if ($("btnLogout")) $("btnLogout").style.display = "inline-block";
-          if (!state.workbenchStarted) {
-            await startWorkbench();
-          } else {
-            await Promise.all([loadCredentials(), refreshDemoStatus(), loadPods(), refreshDeskOverview(), refreshDeskFills()]);
-            startPollingLoop();
-          }
-        } catch (err) {
-          if (errEl) {
-            errEl.className = "status-banner show err";
-            errEl.textContent = err.message;
-          }
-        } finally {
-          btn.disabled = false;
-          btn.textContent = "登录工作台";
-        }
-      });
-    }
-
-    if ($("btnLogout")) {
-      $("btnLogout").addEventListener("click", async () => {
-        try {
-          await apiFetch("/api/auth/logout", { method: "POST" });
-        } catch (_) {}
-        closeDrawer();
-        showAuthGate("");
-      });
-    }
-
-    async function init() {
-      const auth = await apiFetch("/api/auth/status");
-      state.authEnabled = Boolean(auth.auth_enabled);
-      if ($("btnLogout")) {
-        $("btnLogout").style.display = state.authEnabled ? "inline-block" : "none";
-      }
-      if (state.authEnabled && !auth.authenticated) {
-        showAuthGate("");
-        return;
-      }
-      hideAuthGate();
-      await startWorkbench();
-    }
-
-    init().catch((err) => {
-      $("logTerminal").textContent = `初始化异常: ${err.message}`;
-    });
-  </script>
+  <script src="/static/js/core.js?v=2"></script>
+  <script src="/static/js/settings.js?v=2"></script>
+  <script src="/static/js/desk.js?v=2"></script>
+  <script src="/static/js/backtest.js?v=2"></script>
+  <script src="/static/js/pods.js?v=2"></script>
+  <script src="/static/js/workshop.js?v=2"></script>
+  <script src="/static/js/app.js?v=2"></script>
 </body>
 </html>

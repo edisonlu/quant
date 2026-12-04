@@ -1,0 +1,681 @@
+// Strategy Workshop (Custom Strategies + Partial TP / Custom Grid)
+function setSbBanner(kind, text) {
+  const b = $("sbBanner");
+  if (!b) return;
+  b.className = text ? `status-banner show ${kind}` : "status-banner";
+  b.textContent = text || "";
+}
+
+function defaultCondParams(ctype) {
+  if (ctype === "ema_cross") return { type: "ema_cross", fast_period: 12, slow_period: 26 };
+  if (ctype === "price_ema") return { type: "price_ema", period: 200 };
+  if (ctype === "rsi") return { type: "rsi", period: 14, oversold: 30, overbought: 70 };
+  if (ctype === "bollinger") return { type: "bollinger", period: 20, std_mult: 2.0, mode: "reversion" };
+  if (ctype === "donchian") return { type: "donchian", period: 20 };
+  return { type: "er_filter", period: 14, threshold: 0.28, mode: "trend" };
+}
+
+function renderConditionRows() {
+  const box = $("sbCondList");
+  if (!box) return;
+  const conds = state.sbConditions || [];
+  box.innerHTML = conds
+    .map((c, idx) => {
+      let paramsHtml = "";
+      if (c.type === "ema_cross") {
+        paramsHtml = `
+          <span class="muted" style="font-size:11.5px;">快线</span>
+          <input type="number" class="sb-c-p1" min="2" max="100" value="${c.fast_period ?? 12}" style="width:72px;" />
+          <span class="muted" style="font-size:11.5px;">慢线</span>
+          <input type="number" class="sb-c-p2" min="5" max="300" value="${c.slow_period ?? 26}" style="width:72px;" />
+        `;
+      } else if (c.type === "price_ema") {
+        paramsHtml = `
+          <span class="muted" style="font-size:11.5px;">EMA周期</span>
+          <input type="number" class="sb-c-p1" min="5" max="400" value="${c.period ?? 200}" style="width:80px;" />
+        `;
+      } else if (c.type === "rsi") {
+        paramsHtml = `
+          <span class="muted" style="font-size:11.5px;">周期</span>
+          <input type="number" class="sb-c-p1" min="2" max="100" value="${c.period ?? 14}" style="width:66px;" />
+          <span class="muted" style="font-size:11.5px;">超卖≤</span>
+          <input type="number" class="sb-c-p2" min="5" max="49" value="${c.oversold ?? 30}" style="width:66px;" />
+          <span class="muted" style="font-size:11.5px;">超买≥</span>
+          <input type="number" class="sb-c-p3" min="51" max="95" value="${c.overbought ?? 70}" style="width:66px;" />
+        `;
+      } else if (c.type === "bollinger") {
+        paramsHtml = `
+          <span class="muted" style="font-size:11.5px;">周期</span>
+          <input type="number" class="sb-c-p1" min="5" max="200" value="${c.period ?? 20}" style="width:68px;" />
+          <span class="muted" style="font-size:11.5px;">标准差</span>
+          <input type="number" class="sb-c-p2" step="0.1" min="0.5" max="5" value="${c.std_mult ?? 2.0}" style="width:68px;" />
+          <select class="sb-c-mode">
+            <option value="reversion" ${(c.mode || "reversion") === "reversion" ? "selected" : ""}>触轨回归</option>
+            <option value="breakout" ${c.mode === "breakout" ? "selected" : ""}>破轨突破</option>
+          </select>
+        `;
+      } else if (c.type === "donchian") {
+        paramsHtml = `
+          <span class="muted" style="font-size:11.5px;">突破周期</span>
+          <input type="number" class="sb-c-p1" min="5" max="200" value="${c.period ?? 20}" style="width:80px;" />
+        `;
+      } else {
+        paramsHtml = `
+          <span class="muted" style="font-size:11.5px;">周期</span>
+          <input type="number" class="sb-c-p1" min="5" max="100" value="${c.period ?? 14}" style="width:68px;" />
+          <span class="muted" style="font-size:11.5px;">阈值</span>
+          <input type="number" class="sb-c-p2" step="0.02" min="0.05" max="0.95" value="${c.threshold ?? 0.28}" style="width:74px;" />
+          <select class="sb-c-mode">
+            <option value="trend" ${(c.mode || "trend") === "trend" ? "selected" : ""}>趋势 (≥阈值)</option>
+            <option value="range" ${c.mode === "range" ? "selected" : ""}>震荡 (≤阈值)</option>
+          </select>
+        `;
+      }
+      return `
+        <div class="rule-row" data-cond-idx="${idx}">
+          <span class="badge" style="padding:2px 6px;">${idx === 0 ? "主条件" : "且 / AND"}</span>
+          <select class="sb-c-type">
+            <option value="ema_cross" ${c.type === "ema_cross" ? "selected" : ""}>双均线交叉 (EMA)</option>
+            <option value="price_ema" ${c.type === "price_ema" ? "selected" : ""}>均线趋势过滤 (收盘vsEMA)</option>
+            <option value="rsi" ${c.type === "rsi" ? "selected" : ""}>RSI 超买超卖</option>
+            <option value="bollinger" ${c.type === "bollinger" ? "selected" : ""}>布林带</option>
+            <option value="donchian" ${c.type === "donchian" ? "selected" : ""}>唐奇安通道突破</option>
+            <option value="er_filter" ${c.type === "er_filter" ? "selected" : ""}>ER 效率比过滤</option>
+          </select>
+          ${paramsHtml}
+          <button class="btn btn-danger btn-sm sb-c-del" type="button" ${conds.length <= 1 ? "disabled" : ""} style="margin-left:auto;">删除</button>
+        </div>
+      `;
+    })
+    .join("");
+
+  if ($("btnSbAddCond")) $("btnSbAddCond").disabled = conds.length >= 3;
+}
+
+function syncConditionsFromDom() {
+  const rows = Array.from(document.querySelectorAll("#sbCondList .rule-row"));
+  state.sbConditions = rows.map((row) => {
+    const type = row.querySelector(".sb-c-type").value;
+    const p1 = Number(row.querySelector(".sb-c-p1")?.value);
+    const p2 = Number(row.querySelector(".sb-c-p2")?.value);
+    const p3 = Number(row.querySelector(".sb-c-p3")?.value);
+    const mode = row.querySelector(".sb-c-mode")?.value;
+    if (type === "ema_cross") return { type, fast_period: p1 || 12, slow_period: p2 || 26 };
+    if (type === "price_ema") return { type, period: p1 || 200 };
+    if (type === "rsi") return { type, period: p1 || 14, oversold: p2 || 30, overbought: p3 || 70 };
+    if (type === "bollinger") return { type, period: p1 || 20, std_mult: p2 || 2.0, mode: mode || "reversion" };
+    if (type === "donchian") return { type, period: p1 || 20 };
+    return { type: "er_filter", period: p1 || 14, threshold: p2 || 0.28, mode: mode || "trend" };
+  });
+}
+
+function renderTpTierRows() {
+  const box = $("sbTpTierList");
+  if (!box) return;
+  const tiers = state.sbTpTiers || [];
+  const tpMode = $("sbTpMode") ? $("sbTpMode").value : "rr";
+  const unitTxt = tpMode === "rr" ? "倍盈亏比 (R)" : (tpMode === "price_pct" ? "% 价格涨跌" : "% 保证金ROI");
+  box.innerHTML = tiers
+    .map((t, idx) => `
+      <div class="rule-row tp-tier-row" data-tier-idx="${idx}">
+        <span class="badge" style="padding:2px 6px;">第 ${idx + 1} 档 (T${idx + 1})</span>
+        <span class="muted" style="font-size:11.5px;">目标</span>
+        <input type="number" class="sb-t-target" step="0.1" min="0.1" value="${t.target ?? 1.5}" style="width:76px;" />
+        <span class="muted" style="font-size:11.5px;">${unitTxt} → 平初始仓位</span>
+        <input type="number" class="sb-t-pct" step="5" min="10" max="100" value="${t.close_pct ?? 50}" style="width:72px;" />
+        <span class="muted" style="font-size:11.5px;">%</span>
+        <button class="btn btn-danger btn-sm sb-t-del" type="button" ${tiers.length <= 1 ? "disabled" : ""} style="margin-left:auto;">删除</button>
+      </div>
+    `)
+    .join("");
+
+  const totalPct = tiers.reduce((acc, t) => acc + Number(t.close_pct || 0), 0);
+  const remPct = Math.max(0, 100 - totalPct);
+  if ($("sbTierSummary")) {
+    $("sbTierSummary").textContent = totalPct > 100.01
+      ? `警告：累计平仓比例 (${totalPct.toFixed(0)}%) 超过 100%，请调低各档比例。`
+      : `累计分批平仓: ${totalPct.toFixed(0)}%（剩余仓位 ${remPct.toFixed(0)}% 由保本/移动止损保护）`;
+    $("sbTierSummary").style.color = totalPct > 100.01 ? "var(--neg)" : "";
+  }
+  if ($("btnSbAddTier")) $("btnSbAddTier").disabled = tiers.length >= 3;
+}
+
+function syncTpTiersFromDom() {
+  const rows = Array.from(document.querySelectorAll("#sbTpTierList .tp-tier-row"));
+  state.sbTpTiers = rows.map((row) => ({
+    target: Number(row.querySelector(".sb-t-target")?.value || 1.5),
+    close_pct: Number(row.querySelector(".sb-t-pct")?.value || 50),
+  }));
+}
+
+function syncStrategyBuilderVisibility() {
+  const eng = state.sbEngine || "custom_tpsl";
+  document.querySelectorAll("#sbEngineSeg [data-sb-engine]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.sbEngine === eng);
+    b.disabled = Boolean(state.sbEditingId);
+  });
+  if ($("sbTpslFields")) $("sbTpslFields").style.display = eng === "custom_tpsl" ? "block" : "none";
+  if ($("sbGridFields")) $("sbGridFields").style.display = eng === "custom_grid" ? "block" : "none";
+
+  const slMode = $("sbSlMode")?.value || "atr";
+  if ($("sbSlValueLabel")) {
+    $("sbSlValueLabel").textContent = slMode === "atr"
+      ? "止损倍数 (×ATR)"
+      : (slMode === "price_pct" ? "价格止损跌幅 (%)" : "保证金 ROI 止损 (%)");
+  }
+
+  const tpMode = $("sbTpMode")?.value || "rr";
+  const isTierTp = tpMode === "rr" || tpMode === "price_pct" || tpMode === "roi_pct";
+  if ($("sbTpTiersBox")) $("sbTpTiersBox").style.display = isTierTp ? "block" : "none";
+  const showTrailMult = tpMode === "atr_trail" || (isTierTp && $("sbTrailAfterTp1")?.checked);
+  if ($("sbTrailMultWrap")) $("sbTrailMultWrap").style.display = showTrailMult ? "grid" : "none";
+
+  const sizingMode = $("sbSizingMode")?.value || "risk_pct";
+  if ($("sbRiskWrap")) $("sbRiskWrap").style.display = sizingMode === "risk_pct" ? "flex" : "none";
+  if ($("sbMarginWrap")) $("sbMarginWrap").style.display = sizingMode === "margin_pct" ? "flex" : "none";
+
+  const stepMode = $("sbGridStepMode")?.value || "atr";
+  document.querySelectorAll(".sb-grid-atr-only").forEach((el) => {
+    el.style.display = stepMode === "atr" ? "flex" : "none";
+  });
+  if ($("sbGridFixedWrap")) $("sbGridFixedWrap").style.display = stepMode === "fixed" ? "flex" : "none";
+
+  if ($("btnSbSave")) {
+    $("btnSbSave").disabled = Boolean(state.sbEditingLocked);
+    $("btnSbSave").textContent = state.sbEditingId ? (state.sbEditingLocked ? "使用中不可覆写" : "保存修改") : "保存策略";
+  }
+}
+
+function resetStrategyBuilder() {
+  state.sbEditingId = null;
+  state.sbEditingLocked = false;
+  state.sbEngine = "custom_tpsl";
+  if ($("sbHeaderTitle")) $("sbHeaderTitle").textContent = "新建自定义策略";
+  if ($("sbName")) $("sbName").value = "";
+  if ($("sbDesc")) $("sbDesc").value = "";
+  if ($("sbTimeframe")) $("sbTimeframe").value = "1H";
+  if ($("sbDirection")) $("sbDirection").value = "both";
+  if ($("sbAtrPeriod")) $("sbAtrPeriod").value = "14";
+  if ($("sbSlMode")) $("sbSlMode").value = "atr";
+  if ($("sbSlValue")) $("sbSlValue").value = "2.0";
+  if ($("sbTpMode")) $("sbTpMode").value = "rr";
+  if ($("sbBreakevenTp1")) $("sbBreakevenTp1").checked = true;
+  if ($("sbTrailAfterTp1")) $("sbTrailAfterTp1").checked = false;
+  if ($("sbTrailMult")) $("sbTrailMult").value = "2.5";
+  if ($("sbSizingMode")) $("sbSizingMode").value = "risk_pct";
+  if ($("sbRiskPct")) $("sbRiskPct").value = "0.012";
+  if ($("sbMarginFrac")) $("sbMarginFrac").value = "0.30";
+  if ($("sbMaxLev")) $("sbMaxLev").value = "1.5";
+  if ($("sbCooldown")) $("sbCooldown").value = "1";
+  if ($("sbMaxHold")) $("sbMaxHold").value = "0";
+  if ($("sbReverseSig")) $("sbReverseSig").checked = false;
+
+  if ($("sbGridDir")) $("sbGridDir").value = "ema_auto";
+  if ($("sbGridStepMode")) $("sbGridStepMode").value = "atr";
+  if ($("sbGridLevels")) $("sbGridLevels").value = "5";
+  if ($("sbGridMaxLev")) $("sbGridMaxLev").value = "1.5";
+  if ($("sbGridAtrMult")) $("sbGridAtrMult").value = "1.2";
+  if ($("sbGridStepMin")) $("sbGridStepMin").value = "0.012";
+  if ($("sbGridStepMax")) $("sbGridStepMax").value = "0.035";
+  if ($("sbGridFixedStep")) $("sbGridFixedStep").value = "0.015";
+  if ($("sbGridEmaPeriod")) $("sbGridEmaPeriod").value = "200";
+  if ($("sbGridAtrPeriod")) $("sbGridAtrPeriod").value = "24";
+  if ($("sbGridErPeriod")) $("sbGridErPeriod").value = "24";
+  if ($("sbGridErPause")) $("sbGridErPause").value = "0.35";
+  if ($("sbGridStopExtra")) $("sbGridStopExtra").value = "1.5";
+  if ($("sbGridCooldown")) $("sbGridCooldown").value = "4";
+
+  state.sbConditions = [defaultCondParams("ema_cross")];
+  state.sbTpTiers = [
+    { target: 1.5, close_pct: 50 },
+    { target: 3.0, close_pct: 50 },
+  ];
+  state.sbPreviewData = null;
+  if ($("sbBtResultBox")) $("sbBtResultBox").style.display = "none";
+  setSbBanner("", "");
+  renderConditionRows();
+  renderTpTierRows();
+  syncStrategyBuilderVisibility();
+}
+
+function loadStrategyIntoBuilder(rec) {
+  if (!rec) return;
+  state.sbEditingId = rec.strategy_id;
+  state.sbEditingLocked = Boolean(rec.locked);
+  state.sbEngine = rec.engine_type || "custom_tpsl";
+  if ($("sbHeaderTitle")) {
+    $("sbHeaderTitle").textContent = rec.locked ? `只读查看（运行中）: ${rec.name}` : `编辑策略: ${rec.name}`;
+  }
+  if ($("sbName")) $("sbName").value = rec.name || "";
+  if ($("sbDesc")) $("sbDesc").value = rec.description || "";
+  if ($("sbTimeframe")) $("sbTimeframe").value = rec.default_timeframe || "1H";
+
+  const d = rec.definition || {};
+  if (state.sbEngine === "custom_tpsl") {
+    $("sbDirection").value = d.direction || "both";
+    $("sbAtrPeriod").value = d.atr_period ?? 14;
+    $("sbSlMode").value = d.sl_mode || "atr";
+    $("sbSlValue").value = d.sl_value ?? 2.0;
+    $("sbTpMode").value = d.tp_mode || "rr";
+    $("sbBreakevenTp1").checked = d.breakeven_after_tp1 !== false;
+    $("sbTrailAfterTp1").checked = Boolean(d.trail_after_tp1);
+    $("sbTrailMult").value = d.trail_atr_mult ?? 2.5;
+    $("sbSizingMode").value = d.sizing_mode || "risk_pct";
+    $("sbRiskPct").value = d.risk_per_trade ?? 0.012;
+    $("sbMarginFrac").value = d.margin_fraction ?? 0.30;
+    $("sbMaxLev").value = d.max_leverage ?? 1.5;
+    $("sbCooldown").value = d.cooldown_bars ?? 1;
+    $("sbMaxHold").value = d.max_hold_bars ?? 0;
+    $("sbReverseSig").checked = Boolean(d.reverse_on_signal);
+    state.sbConditions = (d.conditions && d.conditions.length) ? JSON.parse(JSON.stringify(d.conditions)) : [defaultCondParams("ema_cross")];
+    state.sbTpTiers = (d.tp_tiers && d.tp_tiers.length) ? JSON.parse(JSON.stringify(d.tp_tiers)) : [{ target: 2.0, close_pct: 100 }];
+    renderConditionRows();
+    renderTpTierRows();
+  } else {
+    $("sbGridDir").value = d.direction_mode || "ema_auto";
+    $("sbGridStepMode").value = d.step_mode || "atr";
+    $("sbGridLevels").value = d.levels ?? 5;
+    $("sbGridMaxLev").value = d.max_leverage ?? 1.5;
+    $("sbGridAtrMult").value = d.atr_mult ?? 1.2;
+    $("sbGridStepMin").value = d.step_min_pct ?? 0.012;
+    $("sbGridStepMax").value = d.step_max_pct ?? 0.035;
+    $("sbGridFixedStep").value = d.fixed_step_pct ?? 0.015;
+    $("sbGridEmaPeriod").value = d.ema_period ?? 200;
+    $("sbGridAtrPeriod").value = d.atr_period ?? 24;
+    $("sbGridErPeriod").value = d.er_period ?? 24;
+    $("sbGridErPause").value = d.er_pause_threshold ?? 0.35;
+    $("sbGridStopExtra").value = d.stop_extra_levels ?? 1.5;
+    $("sbGridCooldown").value = d.cooldown_bars ?? 4;
+  }
+  setSbBanner(rec.locked ? "err" : "", rec.locked ? "该策略正被运行中/持仓中的独立仓使用，不可直接覆写，可点击左侧「复制」迭代新版本。" : "");
+  syncStrategyBuilderVisibility();
+  if ($("stratBuilderPanel")) $("stratBuilderPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function collectStrategyBuilderPayload() {
+  const eng = state.sbEngine || "custom_tpsl";
+  let definition;
+  if (eng === "custom_tpsl") {
+    syncConditionsFromDom();
+    syncTpTiersFromDom();
+    definition = {
+      direction: $("sbDirection").value,
+      conditions: state.sbConditions,
+      sl_mode: $("sbSlMode").value,
+      sl_value: Number($("sbSlValue").value),
+      tp_mode: $("sbTpMode").value,
+      tp_tiers: state.sbTpTiers,
+      breakeven_after_tp1: $("sbBreakevenTp1").checked,
+      trail_after_tp1: $("sbTrailAfterTp1").checked,
+      trail_atr_mult: Number($("sbTrailMult").value),
+      atr_period: Number($("sbAtrPeriod").value),
+      reverse_on_signal: $("sbReverseSig").checked,
+      cooldown_bars: Number($("sbCooldown").value),
+      max_hold_bars: Number($("sbMaxHold").value),
+      sizing_mode: $("sbSizingMode").value,
+      risk_per_trade: Number($("sbRiskPct").value),
+      margin_fraction: Number($("sbMarginFrac").value),
+      max_leverage: Number($("sbMaxLev").value),
+    };
+  } else {
+    definition = {
+      direction_mode: $("sbGridDir").value,
+      step_mode: $("sbGridStepMode").value,
+      levels: Number($("sbGridLevels").value),
+      max_leverage: Number($("sbGridMaxLev").value),
+      atr_mult: Number($("sbGridAtrMult").value),
+      step_min_pct: Number($("sbGridStepMin").value),
+      step_max_pct: Number($("sbGridStepMax").value),
+      fixed_step_pct: Number($("sbGridFixedStep").value),
+      ema_period: Number($("sbGridEmaPeriod").value),
+      atr_period: Number($("sbGridAtrPeriod").value),
+      er_period: Number($("sbGridErPeriod").value),
+      er_pause_threshold: Number($("sbGridErPause").value),
+      stop_extra_levels: Number($("sbGridStopExtra").value),
+      cooldown_bars: Number($("sbGridCooldown").value),
+    };
+  }
+  return {
+    name: $("sbName").value.trim(),
+    description: $("sbDesc").value.trim(),
+    engine_type: eng,
+    default_timeframe: $("sbTimeframe").value || "1H",
+    definition,
+  };
+}
+
+function renderCustomStratList() {
+  const listEl = $("customStratList");
+  const cntEl = $("customStratCount");
+  if (!listEl) return;
+  const items = state.customStrategies || [];
+  if (cntEl) cntEl.textContent = `${items.length} 个`;
+  if (!items.length) {
+    listEl.innerHTML = `<div class="muted" style="text-align:center; padding:18px 10px; font-size:12.5px;">暂无自定义策略，请在右侧设计参数后试跑回测并保存。</div>`;
+    return;
+  }
+  listEl.innerHTML = items
+    .map((s) => {
+      const engBadge = s.engine_type === "custom_grid"
+        ? `<span class="user-pill admin">自定义网格</span>`
+        : `<span class="user-pill active">止盈止损</span>`;
+      const useBadge = s.locked
+        ? `<span class="user-pill disabled">运行/持仓中</span>`
+        : (s.in_use ? `<span class="badge">已关联独立仓</span>` : "");
+      return `
+        <div class="strat-saved-card" data-sid="${s.strategy_id}">
+          <div class="strat-saved-head">
+            <div>
+              <div style="font-weight:700; font-size:13.5px;">${escHtml(s.name)}</div>
+              <div class="muted tabular" style="font-size:11px; margin-top:2px;">周期 ${escHtml(s.default_timeframe)} · ${escHtml(s.strategy_id)}</div>
+            </div>
+            <div style="display:flex; gap:4px; flex-wrap:wrap; justify-content:flex-end;">
+              ${engBadge}
+              ${useBadge}
+            </div>
+          </div>
+          <div style="font-size:12px; color:var(--text-muted); line-height:1.45;">${escHtml(s.summary || s.description || "")}</div>
+          <div class="strat-saved-actions">
+            <button class="btn btn-sm sb-item-edit" data-sid="${s.strategy_id}" type="button">${s.locked ? "查看" : "编辑"}</button>
+            <button class="btn btn-sm sb-item-clone" data-sid="${s.strategy_id}" type="button">复制</button>
+            <button class="btn btn-primary btn-sm sb-item-use" data-sid="${s.strategy_id}" type="button">去建仓</button>
+            <button class="btn btn-danger btn-sm sb-item-del" data-sid="${s.strategy_id}" type="button" ${s.in_use ? "disabled title='仍被独立仓引用'" : ""}>删除</button>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+async function loadCustomStrategies() {
+  const [custRes, allRes] = await Promise.all([
+    apiFetch("/api/strategies/custom"),
+    apiFetch("/api/strategies"),
+  ]);
+  state.customStrategies = custRes.strategies || [];
+  state.strategies = allRes.strategies || [];
+  renderCustomStratList();
+}
+
+function renderPreviewBacktestChart() {
+  const res = state.sbPreviewData;
+  const box = $("sbBtResultBox");
+  if (!res || !box) return;
+  box.style.display = "block";
+  const m = res.metrics || {};
+  const kpis = [
+    { lbl: "期末净值", val: `${fmtNum(m.end_usdt)} U`, cls: Number(m.end_usdt) >= Number(m.initial_usdt) ? "pos" : "neg" },
+    { lbl: "区间收益率", val: `${fmtNum(m.ret_pct, 2, true)}%`, cls: clsSigned(m.ret_pct) },
+    { lbl: "最大回撤", val: `${fmtNum(m.dd_pct, 2)}%`, cls: "neg" },
+    { lbl: "夏普 / 交易数", val: `${fmtNum(m.sharpe, 2)} / ${m.trades ?? 0} 笔`, cls: "" },
+    { lbl: "胜率 / 手续费", val: `${fmtNum(m.win_rate_pct, 1)}% / ${fmtNum(m.fees, 2)} U`, cls: "" },
+  ];
+  $("sbBtKpis").innerHTML = kpis
+    .map((k) => `<div class="kpi"><div class="kpi-lbl">${k.lbl}</div><div class="kpi-val ${k.cls}">${k.val}</div></div>`)
+    .join("");
+
+  const chart = ensureChart("sbPreview", "sbBtChart");
+  const ct = getChartTheme();
+  chart.setOption({
+    backgroundColor: "transparent",
+    tooltip: {
+      trigger: "axis",
+      backgroundColor: ct.tooltipBg,
+      borderColor: ct.tooltipBorder,
+      textStyle: { color: ct.tooltipText, fontSize: 12 },
+    },
+    grid: { top: 20, right: 16, bottom: 26, left: 52 },
+    xAxis: {
+      type: "category",
+      data: res.dates || [],
+      axisLine: { lineStyle: { color: ct.axisLine } },
+      axisLabel: { color: ct.axisLabel, fontSize: 11 },
+    },
+    yAxis: {
+      type: "value",
+      scale: true,
+      axisLabel: { color: ct.axisLabel, fontSize: 11 },
+      splitLine: { lineStyle: { color: ct.splitLine, type: "dashed" } },
+    },
+    series: [
+      {
+        name: "净值 (USDT)",
+        type: "line",
+        showSymbol: false,
+        smooth: true,
+        lineStyle: { width: 2.2, color: "#38BDF8" },
+        areaStyle: { color: "rgba(56, 189, 248, 0.14)" },
+        data: res.equity || [],
+      },
+    ],
+  }, true);
+}
+
+document.querySelectorAll("#sbEngineSeg [data-sb-engine]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (state.sbEditingId) return;
+    state.sbEngine = btn.dataset.sbEngine;
+    syncStrategyBuilderVisibility();
+  });
+});
+
+if ($("btnSbAddCond")) {
+  $("btnSbAddCond").addEventListener("click", () => {
+    syncConditionsFromDom();
+    if (state.sbConditions.length >= 3) return;
+    const nextType = state.sbConditions.some((c) => c.type === "price_ema") ? "er_filter" : "price_ema";
+    state.sbConditions.push(defaultCondParams(nextType));
+    renderConditionRows();
+  });
+}
+
+if ($("sbCondList")) {
+  $("sbCondList").addEventListener("change", (ev) => {
+    const typeSel = ev.target.closest(".sb-c-type");
+    if (!typeSel) return;
+    const row = typeSel.closest(".rule-row");
+    const idx = Number(row.dataset.condIdx);
+    state.sbConditions[idx] = defaultCondParams(typeSel.value);
+    renderConditionRows();
+  });
+  $("sbCondList").addEventListener("click", (ev) => {
+    const delBtn = ev.target.closest(".sb-c-del");
+    if (!delBtn) return;
+    syncConditionsFromDom();
+    const idx = Number(delBtn.closest(".rule-row").dataset.condIdx);
+    if (state.sbConditions.length <= 1) return;
+    state.sbConditions.splice(idx, 1);
+    renderConditionRows();
+  });
+}
+
+if ($("btnSbAddTier")) {
+  $("btnSbAddTier").addEventListener("click", () => {
+    syncTpTiersFromDom();
+    if (state.sbTpTiers.length >= 3) return;
+    const last = state.sbTpTiers[state.sbTpTiers.length - 1] || { target: 1.5, close_pct: 50 };
+    const used = state.sbTpTiers.reduce((a, t) => a + Number(t.close_pct || 0), 0);
+    const rem = Math.max(10, Math.min(50, 100 - used));
+    state.sbTpTiers.push({ target: Number((Number(last.target || 1.5) * 1.5).toFixed(1)), close_pct: rem });
+    renderTpTierRows();
+  });
+}
+
+if ($("sbTpTierList")) {
+  $("sbTpTierList").addEventListener("input", () => {
+    syncTpTiersFromDom();
+    const totalPct = state.sbTpTiers.reduce((acc, t) => acc + Number(t.close_pct || 0), 0);
+    const remPct = Math.max(0, 100 - totalPct);
+    if ($("sbTierSummary")) {
+      $("sbTierSummary").textContent = totalPct > 100.01
+        ? `警告：累计平仓比例 (${totalPct.toFixed(0)}%) 超过 100%，请调低各档比例。`
+        : `累计分批平仓: ${totalPct.toFixed(0)}%（剩余仓位 ${remPct.toFixed(0)}% 由保本/移动止损保护）`;
+      $("sbTierSummary").style.color = totalPct > 100.01 ? "var(--neg)" : "";
+    }
+  });
+  $("sbTpTierList").addEventListener("click", (ev) => {
+    const delBtn = ev.target.closest(".sb-t-del");
+    if (!delBtn) return;
+    syncTpTiersFromDom();
+    const idx = Number(delBtn.closest(".tp-tier-row").dataset.tierIdx);
+    if (state.sbTpTiers.length <= 1) return;
+    state.sbTpTiers.splice(idx, 1);
+    renderTpTierRows();
+  });
+}
+
+["sbSlMode", "sbTpMode", "sbSizingMode", "sbTrailAfterTp1", "sbGridStepMode"].forEach((id) => {
+  if ($(id)) {
+    $(id).addEventListener("change", () => {
+      if (id === "sbTpMode") {
+        syncTpTiersFromDom();
+        renderTpTierRows();
+      }
+      syncStrategyBuilderVisibility();
+    });
+  }
+});
+
+if ($("btnSbNew")) $("btnSbNew").addEventListener("click", resetStrategyBuilder);
+if ($("btnRefreshCustomStrats")) {
+  $("btnRefreshCustomStrats").addEventListener("click", () => {
+    loadCustomStrategies().catch((err) => setSbBanner("err", err.message));
+  });
+}
+
+if ($("customStratList")) {
+  $("customStratList").addEventListener("click", async (ev) => {
+    const btn = ev.target.closest("button");
+    if (!btn) return;
+    const sid = btn.dataset.sid;
+    if (!sid) return;
+    const rec = (state.customStrategies || []).find((x) => x.strategy_id === sid);
+    try {
+      if (btn.classList.contains("sb-item-edit")) {
+        loadStrategyIntoBuilder(rec);
+      } else if (btn.classList.contains("sb-item-clone")) {
+        const res = await apiFetch(`/api/strategies/custom/${sid}/clone`, { method: "POST" });
+        await loadCustomStrategies();
+        if (res.strategy) loadStrategyIntoBuilder(res.strategy);
+        setSbBanner("ok", `已复制生成新策略「${res.strategy?.name || ""}」`);
+      } else if (btn.classList.contains("sb-item-use")) {
+        await loadPods();
+        switchView("pods");
+        const panel = $("newPodPanel");
+        if (panel) {
+          const cur = collectPodsFromDom();
+          const nextNum = cur.pods.length + 1;
+          const { remaining } = updateBudgetMeter();
+          $("npName").value = `${nextNum}号仓 - ${(rec && rec.name) || "自定义"}`;
+          $("npCapital").value = remaining > 0 ? Math.min(100, Math.floor(remaining)) : "";
+          $("npCoins").value = "BTC";
+          $("npLev").value = "3";
+          $("npStrategy").innerHTML = (state.strategies || [])
+            .map((s) => `<option value="${s.strategy_id}" ${s.strategy_id === sid ? "selected" : ""}>${s.name}</option>`)
+            .join("");
+          $("npStrategy").value = sid;
+          $("npTf").value = (rec && rec.default_timeframe) || "1H";
+          panel.style.display = "block";
+          panel.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      } else if (btn.classList.contains("sb-item-del")) {
+        if (!window.confirm(`确定删除自定义策略「${(rec && rec.name) || sid}」？`)) return;
+        await apiFetch(`/api/strategies/custom/${sid}`, { method: "DELETE" });
+        if (state.sbEditingId === sid) resetStrategyBuilder();
+        await Promise.all([loadCustomStrategies(), loadPods()]);
+        setSbBanner("ok", "策略已删除");
+      }
+    } catch (err) {
+      setSbBanner("err", err.message);
+    }
+  });
+}
+
+if ($("btnSbSave")) {
+  $("btnSbSave").addEventListener("click", async () => {
+    const btn = $("btnSbSave");
+    let payload;
+    try {
+      payload = collectStrategyBuilderPayload();
+    } catch (err) {
+      setSbBanner("err", err.message);
+      return;
+    }
+    if (!payload.name) {
+      setSbBanner("err", "请先填写策略名称");
+      $("sbName").focus();
+      return;
+    }
+    btn.disabled = true;
+    setSbBanner("", "");
+    try {
+      let res;
+      if (state.sbEditingId) {
+        res = await apiFetch(`/api/strategies/custom/${state.sbEditingId}`, {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        });
+      } else {
+        res = await apiFetch("/api/strategies/custom", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+      }
+      await Promise.all([loadCustomStrategies(), loadPods()]);
+      if (res.strategy) {
+        state.sbEditingId = res.strategy.strategy_id;
+        if ($("sbHeaderTitle")) $("sbHeaderTitle").textContent = `编辑策略: ${res.strategy.name}`;
+        syncStrategyBuilderVisibility();
+      }
+      setSbBanner("ok", `策略「${payload.name}」已保存！现在可在「独立仓管理」中选用它开仓。`);
+    } catch (err) {
+      setSbBanner("err", `保存失败: ${err.message}`);
+    } finally {
+      btn.disabled = Boolean(state.sbEditingLocked);
+    }
+  });
+}
+
+if ($("btnSbBacktest")) {
+  $("btnSbBacktest").addEventListener("click", async () => {
+    const btn = $("btnSbBacktest");
+    let base;
+    try {
+      base = collectStrategyBuilderPayload();
+    } catch (err) {
+      setSbBanner("err", err.message);
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = "检测数据 / 回测中...";
+    setSbBanner("ok", "正在自动检测历史行情并运行策略回测预览...");
+    try {
+      const res = await apiFetch("/api/strategies/custom/backtest", {
+        method: "POST",
+        body: JSON.stringify({
+          name: base.name || "预览策略",
+          engine_type: base.engine_type,
+          timeframe: base.default_timeframe,
+          definition: base.definition,
+          coin: $("sbBtCoin").value || "BTC",
+          exchange: "okx",
+          period: $("sbBtPeriod").value || "2026",
+          initial_capital_usdt: Number($("sbBtCap").value || 100),
+          leverage: Number($("sbBtLev").value || 3),
+        }),
+      });
+      state.sbPreviewData = res;
+      renderPreviewBacktestChart();
+      const dlCnt = (res.downloaded_files && res.downloaded_files.length) || 0;
+      const dlHint = dlCnt > 0 ? `（已自动下载 ${dlCnt} 份行情数据）` : "";
+      setSbBanner("ok", `回测完成${dlHint} · ${res.summary || ""}`);
+    } catch (err) {
+      setSbBanner("err", `试跑失败: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "试跑历史回测";
+    }
+  });
+}
+
+resetStrategyBuilder();

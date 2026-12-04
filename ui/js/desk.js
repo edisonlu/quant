@@ -1,0 +1,789 @@
+// Demo process status & logs
+async function refreshDemoStatus() {
+  const st = await apiFetch("/api/demo/status");
+  const dot = $("nodeDot");
+  const txt = $("nodeStateText");
+  const btnStop = $("btnStopDemo");
+  const btnPodsStop = $("btnPodsStop");
+  const runningCount = Number(st.running_count || (st.running ? 1 : 0));
+  if (runningCount > 0) {
+    dot.classList.add("running");
+    txt.textContent = `${runningCount} 仓运行中`;
+  } else {
+    dot.classList.remove("running");
+    txt.textContent = "未启动";
+  }
+  if (state.podsData && state.podsData.config) {
+    state.podsData.proc_status = st;
+    syncGlobalPodButtons();
+  } else {
+    if (btnStop) btnStop.disabled = runningCount === 0;
+    if (btnPodsStop) btnPodsStop.disabled = runningCount === 0;
+  }
+  return st;
+}
+
+async function refreshLogs() {
+  const sel = $("logPodSelect");
+  const podId = sel ? sel.value : "";
+  const url = podId ? `/api/demo/logs?pod_id=${encodeURIComponent(podId)}` : "/api/demo/logs";
+  const res = await apiFetch(url);
+  const term = $("logTerminal");
+  if (res.lines && res.lines.length > 0) {
+    term.textContent = res.lines.join("\n");
+    term.scrollTop = term.scrollHeight;
+  } else {
+    term.textContent = podId ? `暂无 ${podId} 的日志记录。` : "暂无日志记录。";
+  }
+}
+
+const _logPodSel = $("logPodSelect");
+if (_logPodSel) {
+  _logPodSel.addEventListener("change", () => refreshLogs().catch(() => {}));
+}
+
+const _gotoPodsBtn = $("btnGotoPods");
+if (_gotoPodsBtn) {
+  _gotoPodsBtn.addEventListener("click", () => {
+    switchView("pods");
+  });
+}
+
+$("credBadge").addEventListener("click", () => {
+  switchView("settings");
+});
+
+function _formatRemain(remSec) {
+  const h = Math.floor(remSec / 3600);
+  const m = Math.floor((remSec % 3600) / 60);
+  const s = remSec % 60;
+  return h > 0
+    ? `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
+    : `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function updateFourHourCountdown() {
+  const el = $("deskCountdown");
+  if (!el) return;
+  const now = new Date();
+  const utcSec = now.getUTCHours() * 3600 + now.getUTCMinutes() * 60 + now.getUTCSeconds();
+  const periodMap = { "5M": 5 * 60, "15M": 15 * 60, "1H": 3600, "4H": 4 * 3600, "1D": 24 * 3600 };
+  const tfs = (state.activeTimeframes && state.activeTimeframes.length) ? state.activeTimeframes : ["4H"];
+  el.textContent = tfs.map((tf) => {
+    const p = periodMap[tf] || 4 * 3600;
+    const rem = p - (utcSec % p);
+    return `${tf} ${_formatRemain(rem)}`;
+  }).join(" · ");
+}
+
+async function refreshDeskOverview() {
+  const ov = await apiFetch("/api/desk/overview");
+  const hadOverview = Boolean(state.lastOverview);
+  state.lastOverview = ov;
+  const sum = ov.summary || {};
+
+  $("deskKpiEquity").textContent = `${fmtNum(sum.total_equity_usdt)} U`;
+  const budgetCap = sum.total_budget_usdt !== undefined ? sum.total_budget_usdt : sum.total_initial_usdt;
+  $("deskKpiInitial").textContent = `已分配 ${fmtNum(sum.total_initial_usdt)} / 总仓位 ${fmtNum(budgetCap)} U`;
+
+  const pnlEl = $("deskKpiPnl");
+  pnlEl.className = `kpi-val ${clsSigned(sum.total_pnl_usdt)}`;
+  pnlEl.textContent = `${fmtNum(sum.total_pnl_usdt, 2, true)} U (${fmtNum(sum.total_return_pct, 2, true)}%)`;
+  $("deskKpiUnrealized").textContent = `未实现盈亏 ${fmtNum(sum.total_unrealized_usdt, 2, true)} U`;
+
+  $("deskKpiPos").textContent = `${sum.active_positions || 0} / ${sum.running_pods || 0} 仓运行`;
+  $("deskKpiOkxUsdt").textContent = sum.okx_usdt_free !== null && sum.okx_usdt_free !== undefined
+    ? `${fmtNum(sum.okx_usdt_free)} U`
+    : "待连接同步";
+
+  const warnEl = $("demoPodsWarn");
+  const warnSum = $("demoPodsWarnSummary");
+  const warnBody = $("demoPodsWarnBody");
+  const warns = ov.warnings || [];
+  if (warnEl && warnSum && warnBody) {
+    if (warns.length) {
+      warnEl.style.display = "block";
+      const key = warns.join("\n");
+      if (warnEl.dataset.warnKey !== key) {
+        warnEl.dataset.warnKey = key;
+        warnSum.textContent = `运行提示（${warns.length} 条，点击展开说明）`;
+        warnBody.innerHTML = warns.map((w) => `<div>⚠ ${escHtml(w)}</div>`).join("");
+      }
+    } else {
+      warnEl.style.display = "none";
+      warnEl.dataset.warnKey = "";
+      warnBody.innerHTML = "";
+    }
+  }
+
+  const pods = ov.pods || [];
+  const tfOrder = { "5M": 0, "15M": 1, "1H": 2, "4H": 3, "1D": 4 };
+  const uniqueTfs = [...new Set(pods.map((p) => p.timeframe).filter(Boolean))]
+    .sort((a, b) => (tfOrder[a] || 9) - (tfOrder[b] || 9));
+  if (uniqueTfs.length) {
+    state.activeTimeframes = uniqueTfs;
+    updateFourHourCountdown();
+  }
+
+  const logSel = $("logPodSelect");
+  if (logSel) {
+    const prevVal = logSel.value;
+    const uniquePods = [];
+    const seenPid = new Set();
+    pods.forEach((p) => {
+      if (!seenPid.has(p.pod_id)) {
+        seenPid.add(p.pod_id);
+        uniquePods.push(p);
+      }
+    });
+    logSel.innerHTML = `<option value="">全部仓位</option>` +
+      uniquePods.map((p) => `<option value="${p.pod_id}">${p.pod_id} · ${p.name}</option>`).join("");
+    if ([...logSel.options].some((o) => o.value === prevVal)) {
+      logSel.value = prevVal;
+    }
+  }
+
+  const nextPrices = {};
+  const tickMap = {};
+  pods.forEach((p) => {
+    if (p.mark_price !== null && p.mark_price !== undefined) {
+      const prev = state.prevPrices[p.coin];
+      if (prev !== undefined && prev !== p.mark_price) {
+        tickMap[p.coin] = p.mark_price > prev ? "up" : "down";
+      }
+      nextPrices[p.coin] = p.mark_price;
+    }
+  });
+
+  const tbody = $("deskPositionsBody");
+  const mobileBox = $("deskPositionsMobile");
+  if (!pods.length) {
+    tbody.innerHTML = `<tr><td colspan="10" class="muted" style="text-align:center; padding:18px;">暂无独立仓配置，请点击「编辑 / 增删独立仓」新增。</td></tr>`;
+    if (mobileBox) {
+      mobileBox.innerHTML = `<div class="muted" style="text-align:center; padding:16px;">暂无独立仓配置，请点击「编辑 / 增删独立仓」新增。</div>`;
+    }
+  } else {
+    const mobileCardsHtml = [];
+    tbody.innerHTML = pods.map((p) => {
+      const sideCls = p.side === "LONG" ? "side-long" : (p.side === "SHORT" ? "side-short" : "side-flat");
+      const sideTxt = p.side === "LONG" ? "多 LONG" : (p.side === "SHORT" ? "空 SHORT" : "空仓 FLAT");
+      const qtyTxt = p.side === "FLAT" ? "-" : p.virtual_qty;
+      const chgStr = p.change_24h_pct !== null && p.change_24h_pct !== undefined
+        ? ` <span class="${clsSigned(p.change_24h_pct)}" style="font-size:11px;">(${fmtNum(p.change_24h_pct, 2, true)}%)</span>`
+        : "";
+      const tkDir = tickMap[p.coin];
+      const pxCls = tkDir === "up" ? "pos" : (tkDir === "down" ? "neg" : "");
+      const tickArrow = tkDir === "up" ? "▲ " : (tkDir === "down" ? "▼ " : "");
+      const markStr = p.mark_price !== null ? fmtNum(p.mark_price, p.coin === "BTC" ? 1 : 2) : "-";
+      const entryStr = p.entry_price !== null ? fmtNum(p.entry_price, p.coin === "BTC" ? 1 : 2) : "-";
+      const ev = p.latest_eval;
+      const evalHtml = ev
+        ? (ev.summary
+            ? `<span class="tabular" style="font-size:11.5px;">${ev.summary} · <b>${ev.action}</b></span>`
+            : `<span class="tabular" style="font-size:11.5px;">ER=${ev.er.toFixed(2)} · <b>${ev.action}</b></span>`)
+        : `<span class="muted" style="font-size:11.5px;">等待 ${p.timeframe} 收线</span>`;
+      const fillCnt = (p.fill_count !== null && p.fill_count !== undefined) ? p.fill_count : p.trades;
+      const wrPart = p.win_rate_pct !== null && p.win_rate_pct !== undefined ? ` · 胜率 ${fmtNum(p.win_rate_pct, 0)}%` : "";
+      const wrStr = `<button class="pod-drill-btn" data-pod-drill="${p.pod_id}" title="点击查看该仓逐笔成交明细与权益曲线"><span>${fillCnt} 笔${wrPart}</span><span style="color:var(--accent);font-size:11px;">明细 ›</span></button>`;
+      const disabledTag = p.enabled ? "" : ` <span class="muted" style="font-size:10.5px;">(已停用)</span>`;
+      const startDisabledAttr = !p.enabled
+        ? `disabled title="该仓已停用，请到独立仓位页勾选启用并保存"`
+        : "";
+      const closeBtnDesk = p.side !== "FLAT"
+        ? `<button class="btn btn-sm pod-ctl-btn" data-pod-action="close" data-pod-id="${p.pod_id}" data-pod-name="${p.name}" data-pod-side="${sideTxt}" data-pod-qty="${p.virtual_qty}" style="background:rgba(245,158,11,.16);color:#fbbf24;border:1px solid rgba(245,158,11,.4);">平仓</button>`
+        : "";
+      const ctrlHtml = p.running
+        ? `<div style="display:inline-flex; align-items:center; gap:8px;">
+             <span class="dot running"></span>
+             <span class="pos" style="font-size:12px; font-weight:600;">运行中</span>
+             <button class="btn btn-danger btn-sm pod-ctl-btn" data-pod-action="stop" data-pod-id="${p.pod_id}">停止</button>
+             ${closeBtnDesk}
+           </div>`
+        : `<div style="display:inline-flex; align-items:center; gap:8px;">
+             <span class="dot"></span>
+             <span class="muted" style="font-size:12px;">已停止</span>
+             <button class="btn btn-profit btn-sm pod-ctl-btn" data-pod-action="start" data-pod-id="${p.pod_id}" ${startDisabledAttr}>启动</button>
+             ${closeBtnDesk}
+           </div>`;
+
+      const mobileActionBtn = p.running
+        ? `<button class="btn btn-danger btn-sm pod-ctl-btn" data-pod-action="stop" data-pod-id="${p.pod_id}">停止</button>`
+        : `<button class="btn btn-profit btn-sm pod-ctl-btn" data-pod-action="start" data-pod-id="${p.pod_id}" ${startDisabledAttr}>启动</button>`;
+
+      mobileCardsHtml.push(`
+        <div class="desk-pod-card">
+          <div class="desk-pod-head">
+            <div>
+              <div class="desk-pod-title">${p.name}${disabledTag}</div>
+              <div class="desk-pod-sub tabular">${p.coin}-SWAP · ${p.timeframe} · ${p.margin_mode === "isolated" ? "逐仓" : "全仓"} ${p.leverage}x · 本金 ${fmtNum(p.initial_usdt, 0)}U</div>
+            </div>
+            <div class="desk-pod-status-col">
+              <div style="display:inline-flex; align-items:center; gap:5px; font-size:11.5px;">
+                <span class="dot ${p.running ? "running" : ""}"></span>
+                <span class="${p.running ? "pos" : "muted"}" style="font-weight:600;">${p.running ? "运行中" : "已停止"}</span>
+              </div>
+              <span class="side-pill ${sideCls}">${sideTxt}</span>
+            </div>
+          </div>
+          <div class="desk-pod-metrics">
+            <div class="desk-metric">
+              <span class="desk-metric-label">本仓权益 (收益率)</span>
+              <span class="desk-metric-val tabular">${fmtNum(p.equity_usdt)} U <span class="${clsSigned(p.return_pct)}" style="font-size:11px;">(${fmtNum(p.return_pct, 2, true)}%)</span></span>
+            </div>
+            <div class="desk-metric">
+              <span class="desk-metric-label">未实现盈亏</span>
+              <span class="desk-metric-val tabular ${clsSigned(p.unrealized_usdt)}">${fmtNum(p.unrealized_usdt, 2, true)} U</span>
+            </div>
+            <div class="desk-metric">
+              <span class="desk-metric-label">最新价 / 均价 (持仓 ${qtyTxt})</span>
+              <span class="desk-metric-val tabular"><span class="${pxCls}">${tickArrow}${markStr}</span>${chgStr} <span class="muted" style="font-weight:400;">/ ${entryStr}</span></span>
+            </div>
+            <div class="desk-metric">
+              <span class="desk-metric-label">成交 / 胜率</span>
+              <span class="desk-metric-val tabular">${wrStr}</span>
+            </div>
+          </div>
+          <div class="desk-pod-signal">
+            <span class="muted">最近收线判定</span>
+            <div>${evalHtml}</div>
+          </div>
+          <div class="desk-pod-actions">
+            ${mobileActionBtn}
+            ${closeBtnDesk}
+            <button class="btn btn-sm" data-pod-drill="${p.pod_id}">成交流水</button>
+          </div>
+        </div>
+      `);
+
+      return `
+        <tr>
+          <td>
+            <div style="font-weight:600;">${p.name}${disabledTag}</div>
+            <div class="muted tabular" style="font-size:11px;">${p.margin_mode === "isolated" ? "逐仓" : "全仓"} ${p.leverage}x · 本金 ${fmtNum(p.initial_usdt, 0)}U</div>
+          </td>
+          <td class="num">${p.coin}-SWAP · ${p.timeframe}</td>
+          <td><span class="side-pill ${sideCls}">${sideTxt}</span> <span class="tabular" style="margin-left:4px;">${qtyTxt}</span></td>
+          <td class="num"><span class="${pxCls}">${tickArrow}${markStr}</span>${chgStr}</td>
+          <td class="num">${entryStr}</td>
+          <td class="num ${clsSigned(p.unrealized_usdt)}">${fmtNum(p.unrealized_usdt, 2, true)} U</td>
+          <td class="num">
+            <b>${fmtNum(p.equity_usdt)} U</b>
+            <span class="${clsSigned(p.return_pct)}" style="font-size:11px; margin-left:4px;">(${fmtNum(p.return_pct, 2, true)}%)</span>
+          </td>
+          <td>${evalHtml}</td>
+          <td class="num">${wrStr}</td>
+          <td>${ctrlHtml}</td>
+        </tr>
+      `;
+    }).join("");
+    if (mobileBox) {
+      mobileBox.innerHTML = mobileCardsHtml.join("");
+    }
+  }
+  state.prevPrices = nextPrices;
+  const startDemoBtn = $("btnStartDemo");
+  const stopDemoBtn = $("btnStopDemo");
+  if (startDemoBtn) {
+    const startableCnt = pods.filter((p) => p.enabled && !p.running).length;
+    startDemoBtn.disabled = startableCnt === 0;
+    startDemoBtn.title = startableCnt === 0 ? "没有待启动的已启用独立仓" : "";
+  }
+  if (stopDemoBtn) {
+    const runningCnt = pods.filter((p) => p.running).length;
+    stopDemoBtn.disabled = runningCnt === 0;
+    stopDemoBtn.title = runningCnt === 0 ? "当前没有运行中的独立仓" : "";
+  }
+
+  const events = ov.events || [];
+  const evBox = $("deskEventsList");
+  if (!events.length) {
+    evBox.innerHTML = `<div class="muted" style="padding:12px 4px;">暂无关键事件，启动独立仓模拟盘后将实时显示预热、K线收线判定与成交记录。</div>`;
+  } else {
+    evBox.innerHTML = events.map((e) => `
+      <div class="event-row">
+        <span class="muted tabular">${e.ts_bj}</span>
+        <span class="event-tag ${e.level}">${e.tag}</span>
+        <div>
+          <div style="color:var(--ink-primary); word-break:break-word;">${e.title}</div>
+          ${e.detail ? `<div class="muted tabular" style="font-size:11.5px; margin-top:2px;">${e.detail}</div>` : ""}
+        </div>
+      </div>
+    `).join("");
+  }
+
+  const tickers = ov.tickers || {};
+  const tkBox = $("deskTickersBox");
+  const tkCoins = Object.keys(tickers);
+  if (!tkCoins.length) {
+    tkBox.innerHTML = `<div class="muted" style="padding:12px 4px;">暂未获取到 OKX 实时行情（请检查代理或网络）。</div>`;
+  } else {
+    tkBox.innerHTML = tkCoins.map((c) => {
+      const t = tickers[c];
+      const lo = Number(t.low_24h || 0);
+      const hi = Number(t.high_24h || 0);
+      const last = Number(t.last || 0);
+      const pctPos = hi > lo ? Math.max(0, Math.min(100, ((last - lo) / (hi - lo)) * 100)) : 50;
+      const d = c === "BTC" ? 1 : 2;
+      return `
+        <div class="ticker-card">
+          <div style="display:flex; justify-content:space-between; align-items:baseline;">
+            <span style="font-weight:700;">${c}-USDT-SWAP</span>
+            <span class="tabular" style="font-size:15px; font-weight:700;">
+              ${fmtNum(last, d)}
+              <span class="${clsSigned(t.change_24h_pct)}" style="font-size:12px; margin-left:6px;">${fmtNum(t.change_24h_pct, 2, true)}%</span>
+            </span>
+          </div>
+          <div class="range-track"><div class="range-dot" style="left:${pctPos.toFixed(1)}%;"></div></div>
+          <div style="display:flex; justify-content:space-between; font-size:11.5px;" class="muted tabular">
+            <span>24H 低 ${fmtNum(lo, d)}</span>
+            <span>24H 高 ${fmtNum(hi, d)}</span>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  const nowStr = new Date().toTimeString().slice(0, 8);
+  $("deskLastSync").textContent = `最近同步 ${nowStr}（每 3 秒自动刷新）`;
+  if (!hadOverview && state.podsData && state.activeView === "pods") {
+    renderPodsView();
+  }
+}
+
+const FILL_ACTION_META = {
+  OPEN_LONG: { label: "开多", cls: "fill-act-open" },
+  OPEN_SHORT: { label: "开空", cls: "fill-act-open" },
+  ADD_LONG: { label: "加多", cls: "fill-act-add" },
+  ADD_SHORT: { label: "加空", cls: "fill-act-add" },
+  REDUCE_LONG: { label: "减多", cls: "fill-act-reduce" },
+  REDUCE_SHORT: { label: "减空", cls: "fill-act-reduce" },
+  CLOSE_LONG: { label: "平多", cls: "fill-act-close" },
+  CLOSE_SHORT: { label: "平空", cls: "fill-act-close" },
+  FLIP_TO_LONG: { label: "反手多", cls: "fill-act-flip" },
+  FLIP_TO_SHORT: { label: "反手空", cls: "fill-act-flip" },
+  MANUAL_CLOSE: { label: "手动平仓", cls: "fill-act-manual" },
+};
+
+function _fillPriceDigits(coin) {
+  if (coin === "BTC") return 1;
+  if (coin === "DOGE" || coin === "XRP" || coin === "ADA") return 4;
+  return 2;
+}
+
+function _fmtPosQty(q) {
+  const n = Number(q || 0);
+  if (Math.abs(n) <= 1e-9) return "0";
+  return `${n > 0 ? "+" : ""}${Number(n.toFixed(4))}`;
+}
+
+function _renderActionBadge(action) {
+  const m = FILL_ACTION_META[action] || { label: action || "-", cls: "fill-act-open" };
+  return `<span class="fill-action-pill ${m.cls}">${escHtml(m.label)}</span>`;
+}
+
+function _renderLiqBadge(liq) {
+  const u = String(liq || "").toUpperCase();
+  if (!u) return "";
+  const cls = u === "MAKER" ? "liq-maker" : "liq-taker";
+  return `<span class="liq-badge ${cls}">${u === "MAKER" ? "M" : "T"}</span>`;
+}
+
+function _syncFillsPodTabs(podsMeta) {
+  const box = $("fillsPodTabs");
+  if (!box || !Array.isArray(podsMeta)) return;
+  state.fillsPodsMeta = podsMeta;
+  const cur = state.fillsFilter.podId || "";
+  const pills = [`<button class="filter-pill ${cur === "" ? "active" : ""}" data-fill-pod="">全部仓</button>`];
+  podsMeta.forEach((m) => {
+    const shortName = String(m.name || m.pod_id).split(" - ")[0];
+    pills.push(
+      `<button class="filter-pill ${cur === m.pod_id ? "active" : ""}" data-fill-pod="${escHtml(m.pod_id)}" title="${escHtml(m.name)}">${escHtml(shortName)}</button>`
+    );
+  });
+  box.innerHTML = pills.join("");
+}
+
+function renderFillsTable(data) {
+  if (data.pods_meta) _syncFillsPodTabs(data.pods_meta);
+  const sum = data.summary || {};
+  const strip = $("fillsSummaryStrip");
+  if (strip) {
+    const wrTxt = sum.win_rate_pct !== null && sum.win_rate_pct !== undefined ? `${fmtNum(sum.win_rate_pct, 0)}%` : "-";
+    const mkTxt = sum.maker_ratio_pct !== null && sum.maker_ratio_pct !== undefined ? `${fmtNum(sum.maker_ratio_pct, 0)}%` : "-";
+    strip.innerHTML = `
+      <div class="fill-kpi-item"><span class="muted">成交笔数</span><b class="tabular">${sum.total_fills || 0}</b><span class="muted">(平仓/减仓 ${sum.closing_fills || 0})</span></div>
+      <div class="fill-kpi-item"><span class="muted">已实现毛利</span><b class="tabular ${clsSigned(sum.realized_pnl_usdt)}">${fmtNum(sum.realized_pnl_usdt, 2, true)} U</b></div>
+      <div class="fill-kpi-item"><span class="muted">累计手续费</span><b class="tabular neg">-${fmtNum(sum.total_fees_usdt, 4)} U</b></div>
+      <div class="fill-kpi-item"><span class="muted">净盈亏</span><b class="tabular ${clsSigned(sum.net_pnl_usdt)}">${fmtNum(sum.net_pnl_usdt, 2, true)} U</b></div>
+      <div class="fill-kpi-item"><span class="muted">胜率 / Maker占比</span><b class="tabular">${wrTxt} / ${mkTxt}</b></div>
+    `;
+  }
+
+  const fills = data.fills || [];
+  const tbody = $("deskFillsBody");
+  const mobBox = $("deskFillsMobile");
+  const moreWrap = $("fillsLoadMoreWrap");
+  if (!fills.length) {
+    tbody.innerHTML = `<tr><td colspan="8" class="muted" style="text-align:center; padding:18px;">暂无匹配的成交记录（可点击右上角「同步历史」从日志导入）。</td></tr>`;
+    if (mobBox) mobBox.innerHTML = `<div class="muted" style="text-align:center; padding:14px;">暂无匹配的成交记录。</div>`;
+    if (moreWrap) moreWrap.style.display = "none";
+    return;
+  }
+
+  const mobHtml = [];
+  tbody.innerHTML = fills.map((f) => {
+    const d = _fillPriceDigits(f.coin);
+    const podLabel = escHtml((f.pod_name || f.pod_id || "").split(" - ")[0]);
+    const reasonHtml = f.reason ? `<span class="muted" style="font-size:11.5px; margin-left:6px;">${escHtml(f.reason)}</span>` : "";
+    const pnlVal = f.net_pnl_usdt;
+    const pnlStr = pnlVal !== null && pnlVal !== undefined
+      ? `<span class="${clsSigned(pnlVal)} tabular" style="font-weight:600;">${fmtNum(pnlVal, 2, true)} U</span>`
+      : `<span class="muted">-</span>`;
+    const feeStr = `<span class="tabular">-${fmtNum(f.fee_usdt, 4)}</span> ${_renderLiqBadge(f.liquidity)}`;
+    const posChange = `<span class="tabular muted">${_fmtPosQty(f.pos_before)} →</span> <b class="tabular">${_fmtPosQty(f.pos_after)}</b>`;
+    const eqStr = f.equity_after !== null && f.equity_after !== undefined ? `${fmtNum(f.equity_after, 2)} U` : "-";
+    const notionalStr = f.notional_usdt ? `${fmtNum(f.notional_usdt, 1)} U` : "";
+
+    mobHtml.push(`
+      <div class="fill-mobile-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <div>${_renderActionBadge(f.action)} <b style="margin-left:4px;">${podLabel}</b> <span class="muted" style="font-size:11.5px;">${escHtml(f.coin)}</span></div>
+          <span class="muted tabular" style="font-size:11.5px;">${escHtml(f.ts_bj)}</span>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:baseline; font-size:12.5px;">
+          <span class="tabular">${fmtNum(f.price, d)} × ${Number(f.qty)} <span class="muted">(${notionalStr})</span></span>
+          <span>净盈亏: ${pnlStr}</span>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; font-size:11.5px;" class="muted">
+          <span>${f.reason ? escHtml(f.reason) + " · " : ""}持仓 ${posChange}</span>
+          <span>费 ${feeStr} · 权益 ${eqStr}</span>
+        </div>
+      </div>
+    `);
+
+    return `
+      <tr>
+        <td class="tabular muted" style="font-size:12px;">${escHtml(f.ts_bj)}</td>
+        <td>
+          <button class="pod-drill-btn" data-pod-drill="${escHtml(f.pod_id)}" title="点击查看 ${escHtml(f.pod_name || f.pod_id)} 详情">
+            <span>${podLabel}</span><span class="muted" style="font-size:11px;">${escHtml(f.coin)}</span>
+          </button>
+        </td>
+        <td>${_renderActionBadge(f.action)}${reasonHtml}</td>
+        <td class="num tabular">${fmtNum(f.price, d)} × ${Number(f.qty)} <span class="muted" style="font-size:11px;">(${notionalStr})</span></td>
+        <td class="num">${pnlStr}</td>
+        <td class="num">${feeStr}</td>
+        <td class="num">${posChange}</td>
+        <td class="num tabular">${eqStr}</td>
+      </tr>
+    `;
+  }).join("");
+  if (mobBox) mobBox.innerHTML = mobHtml.join("");
+  if (moreWrap) {
+    moreWrap.style.display = (data.total || 0) > fills.length ? "block" : "none";
+  }
+}
+
+async function refreshDeskFills() {
+  const params = new URLSearchParams();
+  if (state.fillsFilter.podId) params.set("pod_id", state.fillsFilter.podId);
+  if (state.fillsFilter.category) params.set("category", state.fillsFilter.category);
+  params.set("limit", String(state.fillsFilter.limit || 80));
+  const data = await apiFetch(`/api/desk/fills?${params.toString()}`);
+  renderFillsTable(data);
+  return data;
+}
+
+function renderDrawerEquitySvg(points, initialCap) {
+  const box = $("drawerEquityChart");
+  if (!box) return;
+  if (!points || points.length < 2) {
+    box.innerHTML = `<div class="muted" style="font-size:12px; padding:12px 4px; text-align:center;">成交点数不足（需至少 1 笔带权益快照的成交），暂不绘制权益曲线。</div>`;
+    return;
+  }
+  const W = 520, H = 136, PAD_X = 12, PAD_Y = 16;
+  const vals = points.map((p) => Number(p.equity_after));
+  const minV = Math.min(...vals);
+  const maxV = Math.max(...vals);
+  const span = Math.max(maxV - minV, 0.5);
+  const coords = points.map((p, idx) => {
+    const x = PAD_X + (idx / Math.max(1, points.length - 1)) * (W - PAD_X * 2);
+    const y = H - PAD_Y - ((Number(p.equity_after) - minV) / span) * (H - PAD_Y * 2);
+    return { x, y, p };
+  });
+  const polyPts = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
+  const areaPts = `${coords[0].x.toFixed(1)},${(H - PAD_Y).toFixed(1)} ${polyPts} ${coords[coords.length - 1].x.toFixed(1)},${(H - PAD_Y).toFixed(1)}`;
+  const lastVal = vals[vals.length - 1];
+  const baseVal = initialCap || vals[0];
+  const lineColor = lastVal >= baseVal ? "var(--profit)" : "var(--loss)";
+  const fillRgba = lastVal >= baseVal ? "rgba(16,185,129,0.16)" : "rgba(239,68,68,0.16)";
+  const dots = coords.map((c) => {
+    const tip = `${c.p.ts_bj} | 权益 ${fmtNum(c.p.equity_after, 2)} U${c.p.net_pnl_usdt !== null && c.p.net_pnl_usdt !== undefined ? ` | 净盈亏 ${fmtNum(c.p.net_pnl_usdt, 2, true)} U` : ""}`;
+    return `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="3.2" fill="${lineColor}"><title>${escHtml(tip)}</title></circle>`;
+  }).join("");
+
+  box.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; font-size:12px;">
+      <span class="muted">单仓成交权益变化（逐笔快照）</span>
+      <span class="tabular muted">最高 <b>${fmtNum(maxV, 2)} U</b> · 最低 <b>${fmtNum(minV, 2)} U</b> · 最新 <b class="${clsSigned(lastVal - baseVal)}">${fmtNum(lastVal, 2)} U</b></span>
+    </div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="display:block; overflow:visible;">
+      <polygon points="${areaPts}" fill="${fillRgba}" />
+      <polyline points="${polyPts}" fill="none" stroke="${lineColor}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+      ${dots}
+    </svg>
+  `;
+}
+
+async function openPodFillsDrawer(podId) {
+  state.drawerPodId = podId;
+  const bd = $("podFillsBackdrop");
+  const dr = $("podFillsDrawer");
+  if (bd) bd.classList.add("show");
+  if (dr) dr.classList.add("open");
+  const meta = (state.fillsPodsMeta || []).find((m) => m.pod_id === podId);
+  $("drawerPodTitle").textContent = meta ? meta.name : podId;
+  $("drawerPodSub").textContent = meta ? `${meta.pod_id} · ${meta.coin}-SWAP · ${meta.timeframe} · 本金 ${fmtNum(meta.initial_capital_usdt, 0)} U` : podId;
+  $("drawerKpis").innerHTML = `<div class="muted" style="grid-column:1/-1; font-size:12px;">正在加载成交流水...</div>`;
+  $("drawerEquityChart").innerHTML = "";
+  $("drawerFillsList").innerHTML = "";
+
+  const data = await apiFetch(`/api/desk/fills?pod_id=${encodeURIComponent(podId)}&limit=200`);
+  const sum = data.summary || {};
+  const wrTxt = sum.win_rate_pct !== null && sum.win_rate_pct !== undefined ? `${fmtNum(sum.win_rate_pct, 0)}%` : "-";
+  const mkTxt = sum.maker_ratio_pct !== null && sum.maker_ratio_pct !== undefined ? `${fmtNum(sum.maker_ratio_pct, 0)}%` : "-";
+  $("drawerKpis").innerHTML = `
+    <div class="drawer-kpi"><div class="drawer-kpi-label">总成交 / 平仓</div><div class="drawer-kpi-val tabular">${sum.total_fills || 0} / ${sum.closing_fills || 0}</div></div>
+    <div class="drawer-kpi"><div class="drawer-kpi-label">已实现净盈亏</div><div class="drawer-kpi-val tabular ${clsSigned(sum.net_pnl_usdt)}">${fmtNum(sum.net_pnl_usdt, 2, true)} U</div></div>
+    <div class="drawer-kpi"><div class="drawer-kpi-label">累计手续费</div><div class="drawer-kpi-val tabular neg">-${fmtNum(sum.total_fees_usdt, 4)} U</div></div>
+    <div class="drawer-kpi"><div class="drawer-kpi-label">胜率 / Maker</div><div class="drawer-kpi-val tabular">${wrTxt} / ${mkTxt}</div></div>
+  `;
+  renderDrawerEquitySvg(data.equity_curve || [], meta ? meta.initial_capital_usdt : null);
+
+  const fills = data.fills || [];
+  if (!fills.length) {
+    $("drawerFillsList").innerHTML = `<div class="muted" style="text-align:center; padding:18px;">该仓位暂无成交记录。</div>`;
+    return;
+  }
+  $("drawerFillsList").innerHTML = fills.map((f) => {
+    const d = _fillPriceDigits(f.coin);
+    const pnlHtml = f.net_pnl_usdt !== null && f.net_pnl_usdt !== undefined
+      ? `<span class="${clsSigned(f.net_pnl_usdt)} tabular" style="font-weight:700;">净盈亏 ${fmtNum(f.net_pnl_usdt, 2, true)} U</span>`
+      : `<span class="muted">开/加仓</span>`;
+    const eqStr = f.equity_after !== null && f.equity_after !== undefined ? `${fmtNum(f.equity_after, 2)} U` : "-";
+    return `
+      <div class="drawer-fill-item">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <div>${_renderActionBadge(f.action)} ${f.reason ? `<span class="muted" style="margin-left:6px;">${escHtml(f.reason)}</span>` : ""}</div>
+          <span class="muted tabular" style="font-size:11.5px;">${escHtml(f.ts_bj)}</span>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:baseline; margin-top:6px;">
+          <span class="tabular"><b>${fmtNum(f.price, d)}</b> × ${Number(f.qty)} <span class="muted">(${fmtNum(f.notional_usdt, 1)} U)</span></span>
+          ${pnlHtml}
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px; font-size:11.5px;" class="muted tabular">
+          <span>持仓 ${_fmtPosQty(f.pos_before)} → <b style="color:var(--ink-primary);">${_fmtPosQty(f.pos_after)}</b></span>
+          <span>费 -${fmtNum(f.fee_usdt, 4)} ${_renderLiqBadge(f.liquidity)} · 权益 ${eqStr}</span>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+function closePodFillsDrawer() {
+  state.drawerPodId = "";
+  const bd = $("podFillsBackdrop");
+  const dr = $("podFillsDrawer");
+  if (bd) bd.classList.remove("show");
+  if (dr) dr.classList.remove("open");
+}
+
+function renderDemoPodsSummary() {
+  refreshDeskOverview().catch(() => {});
+}
+
+$("btnCheckDemo").addEventListener("click", async () => {
+  const banner = $("demoActionBanner");
+  const btn = $("btnCheckDemo");
+  btn.disabled = true;
+  banner.className = "status-banner show";
+  banner.textContent = "正在连接 OKX DEMO 公共节点并校验所有独立仓配置...";
+  try {
+    const res = await apiFetch("/api/pods/demo/check", { method: "POST" });
+    $("logTerminal").textContent = res.output || "(无输出)";
+    banner.className = `status-banner show ${res.exit_code === 0 ? "ok" : "err"}`;
+    if (res.exit_code === 0) {
+      banner.textContent = "独立仓连通性预检通过（exit_code=0）。";
+    } else {
+      const lines = (res.output || "").split(/\r?\n/).filter((l) => l.trim());
+      const tail = lines.length ? lines[lines.length - 1] : "未知错误";
+      banner.textContent = `预检返回异常 (exit_code=${res.exit_code}): ${tail}`;
+      const drawer = $("rawLogDrawer");
+      if (drawer) drawer.open = true;
+    }
+  } catch (err) {
+    banner.className = "status-banner show err";
+    banner.textContent = `预检失败: ${err.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+async function handleSinglePodAction(podId, action, btnEl = null) {
+  const banner = $("demoActionBanner");
+  if (action === "close") {
+    const pname = (btnEl && btnEl.dataset && btnEl.dataset.podName) || podId;
+    const pqty = (btnEl && btnEl.dataset && btnEl.dataset.podQty) || "";
+    const qtyHint = pqty ? `（当前虚拟持仓 ${pqty}）` : "";
+    const ok = window.confirm(
+      `确认一键平仓【${pname}】${qtyHint}？\n\n将自动执行：\n1. 停止该仓策略进程\n2. 仅按该仓账本数量向 OKX 模拟盘市价平仓（不影响同币种其他仓位）\n3. 结算该仓已实现盈亏并归零持仓`
+    );
+    if (!ok) return null;
+  }
+  if (btnEl) btnEl.disabled = true;
+  try {
+    const res = await apiFetch(`/api/pods/${encodeURIComponent(podId)}/${action}`, { method: "POST" });
+    if (banner) {
+      banner.className = "status-banner show ok";
+      if (action === "close") {
+        banner.textContent = (res && res.message) || `独立仓 ${podId} 已完成平仓与结算。`;
+      } else {
+        banner.textContent = action === "start"
+          ? `独立仓 ${podId} 已独立启动，正在加载历史 K 线并恢复账本...`
+          : `已发送停止信号给独立仓 ${podId}。`;
+      }
+    }
+    await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods(), refreshDeskFills()]);
+    return res || { ok: true };
+  } catch (err) {
+    if (banner) {
+      banner.className = "status-banner show err";
+      const actName = action === "start" ? "启动" : (action === "close" ? "平仓" : "停止");
+      banner.textContent = `${podId} ${actName}失败: ${err.message}`;
+    }
+    throw err;
+  } finally {
+    if (btnEl) btnEl.disabled = false;
+  }
+}
+
+const _onDeskPodCtlClick = (ev) => {
+  const drillBtn = ev.target.closest("[data-pod-drill]");
+  if (drillBtn) {
+    openPodFillsDrawer(drillBtn.dataset.podDrill).catch(() => {});
+    return;
+  }
+  const btn = ev.target.closest(".pod-ctl-btn");
+  if (!btn) return;
+  handleSinglePodAction(btn.dataset.podId, btn.dataset.podAction, btn).catch(() => {});
+};
+$("deskPositionsBody").addEventListener("click", _onDeskPodCtlClick);
+if ($("deskPositionsMobile")) {
+  $("deskPositionsMobile").addEventListener("click", _onDeskPodCtlClick);
+}
+if ($("deskFillsBody")) {
+  $("deskFillsBody").addEventListener("click", (ev) => {
+    const drillBtn = ev.target.closest("[data-pod-drill]");
+    if (drillBtn) openPodFillsDrawer(drillBtn.dataset.podDrill).catch(() => {});
+  });
+}
+if ($("fillsPodTabs")) {
+  $("fillsPodTabs").addEventListener("click", (ev) => {
+    const pill = ev.target.closest("[data-fill-pod]");
+    if (!pill) return;
+    state.fillsFilter.podId = pill.dataset.fillPod || "";
+    state.fillsFilter.limit = 80;
+    refreshDeskFills().catch(() => {});
+  });
+}
+if ($("fillsCatTabs")) {
+  $("fillsCatTabs").addEventListener("click", (ev) => {
+    const pill = ev.target.closest("[data-fill-cat]");
+    if (!pill) return;
+    state.fillsFilter.category = pill.dataset.fillCat || "all";
+    document.querySelectorAll("#fillsCatTabs .filter-pill").forEach((b) => {
+      b.classList.toggle("active", b === pill);
+    });
+    refreshDeskFills().catch(() => {});
+  });
+}
+if ($("btnRefreshFills")) {
+  $("btnRefreshFills").addEventListener("click", () => {
+    refreshDeskFills().catch(() => {});
+  });
+}
+if ($("btnLoadMoreFills")) {
+  $("btnLoadMoreFills").addEventListener("click", () => {
+    state.fillsFilter.limit = (state.fillsFilter.limit || 80) + 100;
+    refreshDeskFills().catch(() => {});
+  });
+}
+if ($("btnBackfillFills")) {
+  $("btnBackfillFills").addEventListener("click", async () => {
+    const btn = $("btnBackfillFills");
+    const banner = $("demoActionBanner");
+    btn.disabled = true;
+    btn.textContent = "同步中...";
+    try {
+      const res = await apiFetch("/api/desk/fills/backfill", { method: "POST" });
+      await Promise.all([refreshDeskFills(), refreshDeskOverview()]);
+      if (banner) {
+        banner.className = "status-banner show ok";
+        banner.textContent = `历史成交同步完成：新增 ${res.inserted || 0} 笔，已去重跳过 ${res.skipped || 0} 笔。`;
+      }
+    } catch (err) {
+      if (banner) {
+        banner.className = "status-banner show err";
+        banner.textContent = `历史成交同步失败: ${err.message}`;
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "同步历史";
+    }
+  });
+}
+if ($("podFillsBackdrop")) $("podFillsBackdrop").addEventListener("click", closePodFillsDrawer);
+if ($("btnClosePodDrawer")) $("btnClosePodDrawer").addEventListener("click", closePodFillsDrawer);
+if ($("btnDrawerFilterTable")) {
+  $("btnDrawerFilterTable").addEventListener("click", () => {
+    const pid = state.drawerPodId;
+    closePodFillsDrawer();
+    if (pid) {
+      state.fillsFilter.podId = pid;
+      refreshDeskFills().catch(() => {});
+      const panel = $("deskFillsPanel");
+      if (panel) panel.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  });
+}
+
+$("btnStartDemo").addEventListener("click", async () => {
+  const banner = $("demoActionBanner");
+  try {
+    await apiFetch("/api/pods/start-all", { method: "POST" });
+    banner.className = "status-banner show ok";
+    banner.textContent = "已启动全部勾选的独立仓，正在加载历史K线并恢复独立账本...";
+    await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods()]);
+  } catch (err) {
+    banner.className = "status-banner show err";
+    banner.textContent = `全部启动失败: ${err.message}`;
+  }
+});
+
+$("btnStopDemo").addEventListener("click", async () => {
+  const banner = $("demoActionBanner");
+  try {
+    await apiFetch("/api/pods/stop-all", { method: "POST" });
+    banner.className = "status-banner show ok";
+    banner.textContent = "已停止全部运行中的独立仓。";
+    await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods()]);
+  } catch (err) {
+    banner.className = "status-banner show err";
+    banner.textContent = `全部停止失败: ${err.message}`;
+  }
+});
+
+$("btnRefreshLogs").addEventListener("click", refreshLogs);
+$("btnClearLogBox").addEventListener("click", () => {
+  $("logTerminal").textContent = "";
+});

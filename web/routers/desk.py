@@ -1,0 +1,658 @@
+"""Trading desk overview, demo process controls, log telemetry, and SQLite fills blotter endpoints."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime
+from datetime import timedelta
+from datetime import timezone
+from pathlib import Path
+import re
+import subprocess
+import sys
+import threading
+import time
+from typing import Any
+from typing import Literal
+
+from fastapi import APIRouter
+from fastapi import Depends
+from pydantic import BaseModel
+from pydantic import Field
+import requests
+
+from config_store import resolve_proxy_url
+from fills_db import FillsDB
+from fills_db import backfill_fills_from_logs
+from pods_store import detect_pod_conflicts
+from pods_store import load_pods_config
+from pods_store import read_all_pod_ledgers
+from users_store import UserRecord
+from web import state as st
+
+router = APIRouter()
+
+_HTTP_SESSION = requests.Session()
+_TICKER_CACHE: dict[str, Any] = {"ts": 0.0, "data": {}}
+_TICKER_LOCK = threading.Lock()
+_TZ_BJ = timezone(timedelta(hours=8))
+
+_BAL_RE = re.compile(
+    r"AccountBalance\(total=([0-9_.]+)\s+([A-Z]+),\s+locked=([0-9_.]+)\s+[A-Z]+,\s+free=([0-9_.]+)\s+[A-Z]+\)"
+)
+_BAR_CLOSE_RE = re.compile(
+    r"\[(?:([^|\]]+)\|)?([A-Z0-9\-]+\.OKX)\]\s+BarClose\s+close=([0-9.]+)\s+\|\s+"
+    r"DC=\[([0-9.]+),([0-9.]+)\]\s+\|\s+EMA=([0-9.]+)\s+\|\s+ER=([0-9.]+)\s+\|\s+"
+    r"pos=([A-Z]+)\s+\|\s+eq=([0-9.]+)\s+\|\s+(.+)$"
+)
+_FLIP_BAR_CLOSE_RE = re.compile(
+    r"\[(?:([^|\]]+)\|)?([A-Z0-9\-]+\.OKX)\]\s+BarClose\s+close=([0-9.]+)\s+\|\s+"
+    r"EMA=([0-9.]+)\s+\|\s+body_atr=([0-9.]+)\s+\|\s+streak=([0-9]+)\s+\|\s+"
+    r"pos=([A-Z]+)\s+\|\s+eq=([0-9.]+)\s+\|\s+(.+)$"
+)
+_GRID_BAR_CLOSE_RE = re.compile(
+    r"\[(?:([^|\]]+)\|)?([A-Z0-9\-]+\.OKX)\]\s+BarClose\s+close=([0-9.]+)\s+\|\s+"
+    r"EMA=([0-9.]+)\s+\|\s+ER=([0-9.]+)\s+\|\s+step=([0-9.]+)%\s+\|\s+"
+    r"grid=([A-Z]+)\((\d+)/(\d+)\)\s+\|\s+pos=([A-Z]+)\s+\|\s+eq=([0-9.]+)\s+\|\s+(.+)$"
+)
+_RULE_BAR_CLOSE_RE = re.compile(
+    r"\[(?:([^|\]]+)\|)?([A-Z0-9\-]+\.OKX)\]\s+BarClose\s+close=([0-9.]+)\s+\|\s+"
+    r"ATR=([0-9.]+)\s+\|\s+SL=([^\s|]+)\s+\|\s+"
+    r"pos=([A-Z]+)\s+\|\s+eq=([0-9.]+)\s+\|\s+(.+)$"
+)
+_TS_PREFIX_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?Z\s+\[([A-Z]+)\]\s+([^:]+):\s+(.*)$")
+
+
+class DemoStartPayload(BaseModel):
+    coins: list[str] = Field(default_factory=lambda: ["BTC", "ETH", "SOL"])
+    risk: float = Field(default=0.006, gt=0.0, le=0.05)
+    max_leverage: float = Field(default=0.80, gt=0.0, le=3.0)
+    donchian: int = Field(default=25, ge=5, le=100)
+    er: float = Field(default=0.28, ge=0.0, le=1.0)
+    trail: float = Field(default=3.0, gt=0.5, le=10.0)
+    daily_loss_limit: float = Field(default=0.03, ge=0.0, le=0.5)
+    margin_mode: Literal["cross", "isolated"] = "cross"
+    region: Literal["global", "eea", "us"] = "global"
+    close_on_stop: bool = False
+
+
+@router.get("/api/demo/status")
+def api_demo_status(user: UserRecord = Depends(st.current_user)) -> dict[str, Any]:
+    return st.get_proc_mgr(st.tenant_ws(user)).status()
+
+
+@router.post("/api/demo/check")
+async def api_demo_check(user: UserRecord = Depends(st.current_user)) -> dict[str, Any]:
+    ws = st.tenant_ws(user)
+    mgr = st.get_proc_mgr(ws)
+
+    def _run_check() -> dict[str, Any]:
+        env = mgr.build_child_env()
+        proc = subprocess.run(
+            [sys.executable, str(st.ROOT_DIR / "run_okx_demo.py"), "--check"],
+            cwd=str(st.ROOT_DIR),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+        output = (proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")
+        return {"exit_code": proc.returncode, "output": st.ANSI_RE.sub("", output).strip()}
+
+    return await asyncio.to_thread(_run_check)
+
+
+@router.post("/api/demo/start")
+def api_demo_start(
+    payload: DemoStartPayload,
+    user: UserRecord = Depends(st.current_user),
+) -> dict[str, Any]:
+    return st.get_proc_mgr(st.tenant_ws(user)).start(payload)
+
+
+@router.post("/api/demo/stop")
+def api_demo_stop(user: UserRecord = Depends(st.current_user)) -> dict[str, Any]:
+    return st.get_proc_mgr(st.tenant_ws(user)).stop_all()
+
+
+@router.get("/api/demo/logs")
+def api_demo_logs(
+    pod_id: str | None = None,
+    user: UserRecord = Depends(st.current_user),
+) -> dict[str, list[str]]:
+    return {"lines": st.get_proc_mgr(st.tenant_ws(user)).logs(pod_id=pod_id)}
+
+
+def _fetch_okx_swap_tickers(coins: list[str]) -> dict[str, dict[str, float]]:
+    """Fetch public OKX SWAP tickers in one batch HTTP call with 2s cache."""
+    now = time.time()
+    wanted_coins = {c.upper() for c in coins if c.strip()}
+    with _TICKER_LOCK:
+        cached = dict(_TICKER_CACHE["data"])
+        if now - float(_TICKER_CACHE["ts"]) < 2.0 and wanted_coins.issubset(cached):
+            return {c: cached[c] for c in wanted_coins if c in cached}
+
+    proxy, _ = resolve_proxy_url()
+    proxies = {"http": proxy, "https": proxy} if proxy else None
+    wanted_insts = {f"{c}-USDT-SWAP": c for c in wanted_coins}
+    out: dict[str, dict[str, float]] = {}
+    try:
+        r = _HTTP_SESSION.get(
+            "https://www.okx.com/api/v5/market/tickers",
+            params={"instType": "SWAP"},
+            proxies=proxies,
+            timeout=3.5,
+        )
+        if r.status_code == 200:
+            for row in r.json().get("data") or []:
+                inst_id = row.get("instId")
+                coin = wanted_insts.get(inst_id)
+                if not coin:
+                    continue
+                last_px = float(row.get("last") or 0.0)
+                open_24h = float(row.get("open24h") or 0.0)
+                high_24h = float(row.get("high24h") or 0.0)
+                low_24h = float(row.get("low24h") or 0.0)
+                chg_pct = ((last_px / open_24h - 1.0) * 100.0) if open_24h > 0 else 0.0
+                out[coin] = {
+                    "last": last_px,
+                    "open_24h": open_24h,
+                    "high_24h": high_24h,
+                    "low_24h": low_24h,
+                    "change_24h_pct": round(chg_pct, 2),
+                }
+    except Exception:
+        pass
+
+    if out:
+        with _TICKER_LOCK:
+            merged = dict(_TICKER_CACHE["data"])
+            merged.update(out)
+            _TICKER_CACHE["ts"] = now
+            _TICKER_CACHE["data"] = merged
+        return out
+    with _TICKER_LOCK:
+        return {c: _TICKER_CACHE["data"][c] for c in wanted_coins if c in _TICKER_CACHE["data"]}
+
+
+def _utc_str_to_bj(ts_iso: str) -> str:
+    try:
+        dt = datetime.strptime(ts_iso, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+        return dt.astimezone(_TZ_BJ).strftime("%m-%d %H:%M:%S")
+    except Exception:
+        return ts_iso
+
+
+def _tail_file_lines(path: Path, max_bytes: int = 2_500_000, max_lines: int = 4500) -> list[str]:
+    """Read only the trailing bytes of a log file so multi-hour history stays bounded and fast."""
+    try:
+        with path.open("rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            if size > max_bytes:
+                f.seek(size - max_bytes)
+                f.readline()
+            else:
+                f.seek(0)
+            chunk = f.read()
+        return chunk.decode("utf-8", errors="replace").splitlines()[-max_lines:]
+    except OSError:
+        return []
+
+
+def _collect_console_lines(
+    logs_dir: Path,
+    include_legacy_console: bool = False,
+) -> list[tuple[str, str]]:
+    """Collect recent cleaned log lines across per-pod console logs and optional legacy console log."""
+    collected: list[tuple[str, str]] = []
+    seen_files: set[Path] = set()
+
+    if logs_dir.exists():
+        for lp in sorted(logs_dir.glob("pod_*_console.log")):
+            seen_files.add(lp.resolve())
+            pod_hint = lp.stem.removeprefix("pod_").removesuffix("_console")
+            for line in _tail_file_lines(lp):
+                collected.append((pod_hint, st.ANSI_RE.sub("", line)))
+
+    if include_legacy_console and st.CONSOLE_LOG_PATH.exists() and st.CONSOLE_LOG_PATH.resolve() not in seen_files:
+        for line in _tail_file_lines(st.CONSOLE_LOG_PATH):
+            collected.append(("", st.ANSI_RE.sub("", line)))
+
+    return collected
+
+
+def _parse_console_telemetry(
+    logs_dir: Path,
+    pod_tf_map: dict[str, str] | None = None,
+    include_legacy_console: bool = False,
+) -> tuple[dict[str, dict[str, float]], list[dict[str, str]], dict[str, dict[str, Any]]]:
+    """Parse latest OKX balances, chronological structured events, and latest BarClose snapshots."""
+    tagged_lines = _collect_console_lines(logs_dir, include_legacy_console=include_legacy_console)
+    tf_map = pod_tf_map or {}
+
+    balances: dict[str, dict[str, float]] = {}
+    latest_bal_ts = ""
+    raw_events: list[dict[str, str]] = []
+    seen_event_keys: set[tuple[str, str, str]] = set()
+    latest_bar_eval: dict[str, dict[str, Any]] = {}
+    latest_bar_ts: dict[str, str] = {}
+    seen_port_warn = False
+
+    for pod_hint, line in tagged_lines:
+        m_ts = _TS_PREFIX_RE.match(line)
+        if not m_ts:
+            if line.startswith("[SYSTEM]"):
+                ts_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+                title = line.replace("[SYSTEM]", "").strip()
+                k = (ts_iso, "SYSTEM", title)
+                if k not in seen_event_keys:
+                    seen_event_keys.add(k)
+                    raw_events.append(
+                        {
+                            "_ts": ts_iso,
+                            "ts_bj": _utc_str_to_bj(ts_iso),
+                            "level": "INFO",
+                            "tag": "SYSTEM",
+                            "title": title,
+                            "detail": "",
+                        }
+                    )
+            continue
+
+        ts_iso = m_ts.group(1)
+        lvl = m_ts.group(2)
+        src = m_ts.group(3)
+        msg = m_ts.group(4)
+
+        if "Updated AccountState(" in line:
+            if ts_iso >= latest_bal_ts:
+                latest_bal_ts = ts_iso
+                for m_bal in _BAL_RE.finditer(line):
+                    tot = float(m_bal.group(1).replace("_", ""))
+                    ccy = m_bal.group(2)
+                    locked = float(m_bal.group(3).replace("_", ""))
+                    free = float(m_bal.group(4).replace("_", ""))
+                    balances[ccy] = {"total": tot, "locked": locked, "free": free}
+            continue
+
+        if "code='64010'" in msg:
+            if seen_port_warn:
+                continue
+            seen_port_warn = True
+            k = (ts_iso, "OKX", "64010")
+            if k not in seen_event_keys:
+                seen_event_keys.add(k)
+                raw_events.append(
+                    {
+                        "_ts": ts_iso,
+                        "ts_bj": _utc_str_to_bj(ts_iso),
+                        "level": "WARN",
+                        "tag": "OKX",
+                        "title": "OKX WebSocket 8443 端口迁移提醒（不影响运行）",
+                        "detail": "NautilusTrader 默认使用 8443 端口，当前连接正常。",
+                    }
+                )
+            continue
+
+        def _push_event(level: str, tag: str, title: str, detail: str) -> None:
+            k = (ts_iso, tag, title)
+            if k in seen_event_keys:
+                return
+            seen_event_keys.add(k)
+            raw_events.append(
+                {
+                    "_ts": ts_iso,
+                    "ts_bj": _utc_str_to_bj(ts_iso),
+                    "level": level,
+                    "tag": tag,
+                    "title": title,
+                    "detail": detail,
+                }
+            )
+
+        m_bc = _BAR_CLOSE_RE.search(msg)
+        if m_bc:
+            pod_id, inst_id = m_bc.group(1) or pod_hint, m_bc.group(2)
+            bar_info = {
+                "ts_bj": _utc_str_to_bj(ts_iso),
+                "pod_id": pod_id,
+                "instrument_id": inst_id,
+                "close": float(m_bc.group(3)),
+                "dc_lower": float(m_bc.group(4)),
+                "dc_upper": float(m_bc.group(5)),
+                "ema": float(m_bc.group(6)),
+                "er": float(m_bc.group(7)),
+                "pos": m_bc.group(8),
+                "eq": float(m_bc.group(9)),
+                "action": m_bc.group(10).strip(),
+            }
+            for k_eval in ([f"{pod_id}::{inst_id}"] if pod_id else []) + [inst_id]:
+                if ts_iso >= latest_bar_ts.get(k_eval, ""):
+                    latest_bar_ts[k_eval] = ts_iso
+                    latest_bar_eval[k_eval] = bar_info
+            tf_label = tf_map.get(pod_id, "")
+            ev_tag = f"{tf_label}判定" if tf_label else "收线判定"
+            _push_event(
+                "SIGNAL" if not bar_info["action"].startswith("HOLD") else "INFO",
+                ev_tag,
+                f"{pod_id or inst_id} 收盘 {bar_info['close']:.2f} → {bar_info['action']}",
+                f"DC=[{bar_info['dc_lower']:.2f}, {bar_info['dc_upper']:.2f}] | EMA={bar_info['ema']:.2f} | ER={bar_info['er']:.3f}",
+            )
+            continue
+
+        m_flip = _FLIP_BAR_CLOSE_RE.search(msg)
+        if m_flip:
+            pod_id, inst_id = m_flip.group(1) or pod_hint, m_flip.group(2)
+            ema_v = float(m_flip.group(4))
+            body_atr_v = float(m_flip.group(5))
+            streak_v = int(m_flip.group(6))
+            bar_info = {
+                "ts_bj": _utc_str_to_bj(ts_iso),
+                "pod_id": pod_id,
+                "instrument_id": inst_id,
+                "close": float(m_flip.group(3)),
+                "ema": ema_v,
+                "body_atr": body_atr_v,
+                "streak": streak_v,
+                "summary": f"EMA={ema_v:.2f} · 实体={body_atr_v:.2f}ATR",
+                "pos": m_flip.group(7),
+                "eq": float(m_flip.group(8)),
+                "action": m_flip.group(9).strip(),
+            }
+            for k_eval in ([f"{pod_id}::{inst_id}"] if pod_id else []) + [inst_id]:
+                if ts_iso >= latest_bar_ts.get(k_eval, ""):
+                    latest_bar_ts[k_eval] = ts_iso
+                    latest_bar_eval[k_eval] = bar_info
+            tf_label = tf_map.get(pod_id, "")
+            ev_tag = f"{tf_label}判定" if tf_label else "收线判定"
+            _push_event(
+                "SIGNAL" if not bar_info["action"].startswith("HOLD") else "INFO",
+                ev_tag,
+                f"{pod_id or inst_id} 收盘 {bar_info['close']:.2f} → {bar_info['action']}",
+                f"EMA={ema_v:.2f} | 实体={body_atr_v:.2f}ATR | 连根={streak_v}",
+            )
+            continue
+
+        m_grid = _GRID_BAR_CLOSE_RE.search(msg)
+        if m_grid:
+            pod_id, inst_id = m_grid.group(1) or pod_hint, m_grid.group(2)
+            ema_v = float(m_grid.group(4))
+            er_v = float(m_grid.group(5))
+            step_pct = float(m_grid.group(6))
+            dir_str = m_grid.group(7)
+            filled_n = int(m_grid.group(8))
+            total_n = int(m_grid.group(9))
+            bar_info = {
+                "ts_bj": _utc_str_to_bj(ts_iso),
+                "pod_id": pod_id,
+                "instrument_id": inst_id,
+                "close": float(m_grid.group(3)),
+                "ema": ema_v,
+                "er": er_v,
+                "step_pct": step_pct,
+                "summary": f"{dir_str} {filled_n}/{total_n}格 · step={step_pct:.2f}%",
+                "pos": m_grid.group(10),
+                "eq": float(m_grid.group(11)),
+                "action": m_grid.group(12).strip(),
+            }
+            for k_eval in ([f"{pod_id}::{inst_id}"] if pod_id else []) + [inst_id]:
+                if ts_iso >= latest_bar_ts.get(k_eval, ""):
+                    latest_bar_ts[k_eval] = ts_iso
+                    latest_bar_eval[k_eval] = bar_info
+            tf_label = tf_map.get(pod_id, "")
+            ev_tag = f"{tf_label}判定" if tf_label else "收线判定"
+            _push_event(
+                "SIGNAL" if not bar_info["action"].startswith("HOLD") else "INFO",
+                ev_tag,
+                f"{pod_id or inst_id} 收盘 {bar_info['close']:.2f} → {bar_info['action']}",
+                f"网格 {dir_str} {filled_n}/{total_n} 格 | 间距={step_pct:.2f}% | EMA={ema_v:.2f} | ER={er_v:.3f}",
+            )
+            continue
+
+        m_rule = _RULE_BAR_CLOSE_RE.search(msg)
+        if m_rule:
+            pod_id, inst_id = m_rule.group(1) or pod_hint, m_rule.group(2)
+            atr_v = float(m_rule.group(4))
+            sl_s = m_rule.group(5)
+            bar_info = {
+                "ts_bj": _utc_str_to_bj(ts_iso),
+                "pod_id": pod_id,
+                "instrument_id": inst_id,
+                "close": float(m_rule.group(3)),
+                "atr": atr_v,
+                "sl": sl_s,
+                "summary": f"ATR={atr_v:.2f} · SL={sl_s}",
+                "pos": m_rule.group(6),
+                "eq": float(m_rule.group(7)),
+                "action": m_rule.group(8).strip(),
+            }
+            for k_eval in ([f"{pod_id}::{inst_id}"] if pod_id else []) + [inst_id]:
+                if ts_iso >= latest_bar_ts.get(k_eval, ""):
+                    latest_bar_ts[k_eval] = ts_iso
+                    latest_bar_eval[k_eval] = bar_info
+            tf_label = tf_map.get(pod_id, "")
+            ev_tag = f"{tf_label}判定" if tf_label else "收线判定"
+            _push_event(
+                "SIGNAL" if not bar_info["action"].startswith(("HOLD", "WARMUP")) else "INFO",
+                ev_tag,
+                f"{pod_id or inst_id} 收盘 {bar_info['close']:.2f} → {bar_info['action']}",
+                f"ATR={atr_v:.2f} | SL={sl_s}",
+            )
+            continue
+
+        if "Fill " in msg and "pod_qty=" in msg:
+            _push_event("FILL", "成交", msg, src)
+        elif "Grid entry filled" in msg or "Grid TP filled" in msg:
+            _push_event("FILL", "网格", msg, src)
+        elif "Grid initialized:" in msg or "Grid reset" in msg:
+            _push_event("SIGNAL", "网格", msg, src)
+        elif "Submitting " in msg or "trailing stop triggered" in msg or "TP/SL triggered" in msg:
+            _push_event("SIGNAL", "下单", msg, src)
+        elif "OrderRejected(" in msg or "OrderDenied(" in msg or "OrderRejected:" in msg or "OrderDenied:" in msg:
+            _push_event("ERROR", "拒单", msg, src)
+        elif "Cannot open NETTING position" in msg and "from reduce-only fill" in msg:
+            continue
+        elif "Daily loss limit hit" in msg or lvl == "ERROR":
+            _push_event("ERROR", "告警", msg, src)
+        elif "Historical warmup finished" in msg:
+            _push_event("INFO", "预热", msg, "")
+        elif "Reconciliation for OKX succeeded" in msg:
+            label = f"OKX 账户与持仓对账完成 ({pod_hint})" if pod_hint else "OKX 账户与持仓对账完成"
+            _push_event("INFO", "对账", label, "")
+        elif "Pod ledger ready:" in msg:
+            _push_event("INFO", "账本", msg, "")
+        elif "启动独立仓节点" in msg or "进程已退出" in msg:
+            _push_event("INFO", "节点", msg, src)
+
+    raw_events.sort(key=lambda e: e["_ts"], reverse=True)
+    cleaned_events = [{k: v for k, v in e.items() if k != "_ts"} for e in raw_events[:50]]
+    return balances, cleaned_events, latest_bar_eval
+
+
+@router.get("/api/desk/overview")
+async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict[str, Any]:
+    ws = st.tenant_ws(user)
+    cfg = load_pods_config(ws.pods_path, create_if_missing=True)
+    ledger = read_all_pod_ledgers(ws.state_dir)
+    node_status = st.get_proc_mgr(ws).status()
+    pods_proc_map = node_status.get("pods") or {}
+
+    all_coins = [c for p in cfg.pods for c in p.coins]
+    pod_tf_map = {p.pod_id: p.timeframe for p in cfg.pods}
+    tickers = await asyncio.to_thread(_fetch_okx_swap_tickers, all_coins)
+    balances, events, latest_bar_eval = _parse_console_telemetry(
+        ws.logs_dir,
+        pod_tf_map,
+        include_legacy_console=ws.is_legacy_owner,
+    )
+    fill_counts = FillsDB(ws.fills_db_path).count_by_pod()
+
+    pod_rows: list[dict[str, Any]] = []
+    total_initial = 0.0
+    total_equity = 0.0
+    total_realized = 0.0
+    total_unrealized = 0.0
+    active_positions = 0
+    running_pods = 0
+
+    for p in cfg.pods:
+        p_proc = pods_proc_map.get(p.pod_id) or {
+            "pod_id": p.pod_id,
+            "running": False,
+            "pid": None,
+            "started_at": None,
+            "exit_code": None,
+        }
+        is_running = bool(p_proc.get("running"))
+        if is_running:
+            running_pods += 1
+
+        per_coin_init = p.initial_capital_usdt / max(1, len(p.coins))
+        for coin in p.coins:
+            inst_id = f"{coin}-USDT-SWAP.OKX"
+            l_key = f"{p.pod_id}::{inst_id}"
+            l_state = ledger.get(l_key) or {}
+            init_cap = float(l_state.get("initial_capital_usdt", per_coin_init))
+            realized = float(l_state.get("realized_pnl_usdt", 0.0))
+            fees = float(l_state.get("total_fees_usdt", 0.0))
+            v_qty = float(l_state.get("virtual_qty", 0.0))
+            entry_px = l_state.get("entry_price")
+            trades_cnt = int(l_state.get("trades_count", 0))
+            wins_cnt = int(l_state.get("wins_count", 0))
+
+            tk = tickers.get(coin) or {}
+            mark_px = tk.get("last")
+            mult = st.OKX_SWAP_MULT.get(coin, 1.0)
+            unrealized = 0.0
+            if abs(v_qty) > 1e-12 and entry_px is not None and mark_px is not None:
+                unrealized = v_qty * mult * (float(mark_px) - float(entry_px))
+                active_positions += 1
+
+            eq_now = init_cap + realized - fees + unrealized
+            ret_pct = ((eq_now / init_cap - 1.0) * 100.0) if init_cap > 0 else 0.0
+            side = "LONG" if v_qty > 1e-12 else ("SHORT" if v_qty < -1e-12 else "FLAT")
+
+            if p.enabled or is_running:
+                total_initial += init_cap
+                total_equity += eq_now
+                total_realized += realized - fees
+                total_unrealized += unrealized
+
+            bar_eval = latest_bar_eval.get(l_key)
+            pod_rows.append(
+                {
+                    "pod_id": p.pod_id,
+                    "name": p.name,
+                    "enabled": p.enabled,
+                    "running": is_running,
+                    "pid": p_proc.get("pid"),
+                    "started_at": p_proc.get("started_at"),
+                    "exit_code": p_proc.get("exit_code"),
+                    "coin": coin,
+                    "instrument_id": inst_id,
+                    "strategy_id": p.strategy_id,
+                    "timeframe": p.timeframe,
+                    "margin_mode": p.margin_mode,
+                    "leverage": p.leverage,
+                    "side": side,
+                    "virtual_qty": round(v_qty, 4),
+                    "entry_price": round(float(entry_px), 4) if entry_px is not None else None,
+                    "mark_price": round(float(mark_px), 4) if mark_px is not None else None,
+                    "change_24h_pct": tk.get("change_24h_pct"),
+                    "initial_usdt": round(init_cap, 2),
+                    "equity_usdt": round(eq_now, 2),
+                    "return_pct": round(ret_pct, 2),
+                    "realized_net_usdt": round(realized - fees, 2),
+                    "unrealized_usdt": round(unrealized, 2),
+                    "trades": trades_cnt,
+                    "win_rate_pct": round(wins_cnt / trades_cnt * 100.0, 1) if trades_cnt else None,
+                    "fill_count": int((fill_counts.get(p.pod_id) or {}).get("fill_count", 0)),
+                    "latest_eval": bar_eval,
+                }
+            )
+
+    running_ids = {pid for pid, s in pods_proc_map.items() if s.get("running")}
+    return {
+        "node_status": node_status,
+        "warnings": detect_pod_conflicts(cfg, running_pod_ids=running_ids),
+        "summary": {
+            "enabled_pods": len(cfg.enabled_pods()),
+            "running_pods": running_pods,
+            "total_pods": len(cfg.pods),
+            "active_positions": active_positions,
+            "total_budget_usdt": round(cfg.total_budget_usdt, 2),
+            "remaining_budget_usdt": round(max(0.0, cfg.total_budget_usdt - total_initial), 2),
+            "total_initial_usdt": round(total_initial, 2),
+            "total_equity_usdt": round(total_equity, 2),
+            "total_pnl_usdt": round(total_equity - total_initial, 2),
+            "total_return_pct": round(((total_equity / total_initial - 1.0) * 100.0), 2) if total_initial > 0 else 0.0,
+            "total_unrealized_usdt": round(total_unrealized, 2),
+            "okx_usdt_free": round(balances.get("USDT", {}).get("free", 0.0), 2) if "USDT" in balances else None,
+        },
+        "pods": pod_rows,
+        "tickers": tickers,
+        "events": events,
+    }
+
+
+@router.get("/api/desk/fills")
+def api_desk_fills(
+    pod_id: str | None = None,
+    category: str = "all",
+    limit: int = 80,
+    offset: int = 0,
+    user: UserRecord = Depends(st.current_user),
+) -> dict[str, Any]:
+    ws = st.tenant_ws(user)
+    cfg = load_pods_config(ws.pods_path, create_if_missing=True)
+    pod_meta_map = {
+        p.pod_id: {
+            "pod_id": p.pod_id,
+            "name": p.name,
+            "coin": p.coins[0] if p.coins else "",
+            "strategy_id": p.strategy_id,
+            "timeframe": p.timeframe,
+            "initial_capital_usdt": float(p.initial_capital_usdt),
+        }
+        for p in cfg.pods
+    }
+    clean_pod_id = pod_id.strip() if pod_id and pod_id.strip() else None
+    init_cap = (
+        pod_meta_map[clean_pod_id]["initial_capital_usdt"]
+        if clean_pod_id and clean_pod_id in pod_meta_map
+        else None
+    )
+    res = FillsDB(ws.fills_db_path).query_fills(
+        pod_id=clean_pod_id,
+        category=category.strip().lower() if category else "all",
+        limit=limit,
+        offset=offset,
+        initial_capital_usdt=init_cap,
+    )
+    for f in res.get("fills", []):
+        meta = pod_meta_map.get(f.get("pod_id", ""))
+        if meta:
+            if not f.get("pod_name"):
+                f["pod_name"] = meta["name"]
+            if not f.get("strategy_id"):
+                f["strategy_id"] = meta["strategy_id"]
+    return {
+        "ok": True,
+        **res,
+        "pods_meta": list(pod_meta_map.values()),
+    }
+
+
+@router.post("/api/desk/fills/backfill")
+def api_desk_fills_backfill(user: UserRecord = Depends(st.current_user)) -> dict[str, Any]:
+    ws = st.tenant_ws(user)
+    cfg = load_pods_config(ws.pods_path, create_if_missing=True)
+    stats = backfill_fills_from_logs(
+        ws.logs_dir,
+        cfg,
+        ws.fills_db_path,
+    )
+    return {"ok": True, **stats}

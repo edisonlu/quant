@@ -40,8 +40,12 @@ class _LiveGridSlot:
 
 
 class PerpTrendGridConfig(BasePodStrategyConfig, kw_only=True, frozen=True):
-    """Configuration for :class:`PerpTrendGrid` (G2b)."""
+    """Configuration for :class:`PerpTrendGrid` (G2b & custom_grid)."""
 
+    direction_mode: str = "ema_auto"  # ema_auto | long_only | short_only
+    step_mode: str = "atr"  # atr | fixed
+    fixed_step_pct: float = 0.015
+    stop_extra_levels: float = 1.5
     levels: PositiveInt = 5
     max_leverage: float = 1.5
     atr_mult: float = 1.2
@@ -55,13 +59,15 @@ class PerpTrendGridConfig(BasePodStrategyConfig, kw_only=True, frozen=True):
 
 
 class PerpTrendGrid(BasePodStrategy):
-    """EMA-aligned dynamic ATR geometric grid using Post-Only Maker limit orders."""
+    """Trend-aligned or directional dynamic/fixed geometric grid using Post-Only Maker orders."""
 
     def __init__(self, config: PerpTrendGridConfig) -> None:
         PyCondition.is_true(config.max_leverage > 0.0, "max_leverage must be > 0")
         PyCondition.is_true(config.atr_mult > 0.0, "atr_mult must be > 0")
         PyCondition.is_true(0.0 < config.step_min_pct <= config.step_max_pct, "invalid step bounds")
+        PyCondition.is_true(0.0 < config.fixed_step_pct <= 0.5, "fixed_step_pct must be in (0, 0.5]")
         PyCondition.is_true(0.0 < config.er_pause_threshold <= 1.0, "er_pause_threshold must be in (0, 1]")
+        PyCondition.is_true(config.stop_extra_levels > 0.0, "stop_extra_levels must be > 0")
         super().__init__(config)
 
         self.ema = ExponentialMovingAverage(config.ema_period)
@@ -210,9 +216,19 @@ class PerpTrendGrid(BasePodStrategy):
         if equity <= 1.0:
             return
 
-        grid_dir = 1 if anchor_px >= ema_val else -1
-        raw_step = (self.config.atr_mult * atr_val / anchor_px) if atr_val > 0 else self.config.step_min_pct
-        step = min(self.config.step_max_pct, max(self.config.step_min_pct, raw_step))
+        dir_mode = str(self.config.direction_mode or "ema_auto").strip().lower()
+        if dir_mode == "long_only":
+            grid_dir = 1
+        elif dir_mode == "short_only":
+            grid_dir = -1
+        else:
+            grid_dir = 1 if anchor_px >= ema_val else -1
+
+        if str(self.config.step_mode or "atr").strip().lower() == "fixed":
+            step = float(self.config.fixed_step_pct)
+        else:
+            raw_step = (self.config.atr_mult * atr_val / anchor_px) if atr_val > 0 else self.config.step_min_pct
+            step = min(self.config.step_max_pct, max(self.config.step_min_pct, raw_step))
         levels = int(self.config.levels)
         mult = self._instrument_multiplier()
         per_slot_notional = (equity * float(self.config.max_leverage)) / max(1, levels)
@@ -249,12 +265,14 @@ class PerpTrendGrid(BasePodStrategy):
         self._grid_dir = grid_dir
         self._anchor_px = anchor_px
         self._step_pct = step
-        self._lower_stop = anchor_px / math.pow(1.0 + step, levels + 1.5)
-        self._upper_stop = anchor_px * math.pow(1.0 + step, levels + 1.5)
+        extra = float(self.config.stop_extra_levels)
+        self._lower_stop = anchor_px / math.pow(1.0 + step, levels + extra)
+        self._upper_stop = anchor_px * math.pow(1.0 + step, levels + extra)
         self._last_reset_reason = ""
 
         placed = 0
-        if er_val < self.config.er_pause_threshold:
+        er_pause_enabled = float(self.config.er_pause_threshold) < 0.999
+        if (not er_pause_enabled) or er_val < self.config.er_pause_threshold:
             for slot in self._slots:
                 if self._place_entry_limit(slot):
                     placed += 1
@@ -329,8 +347,7 @@ class PerpTrendGrid(BasePodStrategy):
                 if (
                     self._slots
                     and not self._halted_today
-                    and self.er.initialized
-                    and float(self.er.value) < self.config.er_pause_threshold
+                    and (float(self.config.er_pause_threshold) >= 0.999 or (self.er.initialized and float(self.er.value) < self.config.er_pause_threshold))
                 ):
                     self._place_entry_limit(slot)
                 return
@@ -363,6 +380,8 @@ class PerpTrendGrid(BasePodStrategy):
             if self._slots:
                 self._reset_grid(close, "DAILY_LOSS_LIMIT")
 
+        dir_mode = str(self.config.direction_mode or "ema_auto").strip().lower()
+        er_pause_enabled = float(self.config.er_pause_threshold) < 0.999
         action = "HOLD"
         if self._halted_today:
             action = "HALTED_TODAY"
@@ -373,13 +392,13 @@ class PerpTrendGrid(BasePodStrategy):
             elif self._grid_dir == -1 and high >= self._upper_stop:
                 self._reset_grid(close, "OUTER_STOP_SHORT")
                 action = "OUTER_STOP"
-            elif self._grid_dir == 1 and close < (ema_val - 1.5 * atr_val):
+            elif dir_mode == "ema_auto" and self._grid_dir == 1 and close < (ema_val - 1.5 * atr_val):
                 self._reset_grid(close, "EMA_FLIP_BEAR")
                 action = "EMA_FLIP"
-            elif self._grid_dir == -1 and close > (ema_val + 1.5 * atr_val):
+            elif dir_mode == "ema_auto" and self._grid_dir == -1 and close > (ema_val + 1.5 * atr_val):
                 self._reset_grid(close, "EMA_FLIP_BULL")
                 action = "EMA_FLIP"
-            elif er_val >= self.config.er_pause_threshold:
+            elif er_pause_enabled and er_val >= self.config.er_pause_threshold:
                 canceled = self._cancel_unfilled_entries()
                 action = f"ER_PAUSE(canceled={canceled})" if canceled else "ER_PAUSE"
             else:

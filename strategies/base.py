@@ -169,7 +169,7 @@ class BasePodStrategy(Strategy):
     def pod_virtual_qty(self) -> float:
         if self.is_pod_isolated and self._ledger is not None:
             return self._ledger.virtual_qty
-        return 0.0
+        return float(self.portfolio.net_position(self.config.instrument_id))
 
     def pod_equity_usdt(self, mark_price: float | None = None) -> float:
         """Return isolated pod equity in USDT, or account USDT equity in legacy mode."""
@@ -213,6 +213,35 @@ class BasePodStrategy(Strategy):
                 return False
             qty_dec = Decimal(f"{round(steps * step, precision):.{precision}f}")
 
+        order = self.order_factory.market(
+            instrument_id=self.config.instrument_id,
+            order_side=close_side,
+            quantity=self.instrument.make_qty(qty_dec),
+            time_in_force=TimeInForce.IOC,
+        )
+        self.submit_order(order)
+        return True
+
+    def reduce_pod_position(self, qty_to_close: float, price: float) -> bool:
+        """Partially close this pod's position by ``qty_to_close``, falling back to full close for dust."""
+        if self.instrument is None or qty_to_close <= 0.0:
+            return False
+        cur_qty = self.pod_virtual_qty()
+        abs_cur = abs(cur_qty)
+        if abs_cur <= 1e-12:
+            return False
+        if qty_to_close >= abs_cur - 1e-12:
+            return self.close_pod_position(price)
+
+        qty_dec = floor_order_qty(qty_to_close, price, self.instrument)
+        if qty_dec is None:
+            return False
+        remaining = abs_cur - float(qty_dec)
+        min_qty = float(self.instrument.min_quantity)
+        if remaining < min_qty - 1e-12:
+            return self.close_pod_position(price)
+
+        close_side = OrderSide.SELL if cur_qty > 0 else OrderSide.BUY
         order = self.order_factory.market(
             instrument_id=self.config.instrument_id,
             order_side=close_side,

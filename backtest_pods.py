@@ -35,6 +35,7 @@ from pods_store import DEFAULT_PODS_PATH
 from pods_store import PodConfig
 from pods_store import detect_pod_conflicts
 from pods_store import load_pods_config
+from strategies.registry import StrategySpec
 from strategies.registry import build_pod_strategies
 from strategies.registry import timeframe_to_bar_spec
 
@@ -56,6 +57,8 @@ def run_single_pod_backtest(
     pod: PodConfig,
     period: str,
     exchange: str = "okx",
+    db_path: Path | None = None,
+    spec_override: StrategySpec | None = None,
 ) -> dict[str, object]:
     """Run one Pod in its own isolated capital BacktestEngine."""
     venue = Venue(exchange.upper())
@@ -107,6 +110,8 @@ def run_single_pod_backtest(
         close_on_stop=True,
         state_path="",
         tag_index_start=1,
+        db_path=db_path,
+        spec_override=spec_override,
     )
     for _, strat in built:
         engine.add_strategy(strat)
@@ -149,6 +154,8 @@ def run_all_pods_backtest(
     pods_path: Path = DEFAULT_PODS_PATH,
     exchange: str = "okx",
     periods: tuple[str, ...] = ("2024", "2026"),
+    output_dir: Path = Path("output"),
+    db_path: Path | None = None,
 ) -> pd.DataFrame:
     """Run all enabled pods across periods and save summary + equity CSVs."""
     cfg = load_pods_config(pods_path, create_if_missing=True)
@@ -172,7 +179,7 @@ def run_all_pods_backtest(
         print(f"[WARN] {w}")
 
     rows: list[dict[str, object]] = []
-    out_dir = Path("output")
+    out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     for period in periods:
@@ -183,7 +190,7 @@ def run_all_pods_backtest(
         total_funding = 0.0
 
         for pod in backtestable:
-            res = run_single_pod_backtest(pod, period=period, exchange=exchange)
+            res = run_single_pod_backtest(pod, period=period, exchange=exchange, db_path=db_path)
             eq_map[pod.pod_id] = res["daily_equity"]  # type: ignore[assignment]
             total_initial += float(pod.initial_capital_usdt)
             total_trades += int(res["trades"])
@@ -214,8 +221,8 @@ def run_all_pods_backtest(
             }
         )
 
-        if len(enabled) > 1:
-            corr = eq_df[[p.pod_id for p in enabled]].pct_change().dropna().corr().round(3)
+        if len(backtestable) > 1:
+            corr = eq_df[[p.pod_id for p in backtestable]].pct_change().dropna().corr().round(3)
             print(f"\n=== Pod Daily Return Correlation ({period}) ===")
             print(corr.to_string())
 

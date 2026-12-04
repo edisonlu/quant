@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from dataclasses import field
+import json
 import math
+from pathlib import Path
 from typing import Any
 
 from nautilus_trader.model.data import BarType
 from nautilus_trader.model.identifiers import InstrumentId
 
+from fills_db import DEFAULT_FILLS_DB_PATH
 from pods_store import PodConfig
 from strategies.base import BasePodStrategy
 from strategies.base import BasePodStrategyConfig
@@ -16,8 +20,12 @@ from strategies.perp_atr_trend import PerpATRTrend
 from strategies.perp_atr_trend import PerpATRTrendConfig
 from strategies.perp_candle_flip import PerpCandleFlip
 from strategies.perp_candle_flip import PerpCandleFlipConfig
+from strategies.perp_rule_tpsl import PerpRuleTPSL
+from strategies.perp_rule_tpsl import PerpRuleTPSLConfig
 from strategies.perp_trend_grid import PerpTrendGrid
 from strategies.perp_trend_grid import PerpTrendGridConfig
+from strategies_store import CustomStrategiesDB
+from strategies_store import CustomStrategyRecord
 
 _TF_ALIASES = {
     "5MIN": "5M",
@@ -82,6 +90,11 @@ class StrategySpec:
     config_cls: type[BasePodStrategyConfig]
     default_params: dict[str, Any]
     param_labels: dict[str, str]
+    engine_type: str = "builtin"
+    is_custom: bool = False
+    default_timeframe: str = "4H"
+    definition: dict[str, Any] = field(default_factory=dict)
+    summary: str = ""
 
 
 STRATEGY_REGISTRY: dict[str, StrategySpec] = {
@@ -177,25 +190,106 @@ STRATEGY_REGISTRY: dict[str, StrategySpec] = {
 }
 
 
-def list_registered_strategies() -> list[dict[str, Any]]:
-    """Return JSON-serializable metadata for UI and CLI inspection."""
-    return [
-        {
-            "strategy_id": spec.strategy_id,
-            "name": spec.name,
-            "description": spec.description,
-            "default_params": dict(spec.default_params),
-            "param_labels": dict(spec.param_labels),
-        }
-        for spec in STRATEGY_REGISTRY.values()
-    ]
+def spec_from_custom_record(rec: CustomStrategyRecord) -> StrategySpec:
+    """Build a dynamic StrategySpec from a persisted custom strategy record."""
+    if rec.engine_type == "custom_grid":
+        return StrategySpec(
+            strategy_id=rec.strategy_id,
+            name=f"[自定义网格] {rec.name}",
+            description=rec.description or rec.summary(),
+            strategy_cls=PerpTrendGrid,
+            config_cls=PerpTrendGridConfig,
+            default_params=dict(rec.definition),
+            param_labels={
+                "levels": "网格层数",
+                "max_leverage": "满网名义杠杆上限",
+                "atr_mult": "ATR 动态格距倍数",
+                "step_min_pct": "最小单格间距",
+                "step_max_pct": "最大单格间距",
+                "fixed_step_pct": "固定格距比例",
+                "ema_period": "顺势均线 EMA 周期",
+                "atr_period": "ATR 计算周期",
+                "er_period": "ER 计算周期",
+                "er_pause_threshold": "ER 强趋势暂停阈值",
+                "stop_extra_levels": "破位止损外延格数",
+                "cooldown_bars": "重置冷却 K 线数",
+            },
+            engine_type="custom_grid",
+            is_custom=True,
+            default_timeframe=rec.default_timeframe,
+            definition=dict(rec.definition),
+            summary=rec.summary(),
+        )
+
+    return StrategySpec(
+        strategy_id=rec.strategy_id,
+        name=f"[自定义止盈损] {rec.name}",
+        description=rec.description or rec.summary(),
+        strategy_cls=PerpRuleTPSL,
+        config_cls=PerpRuleTPSLConfig,
+        default_params={
+            "definition_json": json.dumps(rec.definition, ensure_ascii=False),
+            "max_leverage": float(rec.definition.get("max_leverage", 1.5)),
+        },
+        param_labels={"max_leverage": "名义杠杆上限"},
+        engine_type="custom_tpsl",
+        is_custom=True,
+        default_timeframe=rec.default_timeframe,
+        definition=dict(rec.definition),
+        summary=rec.summary(),
+    )
 
 
-def get_strategy_spec(strategy_id: str) -> StrategySpec:
-    if strategy_id not in STRATEGY_REGISTRY:
-        available = ", ".join(sorted(STRATEGY_REGISTRY))
-        raise KeyError(f"Unknown strategy_id {strategy_id!r}. Available: {available}")
-    return STRATEGY_REGISTRY[strategy_id]
+def _spec_to_meta(spec: StrategySpec) -> dict[str, Any]:
+    out = {
+        "strategy_id": spec.strategy_id,
+        "name": spec.name,
+        "description": spec.description,
+        "default_params": {k: v for k, v in spec.default_params.items() if k != "definition_json"},
+        "param_labels": dict(spec.param_labels),
+        "engine_type": spec.engine_type,
+        "is_custom": bool(spec.is_custom),
+        "default_timeframe": spec.default_timeframe,
+        "summary": spec.summary or spec.description,
+    }
+    if spec.is_custom:
+        out["definition"] = dict(spec.definition)
+    return out
+
+
+def list_registered_strategies(
+    user_id: int | None = None,
+    db_path: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Return JSON-serializable metadata for built-in and optional user custom strategies."""
+    items = [_spec_to_meta(spec) for spec in STRATEGY_REGISTRY.values()]
+    if user_id is not None:
+        db = CustomStrategiesDB(db_path or DEFAULT_FILLS_DB_PATH)
+        for rec in db.list_by_user(user_id):
+            items.append(_spec_to_meta(spec_from_custom_record(rec)))
+    return items
+
+
+def get_strategy_spec(strategy_id: str, db_path: Path | None = None) -> StrategySpec:
+    if strategy_id in STRATEGY_REGISTRY:
+        return STRATEGY_REGISTRY[strategy_id]
+    db = CustomStrategiesDB(db_path or DEFAULT_FILLS_DB_PATH)
+    rec = db.get_by_id(strategy_id)
+    if rec is not None:
+        return spec_from_custom_record(rec)
+    available = ", ".join(sorted(STRATEGY_REGISTRY))
+    raise KeyError(f"Unknown strategy_id {strategy_id!r}. Built-in: {available}")
+
+
+def _estimate_custom_min_bars(defn: dict[str, Any]) -> int:
+    need = int(defn.get("atr_period", 14)) + 20
+    for c in defn.get("conditions") or []:
+        ct = c.get("type")
+        if ct == "ema_cross":
+            need = max(need, int(c.get("slow_period", 26)) + 30)
+        elif ct in ("price_ema", "rsi", "bollinger", "donchian", "er_filter"):
+            need = max(need, int(c.get("period", 20)) + 30)
+    return need
 
 
 def build_pod_strategies(
@@ -205,25 +299,29 @@ def build_pod_strategies(
     close_on_stop: bool = False,
     state_path: str = "",
     tag_index_start: int = 1,
+    db_path: Path | None = None,
+    spec_override: StrategySpec | None = None,
 ) -> list[tuple[str, BasePodStrategy]]:
     """Instantiate one BasePodStrategy per coin in ``pod.coins`` with isolated capital."""
-    spec = get_strategy_spec(pod.strategy_id)
+    spec = spec_override if spec_override is not None else get_strategy_spec(pod.strategy_id, db_path=db_path)
     tf = normalize_timeframe(pod.timeframe)
     bar_spec = timeframe_to_bar_spec(tf)
     per_coin_capital = pod.initial_capital_usdt / max(1, len(pod.coins))
 
     merged_params = dict(spec.default_params)
     for k, v in (pod.params or {}).items():
-        if k in merged_params:
+        if k in merged_params and k != "definition_json":
             merged_params[k] = v
 
     min_bars = max(250, int(merged_params.get("ema_period", 0)) + 50)
+    if spec.is_custom and spec.definition:
+        min_bars = max(min_bars, _estimate_custom_min_bars(spec.definition))
     warmup_hours = max(
         _TF_TO_WARMUP_HOURS[tf],
         math.ceil(min_bars * _TF_TO_MINUTES[tf] / 60),
     )
 
-    if pod.strategy_id == "perp_candle_flip":
+    if pod.strategy_id == "perp_candle_flip" or spec.engine_type == "custom_tpsl":
         merged_params["leverage"] = float(pod.leverage)
 
     built: list[tuple[str, BasePodStrategy]] = []

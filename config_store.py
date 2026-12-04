@@ -58,6 +58,9 @@ def _mask_value(val: str | None) -> str:
 
 def resolve_proxy_url(env_path: Path = ENV_PATH) -> tuple[str, str]:
     """Resolve explicit OKX_PROXY_URL, env HTTPS_PROXY/HTTP_PROXY, or Windows Registry proxy."""
+    if os.getenv("QUANT_LAB_ISOLATED_ENV") == "1":
+        tenant_proxy = os.getenv("OKX_PROXY_URL", "").strip()
+        return tenant_proxy, "tenant_env" if tenant_proxy else "none"
     parsed = read_env_file(env_path)
     explicit = (parsed.get("OKX_PROXY_URL") or os.getenv("OKX_PROXY_URL") or "").strip()
     if explicit:

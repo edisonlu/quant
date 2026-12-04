@@ -56,7 +56,13 @@ _MARGIN_MODE_MAP = {
 
 
 def resolve_demo_credentials() -> tuple[str | None, str | None, str | None, str | None]:
-    """Load local .env and return OKX Demo credentials and optional proxy URL."""
+    """Load local .env (unless isolated tenant env) and return OKX Demo credentials and proxy."""
+    if os.getenv("QUANT_LAB_ISOLATED_ENV") == "1":
+        api_key = os.getenv("OKX_DEMO_API_KEY") or None
+        api_secret = os.getenv("OKX_DEMO_API_SECRET") or None
+        api_passphrase = os.getenv("OKX_DEMO_API_PASSPHRASE") or None
+        proxy_url = os.getenv("OKX_PROXY_URL", "").strip() or None
+        return api_key, api_secret, api_passphrase, proxy_url
     load_local_env(override=False)
     api_key = os.getenv("OKX_DEMO_API_KEY") or os.getenv("OKX_API_KEY")
     api_secret = os.getenv("OKX_DEMO_API_SECRET") or os.getenv("OKX_API_SECRET")
@@ -82,7 +88,8 @@ def build_node_config(
     log_file_name: str = "okx_demo",
 ) -> TradingNodeConfig:
     """Build TradingNodeConfig hard-locked to OKXEnvironment.DEMO."""
-    Path("logs").mkdir(parents=True, exist_ok=True)
+    log_dir = os.getenv("QUANT_LAB_LOG_DIR", "").strip() or "logs"
+    Path(log_dir).mkdir(parents=True, exist_ok=True)
     provider_cfg = InstrumentProviderConfig(load_ids=frozenset(instrument_ids))
 
     data_cfg = OKXDataClientConfig(
@@ -115,7 +122,7 @@ def build_node_config(
         logging=LoggingConfig(
             log_level="INFO",
             log_level_file="INFO",
-            log_directory="logs",
+            log_directory=log_dir,
             log_file_name=log_file_name,
             log_colors=False,
         ),

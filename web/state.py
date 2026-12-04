@@ -1,0 +1,705 @@
+"""Shared backend runtime state, auth session helpers, and per-tenant process supervision."""
+
+from __future__ import annotations
+
+import base64
+import ctypes
+from dataclasses import asdict
+from datetime import datetime
+from datetime import timezone
+import hashlib
+import hmac
+import json
+import math
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import threading
+import time
+from typing import Any
+
+from fastapi import Depends
+from fastapi import HTTPException
+from fastapi import Request
+from fastapi import Response
+import pandas as pd
+
+from config_store import load_local_env
+from config_store import read_env_file
+from config_store import resolve_proxy_url
+from fills_db import DEFAULT_FILLS_DB_PATH
+from fills_db import FillsDB
+from pods_store import DEFAULT_STATE_DIR
+from pods_store import PodConfig
+from pods_store import detect_pod_conflicts
+from pods_store import load_pods_config
+from pods_store import pod_state_file
+from pods_store import read_all_pod_ledgers
+from scripts.download_perp_and_funding import ensure_backtest_data
+from strategies.registry import STRATEGY_REGISTRY
+from strategies_store import CustomStrategiesDB
+from users_store import TenantWorkspace
+from users_store import UserRecord
+from users_store import UsersDB
+from users_store import resolve_tenant_workspace
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+UI_PATH = ROOT_DIR / "ui" / "index.html"
+OUTPUT_DIR = ROOT_DIR / "output"
+LOGS_DIR = ROOT_DIR / "logs"
+CONSOLE_LOG_PATH = LOGS_DIR / "okx_demo_console.log"
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+OKX_SWAP_MULT = {"BTC": 0.01, "ETH": 0.1, "SOL": 1.0}
+
+read_env_fn = read_env_file
+users_db = UsersDB(ROOT_DIR / DEFAULT_FILLS_DB_PATH)
+strategies_db = CustomStrategiesDB(ROOT_DIR / DEFAULT_FILLS_DB_PATH)
+
+AUTH_COOKIE_NAME = "quant_lab_session"
+AUTH_TTL_SECONDS = 7 * 24 * 3600
+AUTH_RATE_WINDOW = 300
+AUTH_RATE_MAX_FAILS = 10
+REG_RATE_WINDOW = 3600
+REG_RATE_MAX_ATTEMPTS = 20
+
+AUTH_FAIL_LOCK = threading.Lock()
+AUTH_FAILURES: dict[str, list[float]] = {}
+REG_RATE_LOCK = threading.Lock()
+REGISTER_ATTEMPTS: dict[str, list[float]] = {}
+
+PUBLIC_AUTH_PATHS = frozenset(
+    {
+        "/api/auth/status",
+        "/api/auth/login",
+        "/api/auth/register",
+        "/api/auth/logout",
+    }
+)
+
+PROC_MGRS_LOCK = threading.Lock()
+PROC_MGRS: dict[int, DemoProcessManager] = {}
+BACKTEST_DATA_LOCK = threading.Lock()
+
+
+def init_runtime() -> None:
+    """Load local .env, initialize SQLite stores, and migrate legacy admin if configured."""
+    load_local_env(override=False)
+    FillsDB(ROOT_DIR / DEFAULT_FILLS_DB_PATH).init_db()
+    users_db.init_db()
+    users_db.bootstrap_legacy_admin(read_env_fn())
+    strategies_db.init_db()
+
+
+def get_session_secret() -> str:
+    env_data = read_env_fn()
+    env_secret = (os.getenv("QUANT_LAB_AUTH_SECRET") or env_data.get("QUANT_LAB_AUTH_SECRET") or "").strip()
+    return users_db.get_or_create_session_secret(env_secret)
+
+
+def make_session_token(user: UserRecord, secret: str, expires_at: int) -> str:
+    payload_raw = f"{int(user.id)}:{user.username}:{expires_at}".encode("utf-8")
+    payload_b64 = base64.urlsafe_b64encode(payload_raw).decode("ascii").rstrip("=")
+    sig = hmac.new(secret.encode("utf-8"), payload_b64.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{payload_b64}.{sig}"
+
+
+def verify_session_token(token: str, secret: str) -> UserRecord | None:
+    if not token or "." not in token or not secret:
+        return None
+    payload_b64, sig = token.split(".", 1)
+    expected_sig = hmac.new(secret.encode("utf-8"), payload_b64.encode("ascii"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected_sig):
+        return None
+    try:
+        padded = payload_b64 + "=" * (-len(payload_b64) % 4)
+        decoded = base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8")
+        id_part, user_part, exp_part = decoded.rsplit(":", 2)
+        user_id = int(id_part)
+        expires_at = int(exp_part)
+    except Exception:
+        return None
+    if int(time.time()) >= expires_at:
+        return None
+    user = users_db.get_user_by_id(user_id)
+    if user is None or not user.is_active:
+        return None
+    if not hmac.compare_digest(user.username, user_part):
+        return None
+    return user
+
+
+def resolve_request_user(request: Request) -> UserRecord | None:
+    token = request.cookies.get(AUTH_COOKIE_NAME, "")
+    if not token:
+        return None
+    return verify_session_token(token, get_session_secret())
+
+
+def set_session_cookie(response: Response, request: Request, user: UserRecord) -> None:
+    expires_at = int(time.time()) + AUTH_TTL_SECONDS
+    token = make_session_token(user, get_session_secret(), expires_at)
+    is_https = (
+        request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip().lower() == "https"
+    )
+    response.set_cookie(
+        key=AUTH_COOKIE_NAME,
+        value=token,
+        max_age=AUTH_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=is_https,
+        path="/",
+    )
+
+
+def current_user(request: Request) -> UserRecord:
+    user = getattr(request.state, "user", None)
+    if user is None:
+        user = resolve_request_user(request)
+    if user is None:
+        raise HTTPException(status_code=401, detail="未登录或会话已过期，请先登录")
+    return user
+
+
+def require_admin(user: UserRecord = Depends(current_user)) -> UserRecord:
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="仅管理员可执行此操作")
+    return user
+
+
+def tenant_ws(user: UserRecord) -> TenantWorkspace:
+    return resolve_tenant_workspace(ROOT_DIR, user)
+
+
+def client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for", "").strip()
+    if fwd:
+        first = fwd.split(",", 1)[0].strip()
+        if first:
+            return first
+    return request.client.host if request.client else "unknown"
+
+
+def safe_pod_slug(pod_id: str) -> str:
+    return "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in pod_id.strip()) or "pod"
+
+
+def is_pid_alive(pid: int | None) -> bool:
+    """Check whether an OS process with ``pid`` is currently running (still active)."""
+    if pid is None or pid <= 0:
+        return False
+    if os.name == "nt":
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not handle:
+            return False
+        try:
+            exit_code = ctypes.c_ulong(0)
+            ok = kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code))
+            return bool(ok and exit_code.value == STILL_ACTIVE)
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(int(pid), 0)
+    except OSError:
+        return False
+    stat_path = Path(f"/proc/{int(pid)}/stat")
+    if stat_path.exists():
+        try:
+            stat_txt = stat_path.read_text(encoding="utf-8", errors="ignore")
+            rparen = stat_txt.rfind(")")
+            if rparen != -1:
+                after = stat_txt[rparen + 2 :].lstrip()
+                if after.startswith("Z"):
+                    try:
+                        os.waitpid(int(pid), os.WNOHANG)
+                    except (ChildProcessError, OSError):
+                        pass
+                    return False
+        except OSError:
+            pass
+    return True
+
+
+def terminate_pid_tree(pid: int) -> None:
+    """Gracefully terminate a detached process tree, falling back to force kill if needed."""
+    if not is_pid_alive(pid):
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(pid), "/T"], capture_output=True, timeout=6)
+        deadline = time.time() + 3.0
+        while time.time() < deadline:
+            if not is_pid_alive(pid):
+                return
+            time.sleep(0.2)
+        if is_pid_alive(pid):
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=6)
+        return
+    try:
+        os.kill(int(pid), 15)
+    except OSError:
+        return
+    deadline = time.time() + 3.0
+    while time.time() < deadline:
+        try:
+            os.waitpid(int(pid), os.WNOHANG)
+        except (ChildProcessError, OSError):
+            pass
+        if not is_pid_alive(pid):
+            return
+        time.sleep(0.2)
+    try:
+        os.kill(int(pid), 9)
+        try:
+            os.waitpid(int(pid), os.WNOHANG)
+        except (ChildProcessError, OSError):
+            pass
+    except OSError:
+        pass
+
+
+class DemoProcessManager:
+    """Persistent PID-registry supervisor for detached per-pod run_okx_demo.py processes (per tenant)."""
+
+    def __init__(self, ws: TenantWorkspace, db: UsersDB) -> None:
+        self._lock = threading.Lock()
+        self._ws = ws
+        self._users_db = db
+        self._registry_path = ws.runtime_procs_path
+
+    def build_child_env(self) -> dict[str, str]:
+        env = os.environ.copy()
+        for k in (
+            "OKX_DEMO_API_KEY",
+            "OKX_DEMO_API_SECRET",
+            "OKX_DEMO_API_PASSPHRASE",
+            "OKX_API_KEY",
+            "OKX_API_SECRET",
+            "OKX_API_PASSPHRASE",
+            "OKX_PROXY_URL",
+            "HTTPS_PROXY",
+            "HTTP_PROXY",
+            "https_proxy",
+            "http_proxy",
+            "QUANT_LAB_AUTH_USER",
+            "QUANT_LAB_AUTH_PASS",
+            "QUANT_LAB_AUTH_SECRET",
+        ):
+            env.pop(k, None)
+
+        raw = self._users_db.get_raw_credentials(self._ws.user_id)
+        env["QUANT_LAB_ISOLATED_ENV"] = "1"
+        env["QUANT_LAB_LOG_DIR"] = str(self._ws.logs_dir)
+        if raw["api_key"]:
+            env["OKX_DEMO_API_KEY"] = raw["api_key"]
+        if raw["api_secret"]:
+            env["OKX_DEMO_API_SECRET"] = raw["api_secret"]
+        if raw["api_passphrase"]:
+            env["OKX_DEMO_API_PASSPHRASE"] = raw["api_passphrase"]
+        if raw["proxy_url"]:
+            env["OKX_PROXY_URL"] = raw["proxy_url"]
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUNBUFFERED"] = "1"
+        return env
+
+    def _pod_log_path(self, pod_id: str) -> Path:
+        return self._ws.logs_dir / f"pod_{safe_pod_slug(pod_id)}_console.log"
+
+    def _read_registry_unlocked(self) -> dict[str, dict[str, Any]]:
+        if not self._registry_path.exists():
+            return {}
+        try:
+            data = json.loads(self._registry_path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def _write_registry_unlocked(self, data: dict[str, dict[str, Any]]) -> None:
+        self._registry_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self._registry_path.with_suffix(self._registry_path.suffix + ".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, self._registry_path)
+
+    def _entry_to_status(self, pod_id: str, entry: dict[str, Any] | None) -> tuple[dict[str, Any], bool]:
+        if entry is None:
+            return (
+                {"pod_id": pod_id, "running": False, "pid": None, "started_at": None, "exit_code": None},
+                False,
+            )
+        raw_pid = entry.get("pid")
+        alive = is_pid_alive(int(raw_pid)) if raw_pid else False
+        dirty = False
+        if raw_pid and not alive:
+            entry["pid"] = None
+            if entry.get("exit_code") is None:
+                entry["exit_code"] = 0
+            dirty = True
+        return (
+            {
+                "pod_id": pod_id,
+                "running": alive,
+                "pid": int(raw_pid) if alive and raw_pid else None,
+                "started_at": entry.get("started_at"),
+                "exit_code": None if alive else entry.get("exit_code"),
+            },
+            dirty,
+        )
+
+    def pod_status(self, pod_id: str) -> dict[str, Any]:
+        with self._lock:
+            reg = self._read_registry_unlocked()
+            st, dirty = self._entry_to_status(pod_id, reg.get(pod_id))
+            if dirty:
+                self._write_registry_unlocked(reg)
+            return st
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            reg = self._read_registry_unlocked()
+            pods_map: dict[str, dict[str, Any]] = {}
+            any_dirty = False
+            for pid_key, entry in reg.items():
+                st, dirty = self._entry_to_status(pid_key, entry)
+                pods_map[pid_key] = st
+                any_dirty = any_dirty or dirty
+            if any_dirty:
+                self._write_registry_unlocked(reg)
+        running_pids = [st["pid"] for st in pods_map.values() if st["running"] and st["pid"]]
+        running_count = sum(1 for st in pods_map.values() if st["running"])
+        started_times = [st["started_at"] for st in pods_map.values() if st["running"] and st["started_at"]]
+        return {
+            "running": running_count > 0,
+            "running_count": running_count,
+            "pid": running_pids[0] if running_pids else None,
+            "started_at": min(started_times) if started_times else None,
+            "exit_code": None,
+            "pods": pods_map,
+        }
+
+    def start_pod(self, pod_id: str) -> dict[str, Any]:
+        pods_path = self._ws.pods_path
+        cfg = load_pods_config(pods_path, create_if_missing=True)
+        matches = [p for p in cfg.pods if p.pod_id == pod_id]
+        if not matches:
+            raise HTTPException(status_code=404, detail=f"未找到独立仓: {pod_id}")
+        if not matches[0].enabled:
+            raise HTTPException(
+                status_code=400,
+                detail=f"独立仓 {pod_id} 未勾选启用，请先勾选启用并保存后再启动。",
+            )
+
+        creds = self._users_db.get_masked_credentials(self._ws.user_id)
+        if not creds["all_configured"]:
+            raise HTTPException(
+                status_code=400,
+                detail="请先在系统设置中填写并保存您的 OKX 模拟盘 API Key / Secret / Passphrase",
+            )
+
+        state_file = pod_state_file(pod_id, self._ws.state_dir)
+        log_path = self._pod_log_path(pod_id)
+        self._ws.logs_dir.mkdir(parents=True, exist_ok=True)
+
+        with self._lock:
+            reg = self._read_registry_unlocked()
+            cur = reg.get(pod_id)
+            if cur and is_pid_alive(cur.get("pid")):
+                raise HTTPException(status_code=409, detail=f"独立仓 {pod_id} 已在运行中")
+
+            cmd = [
+                sys.executable,
+                "-u",
+                str(ROOT_DIR / "run_okx_demo.py"),
+                "--pods-config",
+                str(pods_path),
+                "--pod-id",
+                pod_id,
+                "--pods-state",
+                str(state_file),
+            ]
+            ts_now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            popen_kwargs: dict[str, Any] = {
+                "cwd": str(ROOT_DIR),
+                "env": self.build_child_env(),
+                "stdin": subprocess.DEVNULL,
+                "stderr": subprocess.STDOUT,
+                "close_fds": True,
+            }
+            if os.name == "nt":
+                popen_kwargs["creationflags"] = (
+                    subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+                )
+            else:
+                popen_kwargs["start_new_session"] = True
+
+            log_f = log_path.open("a", encoding="utf-8")
+            try:
+                log_f.write(f"{ts_now} [INFO] {pod_id}: 启动独立仓节点 ({matches[0].name})\n")
+                log_f.flush()
+                proc = subprocess.Popen(cmd, stdout=log_f, **popen_kwargs)
+            finally:
+                log_f.close()
+
+            reg[pod_id] = {
+                "pod_id": pod_id,
+                "pid": proc.pid,
+                "started_at": ts_now,
+                "log_path": str(log_path),
+                "exit_code": None,
+            }
+            self._write_registry_unlocked(reg)
+            st, _ = self._entry_to_status(pod_id, reg[pod_id])
+            return st
+
+    def stop_pod(self, pod_id: str) -> dict[str, Any]:
+        with self._lock:
+            reg = self._read_registry_unlocked()
+            entry = reg.get(pod_id)
+            raw_pid = entry.get("pid") if entry else None
+            log_path = Path(entry["log_path"]) if entry and entry.get("log_path") else self._pod_log_path(pod_id)
+
+        if raw_pid and is_pid_alive(int(raw_pid)):
+            terminate_pid_tree(int(raw_pid))
+            ts_stop = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            try:
+                log_path.parent.mkdir(parents=True, exist_ok=True)
+                with log_path.open("a", encoding="utf-8") as log_f:
+                    log_f.write(f"{ts_stop} [INFO] {pod_id}: 已停止独立仓节点 (pid={raw_pid})\n")
+            except Exception:
+                pass
+
+        with self._lock:
+            reg = self._read_registry_unlocked()
+            entry = reg.get(pod_id)
+            if entry is not None:
+                entry["pid"] = None
+                entry["exit_code"] = 0
+                self._write_registry_unlocked(reg)
+            st, _ = self._entry_to_status(pod_id, entry)
+            return st
+
+    def start_all_enabled(self) -> dict[str, Any]:
+        cfg = load_pods_config(self._ws.pods_path, create_if_missing=True)
+        enabled = cfg.enabled_pods()
+        if not enabled:
+            raise HTTPException(status_code=400, detail="请至少启用一个独立仓")
+
+        creds = self._users_db.get_masked_credentials(self._ws.user_id)
+        if not creds["all_configured"]:
+            raise HTTPException(
+                status_code=400,
+                detail="请先在系统设置中填写并保存您的 OKX 模拟盘 API Key / Secret / Passphrase",
+            )
+
+        for p in enabled:
+            if not self.pod_status(p.pod_id)["running"]:
+                self.start_pod(p.pod_id)
+        return self.status()
+
+    def stop_all(self) -> dict[str, Any]:
+        with self._lock:
+            reg = self._read_registry_unlocked()
+            pod_ids = [
+                pid_key
+                for pid_key, entry in reg.items()
+                if entry.get("pid") and is_pid_alive(int(entry["pid"]))
+            ]
+        for pid_key in pod_ids:
+            self.stop_pod(pid_key)
+        return self.status()
+
+    def start(self, _payload: Any = None) -> dict[str, Any]:
+        return self.start_all_enabled()
+
+    def stop(self) -> dict[str, Any]:
+        return self.stop_all()
+
+    def logs(self, pod_id: str | None = None) -> list[str]:
+        if pod_id:
+            lp = self._pod_log_path(pod_id)
+            if lp.exists():
+                lines = lp.read_text(encoding="utf-8", errors="replace").splitlines()
+                return [ANSI_RE.sub("", line) for line in lines[-250:]]
+            return []
+
+        merged: list[str] = []
+        if self._ws.logs_dir.exists():
+            for lp in sorted(self._ws.logs_dir.glob("pod_*_console.log")):
+                lines = lp.read_text(encoding="utf-8", errors="replace").splitlines()
+                merged.extend(ANSI_RE.sub("", line) for line in lines[-100:])
+        if not merged and self._ws.is_legacy_owner and CONSOLE_LOG_PATH.exists():
+            lines = CONSOLE_LOG_PATH.read_text(encoding="utf-8", errors="replace").splitlines()
+            merged.extend(ANSI_RE.sub("", line) for line in lines[-200:])
+        return merged[-300:]
+
+
+def get_proc_mgr(ws: TenantWorkspace) -> DemoProcessManager:
+    with PROC_MGRS_LOCK:
+        mgr = PROC_MGRS.get(ws.user_id)
+        if mgr is None or mgr._ws != ws or mgr._users_db is not users_db:
+            mgr = DemoProcessManager(ws, users_db)
+            PROC_MGRS[ws.user_id] = mgr
+        return mgr
+
+
+def clean_records(df: pd.DataFrame) -> list[dict[str, Any]]:
+    records = df.to_dict(orient="records")
+    cleaned: list[dict[str, Any]] = []
+    for row in records:
+        out_row: dict[str, Any] = {}
+        for k, v in row.items():
+            if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
+                out_row[k] = None
+            elif pd.isna(v):
+                out_row[k] = None
+            else:
+                out_row[k] = v
+        cleaned.append(out_row)
+    return cleaned
+
+
+def read_csv_records(path: Path) -> list[dict[str, Any]]:
+    if not path.exists():
+        return []
+    return clean_records(pd.read_csv(path))
+
+
+def read_equity_curves(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {"dates": [], "series": {}}
+    df = pd.read_csv(path)
+    if df.empty:
+        return {"dates": [], "series": {}}
+    date_col = df.columns[0]
+    dates = [str(x)[:10] for x in df[date_col].tolist()]
+    series: dict[str, list[float | None]] = {}
+    for col in df.columns[1:]:
+        vals: list[float | None] = []
+        for v in df[col].tolist():
+            if pd.isna(v):
+                vals.append(None)
+            else:
+                vals.append(round(float(v), 2))
+        series[col] = vals
+    return {"dates": dates, "series": series}
+
+
+def ensure_backtest_data_locked(
+    coins: list[str],
+    exchange: str,
+    periods: list[str],
+    proxy_url: str | None = None,
+) -> list[str]:
+    if not coins:
+        return []
+    resolved_proxy = (proxy_url or "").strip() or resolve_proxy_url()[0]
+    with BACKTEST_DATA_LOCK:
+        return ensure_backtest_data(
+            coins=coins,
+            exchange=exchange,
+            periods=periods,
+            data_dir=ROOT_DIR / "data",
+            proxy_url=resolved_proxy or None,
+        )
+
+
+def pod_open_position_qty(ws: TenantWorkspace, pod_id: str) -> float:
+    """Return max absolute virtual open position qty across all instruments for a pod."""
+    ledger = read_all_pod_ledgers(ws.state_dir)
+    max_qty = 0.0
+    for st in ledger.values():
+        if str(st.get("pod_id", "")) == pod_id:
+            try:
+                max_qty = max(max_qty, abs(float(st.get("virtual_qty", 0.0))))
+            except (TypeError, ValueError):
+                continue
+    return max_qty
+
+
+def params_equal(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    if set(a.keys()) != set(b.keys()):
+        return False
+    for k in a:
+        va, vb = a[k], b[k]
+        if isinstance(va, (int, float)) and isinstance(vb, (int, float)):
+            if abs(float(va) - float(vb)) > 1e-9:
+                return False
+        elif va != vb:
+            return False
+    return True
+
+
+def trading_fields_changed(old_pod: PodConfig, new_pod: PodConfig) -> bool:
+    """Return True if any non-display/non-enabled trading field differs."""
+    return any(
+        [
+            old_pod.account != new_pod.account,
+            abs(float(old_pod.initial_capital_usdt) - float(new_pod.initial_capital_usdt)) > 1e-9,
+            old_pod.margin_mode != new_pod.margin_mode,
+            old_pod.leverage != new_pod.leverage,
+            old_pod.strategy_id != new_pod.strategy_id,
+            old_pod.timeframe != new_pod.timeframe,
+            old_pod.coins != new_pod.coins,
+            abs(float(old_pod.daily_loss_limit_pct) - float(new_pod.daily_loss_limit_pct)) > 1e-9,
+            not params_equal(old_pod.params or {}, new_pod.params or {}),
+        ]
+    )
+
+
+def pods_snapshot(ws: TenantWorkspace) -> dict[str, Any]:
+    cfg = load_pods_config(ws.pods_path, create_if_missing=True)
+    ledger = read_all_pod_ledgers(ws.state_dir)
+    proc_st = get_proc_mgr(ws).status()
+    running_ids = {pid for pid, s in (proc_st.get("pods") or {}).items() if s.get("running")}
+    return {
+        "config": {
+            "version": cfg.version,
+            "region": cfg.region,
+            "close_on_stop": cfg.close_on_stop,
+            "total_budget_usdt": cfg.total_budget_usdt,
+            "pods": [asdict(p) for p in cfg.pods],
+        },
+        "warnings": detect_pod_conflicts(cfg, running_pod_ids=running_ids),
+        "ledger": ledger,
+        "fill_counts": FillsDB(ws.fills_db_path).count_by_pod(),
+        "proc_status": proc_st,
+        "backtest_summary": read_csv_records(ws.output_dir / "pods_backtest_summary.csv"),
+        "equity_2024": read_equity_curves(ws.output_dir / "pods_equity_2024.csv"),
+        "equity_2026": read_equity_curves(ws.output_dir / "pods_equity_2026.csv"),
+    }
+
+
+def validate_user_strategy_id(user_id: int, strategy_id: str) -> None:
+    sid = (strategy_id or "").strip()
+    if sid in STRATEGY_REGISTRY:
+        return
+    rec = strategies_db.get_by_id(sid)
+    if rec is None or rec.user_id != int(user_id):
+        raise HTTPException(status_code=400, detail=f"无效或无权使用的策略: {sid}")
+
+
+def is_grid_strategy_id(strategy_id: str) -> bool:
+    if strategy_id == "perp_trend_grid":
+        return True
+    rec = strategies_db.get_by_id(strategy_id)
+    return bool(rec is not None and rec.engine_type == "custom_grid")
+
+
+def strategy_usage_sets(ws: TenantWorkspace) -> tuple[set[str], set[str]]:
+    """Return (referenced_strategy_ids, locked_strategy_ids) for one user."""
+    if not ws.pods_path.exists():
+        return set(), set()
+    cfg = load_pods_config(ws.pods_path, create_if_missing=False)
+    proc_pods = get_proc_mgr(ws).status().get("pods") or {}
+    referenced: set[str] = set()
+    locked: set[str] = set()
+    for p in cfg.pods:
+        referenced.add(p.strategy_id)
+        is_running = bool((proc_pods.get(p.pod_id) or {}).get("running"))
+        if is_running or pod_open_position_qty(ws, p.pod_id) > 1e-9:
+            locked.add(p.strategy_id)
+    return referenced, locked
