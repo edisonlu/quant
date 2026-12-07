@@ -600,6 +600,12 @@ def _close_pod_sync(ws: TenantWorkspace, pod_id: str) -> dict[str, Any]:
                     }
                 )
 
+    for grid_snap in ws.state_dir.glob(f"grid_{pod_id}_*.json"):
+        try:
+            grid_snap.unlink(missing_ok=True)
+        except OSError:
+            pass
+
     parts: list[str] = []
     if was_running:
         parts.append("已停止策略")

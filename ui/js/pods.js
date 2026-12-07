@@ -904,7 +904,8 @@ function renderPodsView(opts = {}) {
         const res = await handleSinglePodAction(pid, act, btn);
         if (!res) return;
         if (act === "close") {
-          setPodsBanner("ok", res.message || `独立仓 ${pid} 已平仓结算。`);
+          const warnText = res && Array.isArray(res.warnings) && res.warnings.length ? ` ${res.warnings.join(" ")}` : "";
+          setPodsBanner("ok", (res.message || `独立仓 ${pid} 已平仓结算。`) + warnText);
         } else {
           setPodsBanner("ok", act === "start" ? `独立仓 ${pid} 已启动。` : `独立仓 ${pid} 已停止。`);
         }

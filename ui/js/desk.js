@@ -655,8 +655,9 @@ async function handleSinglePodAction(podId, action, btnEl = null) {
         try {
           const res = await apiFetch(`/api/pods/${encodeURIComponent(podId)}/close`, { method: "POST" });
           if (banner) {
+            const warnText = res && Array.isArray(res.warnings) && res.warnings.length ? ` ${res.warnings.join(" ")}` : "";
             banner.className = "status-banner show ok";
-            banner.textContent = (res && res.message) || `独立仓 ${podId} 已完成平仓与结算。`;
+            banner.textContent = ((res && res.message) || `独立仓 ${podId} 已完成平仓与结算。`) + warnText;
           }
           await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods(), refreshDeskFills()]);
           return res || { ok: true };
