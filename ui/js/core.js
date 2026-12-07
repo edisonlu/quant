@@ -359,3 +359,358 @@ function ensureChart(key, elId) {
   }
   return state.charts[key];
 }
+
+let _activeModalFinish = null;
+
+function openAppModal(opts = {}) {
+  if (typeof _activeModalFinish === "function") {
+    _activeModalFinish({ confirmed: false, value: null }, true);
+  }
+  const backdrop = $("qlModalBackdrop");
+  const titleEl = $("qlModalTitle");
+  const badgeEl = $("qlModalBadge");
+  const subEl = $("qlModalSub");
+  const bodyEl = $("qlModalBody");
+  const errEl = $("qlModalError");
+  const closeBtn = $("qlModalClose");
+  const cancelBtn = $("qlModalCancel");
+  const confirmBtn = $("qlModalConfirm");
+  if (!backdrop || !titleEl || !bodyEl || !cancelBtn || !confirmBtn) {
+    return Promise.resolve({ confirmed: false, value: null });
+  }
+
+  const prevOverflow = document.body.style.overflow;
+  const confirmLabel = opts.confirmText || "确认";
+  const cancelLabel = opts.cancelText || "取消";
+  const toneCls = opts.tone === "danger"
+    ? "tone-danger"
+    : (opts.tone === "warn" ? "tone-warn" : "tone-primary");
+
+  titleEl.textContent = opts.title || "确认操作";
+  if (opts.badge) {
+    const bTone = opts.badgeTone || "accent";
+    badgeEl.textContent = opts.badge;
+    badgeEl.className = `ql-modal-badge tone-${bTone}`;
+    badgeEl.style.display = "inline-flex";
+  } else {
+    badgeEl.textContent = "";
+    badgeEl.style.display = "none";
+  }
+  if (opts.subtitle) {
+    subEl.textContent = opts.subtitle;
+    subEl.style.display = "block";
+  } else {
+    subEl.textContent = "";
+    subEl.style.display = "none";
+  }
+
+  if (opts.prompt) {
+    const p = opts.prompt;
+    const isPwd = p.inputType === "password";
+    bodyEl.innerHTML = `
+      <div class="ql-prompt-field">
+        ${p.label ? `<label for="qlPromptInput">${escHtml(p.label)}</label>` : ""}
+        <div class="ql-prompt-input-row">
+          <input id="qlPromptInput" type="${isPwd ? "password" : (p.inputType || "text")}" placeholder="${escHtml(p.placeholder || "")}" value="${escHtml(p.defaultValue || "")}" autocomplete="new-password" />
+          ${isPwd ? `<button class="btn btn-sm" id="qlPromptTogglePwd" type="button">显示</button>` : ""}
+        </div>
+      </div>
+    `;
+  } else {
+    bodyEl.innerHTML = opts.bodyHtml || "";
+  }
+
+  errEl.textContent = "";
+  errEl.style.display = "none";
+  cancelBtn.textContent = cancelLabel;
+  confirmBtn.textContent = confirmLabel;
+  confirmBtn.className = `btn ql-modal-confirm ${toneCls}`;
+  closeBtn.disabled = false;
+  cancelBtn.disabled = false;
+  confirmBtn.disabled = false;
+
+  const inputEl = $("qlPromptInput");
+  const togglePwdBtn = $("qlPromptTogglePwd");
+  if (togglePwdBtn && inputEl) {
+    togglePwdBtn.addEventListener("click", () => {
+      const hidden = inputEl.type === "password";
+      inputEl.type = hidden ? "text" : "password";
+      togglePwdBtn.textContent = hidden ? "隐藏" : "显示";
+      inputEl.focus();
+    });
+  }
+
+  let busy = false;
+  let closed = false;
+
+  return new Promise((resolve) => {
+    const setModalError = (msg) => {
+      if (msg) {
+        errEl.textContent = msg;
+        errEl.style.display = "block";
+      } else {
+        errEl.textContent = "";
+        errEl.style.display = "none";
+      }
+    };
+
+    const setBusy = (nextBusy) => {
+      busy = nextBusy;
+      closeBtn.disabled = nextBusy;
+      cancelBtn.disabled = nextBusy;
+      confirmBtn.disabled = nextBusy;
+      if (inputEl) inputEl.disabled = nextBusy;
+      if (togglePwdBtn) togglePwdBtn.disabled = nextBusy;
+      if (nextBusy) {
+        confirmBtn.innerHTML = `<span class="ql-spinner"></span><span>${escHtml(opts.loadingText || "处理中...")}</span>`;
+      } else {
+        confirmBtn.textContent = confirmLabel;
+      }
+    };
+
+    const cleanup = () => {
+      closeBtn.removeEventListener("click", onCancel);
+      cancelBtn.removeEventListener("click", onCancel);
+      confirmBtn.removeEventListener("click", onConfirmClick);
+      backdrop.removeEventListener("click", onBackdropClick);
+      document.removeEventListener("keydown", onKeyDown, true);
+      if (inputEl) inputEl.removeEventListener("keydown", onInputKeyDown);
+      if (_activeModalFinish === finish) _activeModalFinish = null;
+    };
+
+    const finish = (payload, immediate = false) => {
+      if (closed) return;
+      closed = true;
+      cleanup();
+      backdrop.classList.remove("show");
+      backdrop.setAttribute("aria-hidden", "true");
+      document.body.style.overflow = prevOverflow;
+      if (immediate) {
+        bodyEl.innerHTML = "";
+        setModalError("");
+      } else {
+        setTimeout(() => {
+          if (!backdrop.classList.contains("show")) {
+            bodyEl.innerHTML = "";
+            setModalError("");
+          }
+        }, 180);
+      }
+      resolve(payload);
+    };
+    _activeModalFinish = finish;
+
+    const onCancel = () => {
+      if (busy) return;
+      finish({ confirmed: false, value: null });
+    };
+
+    const onBackdropClick = (ev) => {
+      if (ev.target === backdrop && !busy) {
+        finish({ confirmed: false, value: null });
+      }
+    };
+
+    const onKeyDown = (ev) => {
+      if (!backdrop.classList.contains("show")) return;
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (!busy) onCancel();
+      }
+    };
+
+    const onInputKeyDown = (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        onConfirmClick();
+      }
+    };
+
+    const onConfirmClick = async () => {
+      if (busy || closed) return;
+      setModalError("");
+      let val = true;
+      if (opts.prompt && inputEl) {
+        val = inputEl.value;
+        const minLen = Number(opts.prompt.minLength || 0);
+        if (minLen > 0 && val.length < minLen) {
+          setModalError(opts.prompt.minLengthMsg || `输入长度至少需要 ${minLen} 个字符`);
+          inputEl.focus();
+          return;
+        }
+      }
+      if (typeof opts.onConfirm === "function") {
+        setBusy(true);
+        try {
+          const out = await opts.onConfirm(opts.prompt ? val : undefined);
+          finish({ confirmed: true, value: out });
+        } catch (err) {
+          setBusy(false);
+          setModalError((err && err.message) || "操作失败，请重试");
+        }
+        return;
+      }
+      finish({ confirmed: true, value: val });
+    };
+
+    closeBtn.addEventListener("click", onCancel);
+    cancelBtn.addEventListener("click", onCancel);
+    confirmBtn.addEventListener("click", onConfirmClick);
+    backdrop.addEventListener("click", onBackdropClick);
+    document.addEventListener("keydown", onKeyDown, true);
+    if (inputEl) inputEl.addEventListener("keydown", onInputKeyDown);
+
+    backdrop.setAttribute("aria-hidden", "false");
+    document.body.style.overflow = "hidden";
+    requestAnimationFrame(() => {
+      backdrop.classList.add("show");
+      if (inputEl) {
+        inputEl.focus();
+        inputEl.select();
+      } else {
+        confirmBtn.focus();
+      }
+    });
+  });
+}
+
+async function openConfirmModal({
+  title = "确认操作",
+  subtitle = "",
+  badge = "",
+  badgeTone = "accent",
+  message = "",
+  detail = "",
+  confirmText = "确认",
+  cancelText = "取消",
+  tone = "primary",
+  loadingText = "处理中...",
+  onConfirm = null,
+} = {}) {
+  const bodyHtml = `
+    ${message ? `<div class="ql-confirm-msg">${escHtml(message)}</div>` : ""}
+    ${detail ? `<div class="ql-confirm-detail">${escHtml(detail)}</div>` : ""}
+  `;
+  const res = await openAppModal({
+    title,
+    subtitle,
+    badge,
+    badgeTone,
+    bodyHtml,
+    confirmText,
+    cancelText,
+    tone,
+    loadingText,
+    onConfirm,
+  });
+  if (typeof onConfirm === "function") return res;
+  return Boolean(res && res.confirmed);
+}
+
+async function openPromptModal({
+  title = "请输入",
+  subtitle = "",
+  label = "",
+  placeholder = "",
+  inputType = "text",
+  defaultValue = "",
+  minLength = 0,
+  minLengthMsg = "",
+  confirmText = "确认",
+  cancelText = "取消",
+  tone = "primary",
+  loadingText = "提交中...",
+  onConfirm = null,
+} = {}) {
+  const res = await openAppModal({
+    title,
+    subtitle,
+    prompt: { label, placeholder, inputType, defaultValue, minLength, minLengthMsg },
+    confirmText,
+    cancelText,
+    tone,
+    loadingText,
+    onConfirm,
+  });
+  if (!res || !res.confirmed) return null;
+  return res.value;
+}
+
+function openClosePodModal(podInfo = {}, onConfirm) {
+  const rawQty = podInfo.virtual_qty;
+  const numQty = Number(rawQty);
+  const sideUpper = String(podInfo.side || "").toUpperCase();
+  const isLong = sideUpper === "LONG" || (!sideUpper && Number.isFinite(numQty) && numQty > 0);
+  const isShort = sideUpper === "SHORT" || (!sideUpper && Number.isFinite(numQty) && numQty < 0);
+  const sideLabel = isLong ? "多 LONG" : (isShort ? "空 SHORT" : (podInfo.sideLabel || "持仓"));
+  const badge = `${sideLabel}${podInfo.leverage ? ` · ${podInfo.leverage}x` : ""}`;
+  const badgeTone = isLong ? "long" : "short";
+  const coin = String(podInfo.coin || "").toUpperCase();
+  const subtitle = `${podInfo.name || podInfo.pod_id || "独立仓"}${coin ? ` · ${coin}-USDT-SWAP` : ""}`;
+  const digits = coin === "BTC" ? 1 : 2;
+
+  let qtyStr = "-";
+  if (rawQty !== null && rawQty !== undefined && rawQty !== "") {
+    qtyStr = Number.isFinite(numQty) ? String(Math.abs(numQty)) : String(rawQty).replace(/^-/, "");
+  }
+  const hasUnrealized = podInfo.unrealized_usdt !== null && podInfo.unrealized_usdt !== undefined;
+  const pnlStr = hasUnrealized ? `${fmtNum(podInfo.unrealized_usdt, 2, true)} U` : "-";
+  const pnlCls = hasUnrealized ? clsSigned(podInfo.unrealized_usdt) : "";
+
+  const hasEq = podInfo.equity_usdt !== null && podInfo.equity_usdt !== undefined;
+  const hasRet = podInfo.return_pct !== null && podInfo.return_pct !== undefined;
+  const eqHtml = hasEq
+    ? `${fmtNum(podInfo.equity_usdt, 2)} U${hasRet ? ` <span class="${clsSigned(podInfo.return_pct)}" style="font-size:12px;">(${fmtNum(podInfo.return_pct, 2, true)}%)</span>` : ""}`
+    : "-";
+
+  const entryStr = fmtNum(podInfo.entry_price, digits);
+  const markStr = fmtNum(podInfo.mark_price, digits);
+  const isGrid = String(podInfo.strategy_id || "").includes("grid") || String(podInfo.name || "").includes("网格");
+  const scopeNote = `仅按本仓账本数量向 OKX 市价平仓并停止该仓进程，不影响同币种其他独立仓。${isGrid ? "将同步撤销本仓未成交挂单。" : ""}`;
+
+  const bodyHtml = `
+    <div class="ql-close-hero">
+      <div>
+        <div class="ql-close-hero-label">预估本次盈亏</div>
+        <div class="ql-close-pnl tabular ${pnlCls}">${pnlStr}</div>
+      </div>
+      <div style="text-align:right;">
+        <div class="ql-close-hero-label">结算后预计权益</div>
+        <div class="ql-close-eq tabular">${eqHtml}</div>
+      </div>
+    </div>
+    <div class="ql-close-grid">
+      <div class="ql-close-kv">
+        <span class="ql-close-k">平仓数量</span>
+        <span class="ql-close-v tabular">${escHtml(qtyStr)}${coin ? ` ${escHtml(coin)}` : ""}</span>
+      </div>
+      <div class="ql-close-kv">
+        <span class="ql-close-k">执行方式</span>
+        <span class="ql-close-v">市价全平</span>
+      </div>
+      <div class="ql-close-kv">
+        <span class="ql-close-k">开仓均价</span>
+        <span class="ql-close-v tabular">${escHtml(entryStr)}</span>
+      </div>
+      <div class="ql-close-kv">
+        <span class="ql-close-k">最新标记价</span>
+        <span class="ql-close-v tabular">${escHtml(markStr)}</span>
+      </div>
+    </div>
+    <div class="ql-close-note">${escHtml(scopeNote)}</div>
+  `;
+
+  return openAppModal({
+    title: "市价平仓",
+    subtitle,
+    badge,
+    badgeTone,
+    bodyHtml,
+    confirmText: "确认市价平仓",
+    cancelText: "取消",
+    tone: "danger",
+    loadingText: "平仓执行中...",
+    onConfirm,
+  });
+}

@@ -579,7 +579,14 @@ if ($("customStratList")) {
           panel.scrollIntoView({ behavior: "smooth", block: "start" });
         }
       } else if (btn.classList.contains("sb-item-del")) {
-        if (!window.confirm(`确定删除自定义策略「${(rec && rec.name) || sid}」？`)) return;
+        const ok = await openConfirmModal({
+          title: "删除自定义策略",
+          message: `确认删除自定义策略「${(rec && rec.name) || sid}」？`,
+          detail: "删除后不可恢复；如仍有独立仓绑定该策略，需先更换或删除对应仓位。",
+          confirmText: "确认删除",
+          tone: "danger",
+        });
+        if (!ok) return;
         await apiFetch(`/api/strategies/custom/${sid}`, { method: "DELETE" });
         if (state.sbEditingId === sid) resetStrategyBuilder();
         await Promise.all([loadCustomStrategies(), loadPods()]);

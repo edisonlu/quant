@@ -863,7 +863,18 @@ function renderPodsView(opts = {}) {
     btn.addEventListener("click", async () => {
       const card = btn.closest(".pod-card");
       const pid = btn.dataset.podId;
-      if (!window.confirm(`确认永久删除独立仓 ${pid}？删除后不可恢复。`)) return;
+      const cfgPod = ((state.podsData && state.podsData.config && state.podsData.config.pods) || []).find((x) => x.pod_id === pid);
+      const podName = (cfgPod && cfgPod.name) || pid;
+      const ok = await openConfirmModal({
+        title: "删除独立仓",
+        badge: pid,
+        badgeTone: "danger",
+        message: `确认永久删除独立仓「${podName}」？`,
+        detail: "删除后该仓配置将从 pods.json 移除且不可恢复。请确认该仓已停止且无残留持仓。",
+        confirmText: "确认删除",
+        tone: "danger",
+      });
+      if (!ok) return;
       btn.disabled = true;
       try {
         const res = await apiFetch(`/api/pods/${encodeURIComponent(pid)}`, { method: "DELETE" });

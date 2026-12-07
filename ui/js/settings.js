@@ -177,7 +177,17 @@ if ($("adminUsersBody")) {
     if (!uid) return;
     try {
       if (btn.classList.contains("adm-reset-pw")) {
-        const npw = window.prompt(`为用户 @${btn.dataset.uname} 设置新密码（至少6位）:`);
+        const npw = await openPromptModal({
+          title: "重置用户密码",
+          subtitle: `@${btn.dataset.uname}`,
+          label: "新密码（至少 6 位）",
+          placeholder: "请输入新密码",
+          inputType: "password",
+          minLength: 6,
+          minLengthMsg: "密码长度至少需要 6 位",
+          confirmText: "确认重置",
+          tone: "primary",
+        });
         if (npw === null) return;
         const res = await apiFetch(`/api/admin/users/${uid}`, {
           method: "PATCH",
@@ -188,7 +198,16 @@ if ($("adminUsersBody")) {
         const curActive = btn.dataset.active === "1";
         const running = Number(btn.dataset.running || 0);
         if (curActive && running > 0) {
-          const ok = window.confirm(`该用户当前有 ${running} 个运行中的独立仓。禁用账号将阻止其登录（但不会强停后台仓位），确定继续吗？`);
+          const ok = await openConfirmModal({
+            title: "禁用带仓账号",
+            subtitle: `@${btn.dataset.uname || uid}`,
+            badge: `${running} 个运行中`,
+            badgeTone: "warn",
+            message: `该用户当前有 ${running} 个运行中的独立仓，确定禁用账号吗？`,
+            detail: "禁用后将阻止其登录工作台，但不会强停后台正在运行的独立仓进程。",
+            confirmText: "确认禁用",
+            tone: "warn",
+          });
           if (!ok) return;
         }
         const res = await apiFetch(`/api/admin/users/${uid}`, {
@@ -204,7 +223,15 @@ if ($("adminUsersBody")) {
         });
         setAdmBanner("ok", `已更新用户角色为 ${nextRole === "admin" ? "管理员" : "普通用户"}`);
       } else if (btn.classList.contains("adm-del-user")) {
-        if (!window.confirm(`确定删除用户 @${btn.dataset.uname}？该操作不可恢复。`)) return;
+        const ok = await openConfirmModal({
+          title: "删除用户账号",
+          subtitle: `@${btn.dataset.uname}`,
+          message: `确定永久删除用户 @${btn.dataset.uname}？`,
+          detail: "该操作不可恢复，将移除该用户的账号记录与登录权限。",
+          confirmText: "确认删除",
+          tone: "danger",
+        });
+        if (!ok) return;
         await apiFetch(`/api/admin/users/${uid}`, { method: "DELETE" });
         setAdmBanner("ok", `已删除用户 @${btn.dataset.uname}`);
       }

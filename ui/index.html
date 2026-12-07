@@ -6,7 +6,7 @@
   <title>Quant Lab · OKX 量化交易工作台</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230F172A'/%3E%3Cpath d='M12 44 L26 30 L36 37 L52 18' fill='none' stroke='%2310B981' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='52' cy='18' r='5' fill='%233B82F6'/%3E%3C/svg%3E" />
   <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=2" />
+  <link rel="stylesheet" href="/static/css/app.css?v=3" />
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -1047,12 +1047,33 @@
     </div>
   </aside>
 
-  <script src="/static/js/core.js?v=2"></script>
-  <script src="/static/js/settings.js?v=2"></script>
-  <script src="/static/js/desk.js?v=2"></script>
-  <script src="/static/js/backtest.js?v=2"></script>
-  <script src="/static/js/pods.js?v=2"></script>
-  <script src="/static/js/workshop.js?v=2"></script>
-  <script src="/static/js/app.js?v=2"></script>
+  <div class="ql-modal-backdrop" id="qlModalBackdrop" aria-hidden="true">
+    <div class="ql-modal" id="qlModal" role="dialog" aria-modal="true" aria-labelledby="qlModalTitle">
+      <div class="ql-modal-head">
+        <div class="ql-modal-head-main">
+          <div class="ql-modal-title-row">
+            <span class="ql-modal-title" id="qlModalTitle">确认操作</span>
+            <span class="ql-modal-badge" id="qlModalBadge" style="display:none;"></span>
+          </div>
+          <div class="ql-modal-sub muted" id="qlModalSub" style="display:none;"></div>
+        </div>
+        <button class="ql-modal-close" id="qlModalClose" type="button" aria-label="关闭">✕</button>
+      </div>
+      <div class="ql-modal-body" id="qlModalBody"></div>
+      <div class="ql-modal-err" id="qlModalError" role="alert" style="display:none;"></div>
+      <div class="ql-modal-foot">
+        <button class="btn ql-modal-cancel" id="qlModalCancel" type="button">取消</button>
+        <button class="btn ql-modal-confirm" id="qlModalConfirm" type="button">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/core.js?v=3"></script>
+  <script src="/static/js/settings.js?v=3"></script>
+  <script src="/static/js/desk.js?v=3"></script>
+  <script src="/static/js/backtest.js?v=3"></script>
+  <script src="/static/js/pods.js?v=3"></script>
+  <script src="/static/js/workshop.js?v=3"></script>
+  <script src="/static/js/app.js?v=3"></script>
 </body>
 </html>

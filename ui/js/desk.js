@@ -632,33 +632,63 @@ $("btnCheckDemo").addEventListener("click", async () => {
 async function handleSinglePodAction(podId, action, btnEl = null) {
   const banner = $("demoActionBanner");
   if (action === "close") {
-    const pname = (btnEl && btnEl.dataset && btnEl.dataset.podName) || podId;
-    const pqty = (btnEl && btnEl.dataset && btnEl.dataset.podQty) || "";
-    const qtyHint = pqty ? `（当前虚拟持仓 ${pqty}）` : "";
-    const ok = window.confirm(
-      `确认一键平仓【${pname}】${qtyHint}？\n\n将自动执行：\n1. 停止该仓策略进程\n2. 仅按该仓账本数量向 OKX 模拟盘市价平仓（不影响同币种其他仓位）\n3. 结算该仓已实现盈亏并归零持仓`
-    );
-    if (!ok) return null;
+    const ovPod = ((state.lastOverview && state.lastOverview.pods) || []).find((x) => x.pod_id === podId) || {};
+    const cfgPod = ((state.podsData && state.podsData.config && state.podsData.config.pods) || []).find((x) => x.pod_id === podId) || {};
+    const podInfo = {
+      pod_id: podId,
+      name: ovPod.name || cfgPod.name || (btnEl && btnEl.dataset && btnEl.dataset.podName) || podId,
+      coin: ovPod.coin || (Array.isArray(cfgPod.coins) && cfgPod.coins[0]) || "",
+      side: ovPod.side || "",
+      sideLabel: (btnEl && btnEl.dataset && btnEl.dataset.podSide) || "",
+      virtual_qty: ovPod.virtual_qty !== undefined ? ovPod.virtual_qty : ((btnEl && btnEl.dataset && btnEl.dataset.podQty) ?? ""),
+      entry_price: ovPod.entry_price,
+      mark_price: ovPod.mark_price,
+      unrealized_usdt: ovPod.unrealized_usdt,
+      equity_usdt: ovPod.equity_usdt,
+      return_pct: ovPod.return_pct,
+      leverage: ovPod.leverage || cfgPod.leverage || "",
+      strategy_id: ovPod.strategy_id || cfgPod.strategy_id || "",
+    };
+    if (btnEl) btnEl.disabled = true;
+    try {
+      const outcome = await openClosePodModal(podInfo, async () => {
+        try {
+          const res = await apiFetch(`/api/pods/${encodeURIComponent(podId)}/close`, { method: "POST" });
+          if (banner) {
+            banner.className = "status-banner show ok";
+            banner.textContent = (res && res.message) || `独立仓 ${podId} 已完成平仓与结算。`;
+          }
+          await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods(), refreshDeskFills()]);
+          return res || { ok: true };
+        } catch (err) {
+          if (banner) {
+            banner.className = "status-banner show err";
+            banner.textContent = `${podId} 平仓失败: ${err.message}`;
+          }
+          throw err;
+        }
+      });
+      if (!outcome || !outcome.confirmed) return null;
+      return outcome.value;
+    } finally {
+      if (btnEl) btnEl.disabled = false;
+    }
   }
   if (btnEl) btnEl.disabled = true;
   try {
     const res = await apiFetch(`/api/pods/${encodeURIComponent(podId)}/${action}`, { method: "POST" });
     if (banner) {
       banner.className = "status-banner show ok";
-      if (action === "close") {
-        banner.textContent = (res && res.message) || `独立仓 ${podId} 已完成平仓与结算。`;
-      } else {
-        banner.textContent = action === "start"
-          ? `独立仓 ${podId} 已独立启动，正在加载历史 K 线并恢复账本...`
-          : `已发送停止信号给独立仓 ${podId}。`;
-      }
+      banner.textContent = action === "start"
+        ? `独立仓 ${podId} 已独立启动，正在加载历史 K 线并恢复账本...`
+        : `已发送停止信号给独立仓 ${podId}。`;
     }
     await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods(), refreshDeskFills()]);
     return res || { ok: true };
   } catch (err) {
     if (banner) {
       banner.className = "status-banner show err";
-      const actName = action === "start" ? "启动" : (action === "close" ? "平仓" : "停止");
+      const actName = action === "start" ? "启动" : "停止";
       banner.textContent = `${podId} ${actName}失败: ${err.message}`;
     }
     throw err;
