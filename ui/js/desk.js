@@ -322,7 +322,7 @@ async function refreshDeskOverview() {
   const events = ov.events || [];
   const evBox = $("deskEventsList");
   if (!events.length) {
-    evBox.innerHTML = `<div class="muted" style="padding:12px 4px;">暂无关键事件，启动独立仓模拟盘后将实时显示预热、K线收线判定与成交记录。</div>`;
+    evBox.innerHTML = `<div class="muted" style="padding:12px 4px;">暂无关键事件，启动独立仓后将实时显示预热、K线收线判定与成交记录。</div>`;
   } else {
     evBox.innerHTML = events.map((e) => `
       <div class="event-row">
@@ -649,7 +649,7 @@ if ($("btnDeskWarns")) {
 $("btnCheckDemo").addEventListener("click", async () => {
   const btn = $("btnCheckDemo");
   btn.disabled = true;
-  if (typeof showToast === "function") showToast("正在连接 OKX DEMO 并校验独立仓配置...", "info", 2200);
+  if (typeof showToast === "function") showToast("正在连接 OKX 并校验独立仓配置...", "info", 2200);
   try {
     const res = await apiFetch("/api/pods/demo/check", { method: "POST" });
     $("logTerminal").textContent = res.output || "(无输出)";

@@ -625,7 +625,7 @@ function renderPodsView(opts = {}) {
   $("podsCardGrid").innerHTML = !pods.length
     ? `<div class="pods-empty-card">
         <div style="font-size:14px; font-weight:600; color:var(--text-main); margin-bottom:6px;">当前账号还没有创建独立仓</div>
-        <div style="font-size:12.5px; margin-bottom:12px;">每个账号拥有完全独立的 OKX 密钥、独立仓配置与成交记录。请先前往「系统与密钥设置」配置 OKX 模拟盘 API，再点击右上角「+ 新建独立仓」。</div>
+        <div style="font-size:12.5px; margin-bottom:12px;">每个账号拥有完全独立的 OKX 密钥、独立仓配置与成交记录。请先前往「系统设置」配置 OKX API 密钥，再点击右上角「+ 新建独立仓」。</div>
       </div>`
     : pods
     .map((p, idx) => {
@@ -1312,7 +1312,7 @@ if ($("btnPodsCheck")) {
       const res = await apiFetch("/api/pods/demo/check", { method: "POST" });
       $("logTerminal").textContent = res.output || "(无输出)";
       if (res.exit_code === 0) {
-        setPodsBanner("ok", "多仓逐仓连通性预检通过！完整输出已写入「模拟盘控制台」日志区。");
+        setPodsBanner("ok", "多仓逐仓连通性预检通过！完整输出已写入「交易总台」日志区。");
       } else {
         const lines = (res.output || "").trim().split(/\r?\n/).filter(Boolean);
         setPodsBanner("err", `预检异常 (exit_code=${res.exit_code}): ${lines[lines.length - 1] || ""}`);
@@ -1336,7 +1336,7 @@ if ($("btnPodsStart")) {
     try {
       await apiFetch("/api/pods/start-all", { method: "POST" });
       await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods({ preserveBudgetDraft: !$("btnSaveBudget").disabled })]);
-      setPodsBanner("ok", "已启动全部已启用的独立仓！可在「模拟盘控制台」实时查看持仓与事件。");
+      setPodsBanner("ok", "已启动全部已启用的独立仓！可在「交易总台」实时查看持仓与事件。");
     } catch (err) {
       setPodsBanner("err", `全部启动失败: ${err.message}`);
     }

@@ -5,7 +5,7 @@ function startPollingLoop() {
     state.deskRefreshing = true;
     try {
       const st = await refreshDemoStatus();
-      if (state.activeView === "demo") {
+      if (state.activeView === "desk") {
         await refreshDeskOverview();
         state.deskTickCount = (state.deskTickCount || 0) + 1;
         if (state.deskTickCount % 2 === 0) {

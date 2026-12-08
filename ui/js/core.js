@@ -1,5 +1,5 @@
 const state = {
-  activeView: "demo",
+  activeView: "desk",
   deskTab: sessionStorage.getItem("quant_lab_desk_tab") || "fills",
   researchTab: "portfolio",
   themePref: localStorage.getItem("quant_lab_theme") || "system",
@@ -125,7 +125,7 @@ if (_sysDarkQuery) {
 applyTheme(state.themePref, false);
 
 const VIEW_TITLES = {
-  demo: "交易总台",
+  desk: "交易总台",
   pods: "独立仓管理",
   strategies: "策略工坊",
   research: "历史研究归档",
@@ -320,7 +320,7 @@ async function apiFetch(url, options = {}) {
 
 // Navigation, Hash Routing & Mobile Drawer
 const _MORE_DRAWER_VIEWS = new Set(["research", "settings"]);
-const _VALID_VIEWS = new Set(["demo", "pods", "strategies", "research", "settings"]);
+const _VALID_VIEWS = new Set(["desk", "pods", "strategies", "research", "settings"]);
 const _VALID_RESEARCH_TABS = new Set(["portfolio", "sensitivity", "compare"]);
 const _VALID_DESK_TABS = new Set(["fills", "events", "tickers", "logs"]);
 
@@ -336,15 +336,15 @@ function parseRouteFromHash() {
   let raw = (window.location.hash || "").replace(/^#\/?/, "").trim().toLowerCase();
   if (!raw) {
     try {
-      raw = (sessionStorage.getItem("quant_lab_last_view") || "demo").replace(/^\/?/, "").toLowerCase();
+      raw = (sessionStorage.getItem("quant_lab_last_view") || "desk").replace(/^\/?/, "").toLowerCase();
     } catch (_) {
-      raw = "demo";
+      raw = "desk";
     }
   }
   const parts = raw.split("/").filter(Boolean);
-  const seg = parts[0] || "demo";
+  const seg = parts[0] || "desk";
   const sub = parts[1] || "";
-  if (seg === "desk" || seg === "demo") return { view: "demo", researchTab: null };
+  if (seg === "desk" || seg === "demo") return { view: "desk", researchTab: null };
   if (seg === "portfolio" || seg === "sensitivity" || seg === "compare") {
     return { view: "research", researchTab: seg };
   }
@@ -352,7 +352,7 @@ function parseRouteFromHash() {
     return { view: "research", researchTab: _VALID_RESEARCH_TABS.has(sub) ? sub : "portfolio" };
   }
   if (_VALID_VIEWS.has(seg)) return { view: seg, researchTab: null };
-  return { view: "demo", researchTab: null };
+  return { view: "desk", researchTab: null };
 }
 
 function syncRouteUrl(view, researchTab) {
@@ -406,7 +406,8 @@ function switchView(view, opts = {}) {
     targetView = "research";
     resTab = view;
   }
-  if (!_VALID_VIEWS.has(targetView)) targetView = "demo";
+  if (targetView === "demo") targetView = "desk";
+  if (!_VALID_VIEWS.has(targetView)) targetView = "desk";
 
   state.activeView = targetView;
   document.documentElement.classList.add("app-hydrated");
@@ -872,7 +873,7 @@ function openClosePodModal(podInfo = {}, onConfirm) {
   });
 }
 
-const STRAT_HELP_SVG = '<svg viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
+const STRAT_HELP_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>';
 
 function stratHelpBtnHtml(strategyId, podId = "", extraCls = "") {
   if (!strategyId) return "";

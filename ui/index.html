@@ -24,31 +24,31 @@
       } catch (e) {}
       try {
         var rawHash = (window.location.hash || "").replace(/^#\/?/, "").trim().toLowerCase();
-        if (!rawHash) rawHash = (sessionStorage.getItem("quant_lab_last_view") || "demo").replace(/^\/?/, "").toLowerCase();
+        if (!rawHash) rawHash = (sessionStorage.getItem("quant_lab_last_view") || "desk").replace(/^\/?/, "").toLowerCase();
         var seg = rawHash.split("/")[0];
         var map = {
-          demo: "demo", desk: "demo",
+          desk: "desk", demo: "desk",
           pods: "pods",
           strategies: "strategies",
           research: "research", portfolio: "research", sensitivity: "research", compare: "research",
           settings: "settings"
         };
-        d.dataset.bootView = map[seg] || "demo";
+        d.dataset.bootView = map[seg] || "desk";
       } catch (e) {
-        d.dataset.bootView = "demo";
+        d.dataset.bootView = "desk";
       }
     })();
   </script>
   <style>
     html:not(.app-hydrated) .view { display: none !important; }
-    html:not(.app-hydrated)[data-boot-view="demo"] #view-demo,
+    html:not(.app-hydrated)[data-boot-view="desk"] #view-desk,
     html:not(.app-hydrated)[data-boot-view="pods"] #view-pods,
     html:not(.app-hydrated)[data-boot-view="strategies"] #view-strategies,
     html:not(.app-hydrated)[data-boot-view="research"] #view-research,
     html:not(.app-hydrated)[data-boot-view="settings"] #view-settings { display: block !important; }
   </style>
   <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=8" />
+  <link rel="stylesheet" href="/static/css/app.css?v=9" />
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -123,7 +123,7 @@
 
       <nav class="nav-list" aria-label="主导航">
         <div class="nav-group-label">执行</div>
-        <button class="nav-btn active" data-view="demo" title="交易总台">
+        <button class="nav-btn active" data-view="desk" title="交易总台">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
           <span class="nav-label">交易总台</span>
         </button>
@@ -154,7 +154,7 @@
             <button class="seg-btn" type="button" data-theme-pref="dark">暗色</button>
           </div>
         </div>
-        <span class="badge badge-demo" style="justify-content:center;">OKX 模拟盘</span>
+        <span class="badge badge-venue" style="justify-content:center;">OKX 永续</span>
       </div>
 
       <div class="sidebar-foot">
@@ -179,7 +179,7 @@
       <div class="topbar-left">
         <button class="icon-btn" id="btnMenuToggle" type="button" aria-label="打开导航菜单">☰</button>
         <div class="topbar-title" id="topbarTitle">交易总台</div>
-        <span class="badge badge-demo desktop-only-badge">OKX 模拟盘</span>
+        <span class="badge badge-venue desktop-only-badge">OKX 永续</span>
       </div>
       <div class="topbar-badges">
         <span class="badge" id="credBadge" style="cursor:pointer;" title="点击前往系统设置">密钥未配置</span>
@@ -195,7 +195,7 @@
 
     <main class="main">
       <!-- View 1: Trading Desk -->
-      <section class="view active" id="view-demo">
+      <section class="view active" id="view-desk">
         <div class="desk-hero-bar">
           <div class="desk-hero-top">
             <div class="hero-primary">
@@ -219,7 +219,7 @@
                 <div class="muted hero-kpi-sub">逐仓隔离进程</div>
               </div>
               <div class="hero-kpi-cell">
-                <div class="kpi-label">OKX 模拟盘可用</div>
+                <div class="kpi-label">OKX 账户可用</div>
                 <div class="kpi-val" id="deskKpiOkxUsdt">--</div>
                 <div class="muted hero-kpi-sub">按独立本金下单</div>
               </div>
@@ -336,7 +336,7 @@
               <span class="muted" style="font-size:12px;">已自动过滤心跳杂讯 · 实时显示预热、收线判定与成交</span>
             </div>
             <div class="event-list" id="deskEventsList">
-              <div class="muted" style="padding:12px 4px;">暂无关键事件，启动独立仓模拟盘后将实时显示预热、K线收线判定与成交记录。</div>
+              <div class="muted" style="padding:12px 4px;">暂无关键事件，启动独立仓后将实时显示预热、K线收线判定与成交记录。</div>
             </div>
           </div>
 
@@ -647,7 +647,7 @@
               <div class="field">
                 <label for="npStrategy" class="label-with-help">
                   <span>运行策略</span>
-                  <button type="button" class="strat-help-btn" id="btnNpStratHelp" title="查看所选策略白话说明与建议" aria-label="查看所选策略白话说明">?</button>
+                  <button type="button" class="strat-help-btn" id="btnNpStratHelp" title="查看所选策略白话说明与建议" aria-label="查看所选策略白话说明"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></button>
                 </label>
                 <select id="npStrategy"></select>
               </div>
@@ -1114,7 +1114,7 @@
   </div>
 
   <nav class="mobile-tabbar" id="mobileTabbar" aria-label="移动端主导航">
-    <button class="mobile-tab-btn active" type="button" data-view="demo">
+    <button class="mobile-tab-btn active" type="button" data-view="desk">
       <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
       <span>总台</span>
     </button>
@@ -1177,12 +1177,12 @@
 
   <div class="toast-stack" id="toastStack" aria-live="polite"></div>
 
-  <script src="/static/js/core.js?v=7"></script>
+  <script src="/static/js/core.js?v=8"></script>
   <script src="/static/js/settings.js?v=5"></script>
-  <script src="/static/js/desk.js?v=7"></script>
+  <script src="/static/js/desk.js?v=8"></script>
   <script src="/static/js/backtest.js?v=5"></script>
-  <script src="/static/js/pods.js?v=7"></script>
+  <script src="/static/js/pods.js?v=8"></script>
   <script src="/static/js/workshop.js?v=8"></script>
-  <script src="/static/js/app.js?v=5"></script>
+  <script src="/static/js/app.js?v=6"></script>
 </body>
 </html>
