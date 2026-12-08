@@ -702,7 +702,11 @@ function renderPodsView(opts = {}) {
             </div>
             <div class="pod-card-sub tabular">
               <span>${escHtml(coinStr)}-SWAP · ${escHtml(p.timeframe)} · ${p.margin_mode === "isolated" ? "逐仓" : "全仓"} ${p.leverage}x · 本金 ${fmtNum(p.initial_capital_usdt, 0)}U</span>
-              <span>${escHtml(stratShortName(p.strategy_id))} · ${escHtml(p.pod_id)}</span>
+              <span style="display:inline-flex; align-items:center; gap:5px;">
+                <span>${escHtml(stratShortName(p.strategy_id))}</span>
+                ${typeof stratHelpBtnHtml === "function" ? stratHelpBtnHtml(p.strategy_id, p.pod_id) : ""}
+                <span class="muted">· ${escHtml(p.pod_id)}</span>
+              </span>
             </div>
           </div>
 
@@ -747,7 +751,10 @@ function renderPodsView(opts = {}) {
                   <input type="text" class="pod-coins" value="${escHtml(coinStr)}" ${lockTradingAttr} />
                 </div>
                 <div class="field full">
-                  <label>运行策略</label>
+                  <label class="label-with-help">
+                    <span>运行策略</span>
+                    ${typeof stratHelpBtnHtml === "function" ? stratHelpBtnHtml(p.strategy_id, p.pod_id, "pod-strat-help") : ""}
+                  </label>
                   <select class="pod-strategy" ${lockTradingAttr}>${stratOpts(p.strategy_id)}</select>
                 </div>
                 <div class="field">
@@ -797,7 +804,9 @@ function renderPodsView(opts = {}) {
         card.querySelector(".pod-strategy").value = draft.strategy_id;
         card.querySelector(".pod-tf").value = draft.timeframe;
         card.querySelector(".pod-lev").value = draft.leverage;
-        const paramBox = card.querySelector(".pod-params-grid");
+        const helpBtn = card.querySelector(".pod-strat-help");
+      if (helpBtn) helpBtn.dataset.stratGuide = newStrat;
+      const paramBox = card.querySelector(".pod-params-grid");
         if (paramBox) {
           paramBox.innerHTML = renderStrategyParamFields(
             draft.strategy_id || "perp_atr_trend",
@@ -982,6 +991,8 @@ if ($("podsCardGrid")) {
       const lev = Number(card.querySelector(".pod-lev").value) || 3;
       const dllEl = card.querySelector(".pod-dll");
       const dll = dllEl ? Number(dllEl.value) : 0.03;
+      const helpBtn = card.querySelector(".pod-strat-help");
+      if (helpBtn) helpBtn.dataset.stratGuide = newStrat;
       const paramBox = card.querySelector(".pod-params-grid");
       if (paramBox) {
         paramBox.innerHTML = renderStrategyParamFields(
@@ -1149,6 +1160,17 @@ $("btnAddPod").addEventListener("click", () => {
 if ($("npName")) {
   $("npName").addEventListener("input", () => {
     _npNameManuallyEdited = Boolean($("npName").value.trim());
+  });
+}
+
+if ($("btnNpStratHelp")) {
+  if (typeof STRAT_HELP_SVG === "string") $("btnNpStratHelp").innerHTML = STRAT_HELP_SVG;
+  $("btnNpStratHelp").addEventListener("click", (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (typeof openStrategyGuideModal === "function") {
+      openStrategyGuideModal(($("npStrategy") && $("npStrategy").value) || "perp_atr_trend");
+    }
   });
 }
 

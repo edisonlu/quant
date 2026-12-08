@@ -455,7 +455,10 @@ function renderCustomStratList() {
         <div class="strat-saved-card" data-sid="${s.strategy_id}">
           <div class="strat-saved-head">
             <div>
-              <div style="font-weight:700; font-size:13.5px;">${escHtml(s.name)}</div>
+              <div style="display:flex; align-items:center; gap:6px; font-weight:700; font-size:13.5px;">
+                <span>${escHtml(s.name)}</span>
+                ${typeof stratHelpBtnHtml === "function" ? stratHelpBtnHtml(s.strategy_id) : ""}
+              </div>
               <div class="muted tabular" style="font-size:11px; margin-top:2px;">周期 ${escHtml(s.default_timeframe)} · ${escHtml(s.strategy_id)}</div>
             </div>
             <div style="display:flex; gap:4px; flex-wrap:wrap; justify-content:flex-end;">

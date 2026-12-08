@@ -48,7 +48,7 @@
     html:not(.app-hydrated)[data-boot-view="settings"] #view-settings { display: block !important; }
   </style>
   <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=7" />
+  <link rel="stylesheet" href="/static/css/app.css?v=8" />
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -197,39 +197,46 @@
       <!-- View 1: Trading Desk -->
       <section class="view active" id="view-demo">
         <div class="desk-hero-bar">
-          <div class="desk-hero-kpis">
-            <div class="hero-kpi-cell">
-              <div class="kpi-label">独立仓总权益</div>
-              <div class="kpi-val" id="deskKpiEquity">--</div>
-              <div class="muted tabular hero-kpi-sub" id="deskKpiInitial">原始本金 --</div>
+          <div class="desk-hero-top">
+            <div class="hero-primary">
+              <div class="hero-primary-head">
+                <span class="kpi-label">独立仓总权益</span>
+                <span class="kpi-val hero-pnl-pill" id="deskKpiPnl">--</span>
+              </div>
+              <div class="hero-equity-val tabular" id="deskKpiEquity">--</div>
+              <div class="hero-primary-meta">
+                <span class="muted tabular" id="deskKpiInitial">原始本金 --</span>
+                <span class="muted tabular" id="deskKpiUnrealized">当前浮盈 --</span>
+              </div>
+              <div class="hero-meter-track" title="已分配本金占总仓位上限比例">
+                <div class="hero-meter-fill" id="deskBudgetMeterFill" style="width:0%;"></div>
+              </div>
             </div>
-            <div class="hero-kpi-cell">
-              <div class="kpi-label">累计净盈亏</div>
-              <div class="kpi-val" id="deskKpiPnl">--</div>
-              <div class="muted tabular hero-kpi-sub" id="deskKpiUnrealized">当前浮盈 --</div>
+            <div class="desk-hero-kpis">
+              <div class="hero-kpi-cell">
+                <div class="kpi-label">活跃持仓 / 运行仓位</div>
+                <div class="kpi-val" id="deskKpiPos">0 / 0</div>
+                <div class="muted hero-kpi-sub">逐仓隔离进程</div>
+              </div>
+              <div class="hero-kpi-cell">
+                <div class="kpi-label">OKX 模拟盘可用</div>
+                <div class="kpi-val" id="deskKpiOkxUsdt">--</div>
+                <div class="muted hero-kpi-sub">按独立本金下单</div>
+              </div>
             </div>
-            <div class="hero-kpi-cell">
-              <div class="kpi-label">活跃持仓 / 运行仓位</div>
-              <div class="kpi-val" id="deskKpiPos">0 / 0</div>
-              <div class="muted hero-kpi-sub">逐仓隔离进程</div>
-            </div>
-            <div class="hero-kpi-cell">
-              <div class="kpi-label">OKX 模拟盘可用</div>
-              <div class="kpi-val" id="deskKpiOkxUsdt">--</div>
-              <div class="muted hero-kpi-sub">按独立本金下单</div>
+            <div class="desk-hero-actions">
+              <div class="countdown-pill">
+                <span>下次收线</span>
+                <b id="deskCountdown">--:--:--</b>
+              </div>
+              <div class="btn-row desk-cmd-actions" style="margin-top:0;">
+                <button class="btn btn-sm" id="btnCheckDemo">连通性预检</button>
+                <button class="btn btn-profit btn-sm" id="btnStartDemo">全部启动</button>
+                <button class="btn btn-danger btn-sm" id="btnStopDemo" disabled>全部停止</button>
+              </div>
             </div>
           </div>
-          <div class="desk-hero-actions">
-            <div class="countdown-pill">
-              <span>下次收线</span>
-              <b id="deskCountdown">--:--:--</b>
-            </div>
-            <div class="btn-row desk-cmd-actions" style="margin-top:0;">
-              <button class="btn btn-sm" id="btnCheckDemo">连通性预检</button>
-              <button class="btn btn-profit btn-sm" id="btnStartDemo">全部启动</button>
-              <button class="btn btn-danger btn-sm" id="btnStopDemo" disabled>全部停止</button>
-            </div>
-          </div>
+          <div class="desk-pnl-strip" id="deskPnlStrip"></div>
         </div>
 
         <div class="panel">
@@ -638,7 +645,10 @@
                 <input type="number" id="npLev" min="1" max="20" step="1" value="3" />
               </div>
               <div class="field">
-                <label for="npStrategy">运行策略</label>
+                <label for="npStrategy" class="label-with-help">
+                  <span>运行策略</span>
+                  <button type="button" class="strat-help-btn" id="btnNpStratHelp" title="查看所选策略白话说明与建议" aria-label="查看所选策略白话说明">?</button>
+                </label>
                 <select id="npStrategy"></select>
               </div>
             </div>
@@ -1167,12 +1177,12 @@
 
   <div class="toast-stack" id="toastStack" aria-live="polite"></div>
 
-  <script src="/static/js/core.js?v=6"></script>
+  <script src="/static/js/core.js?v=7"></script>
   <script src="/static/js/settings.js?v=5"></script>
-  <script src="/static/js/desk.js?v=6"></script>
+  <script src="/static/js/desk.js?v=7"></script>
   <script src="/static/js/backtest.js?v=5"></script>
-  <script src="/static/js/pods.js?v=6"></script>
-  <script src="/static/js/workshop.js?v=7"></script>
+  <script src="/static/js/pods.js?v=7"></script>
+  <script src="/static/js/workshop.js?v=8"></script>
   <script src="/static/js/app.js?v=5"></script>
 </body>
 </html>

@@ -84,12 +84,42 @@ async function refreshDeskOverview() {
 
   $("deskKpiEquity").textContent = `${fmtNum(sum.total_equity_usdt)} U`;
   const budgetCap = sum.total_budget_usdt !== undefined ? sum.total_budget_usdt : sum.total_initial_usdt;
-  $("deskKpiInitial").textContent = `已分配 ${fmtNum(sum.total_initial_usdt)} / 总仓位 ${fmtNum(budgetCap)} U`;
+  $("deskKpiInitial").textContent = `已分配 ${fmtNum(sum.total_initial_usdt)} / 上限 ${fmtNum(budgetCap)} U`;
+  const meterFill = $("deskBudgetMeterFill");
+  if (meterFill) {
+    const pct = budgetCap > 0 ? Math.max(0, Math.min(100, (Number(sum.total_initial_usdt || 0) / Number(budgetCap)) * 100)) : 0;
+    meterFill.style.width = `${pct.toFixed(1)}%`;
+  }
 
   const pnlEl = $("deskKpiPnl");
-  pnlEl.className = `kpi-val ${clsSigned(sum.total_pnl_usdt)}`;
+  const pnlCls = clsSigned(sum.total_pnl_usdt);
+  pnlEl.className = `hero-pnl-pill tabular ${pnlCls}`;
   pnlEl.textContent = `${fmtNum(sum.total_pnl_usdt, 2, true)} U (${fmtNum(sum.total_return_pct, 2, true)}%)`;
-  $("deskKpiUnrealized").textContent = `未实现盈亏 ${fmtNum(sum.total_unrealized_usdt, 2, true)} U`;
+  $("deskKpiUnrealized").textContent = `当前浮盈 ${fmtNum(sum.total_unrealized_usdt, 2, true)} U`;
+
+  const stripEl = $("deskPnlStrip");
+  if (stripEl) {
+    const podsList = ov.pods || [];
+    if (!podsList.length) {
+      stripEl.style.display = "none";
+    } else {
+      stripEl.style.display = "flex";
+      stripEl.innerHTML = podsList.map((p) => {
+        const ret = Number(p.return_pct || 0);
+        const cls = ret > 0 ? "pos" : (ret < 0 ? "neg" : "muted");
+        const shortName = String(p.name || p.pod_id).split(" - ")[0];
+        const posBadge = p.side === "LONG" ? "多" : (p.side === "SHORT" ? "空" : "");
+        return `
+          <button type="button" class="pnl-chip ${p.side === "LONG" ? "is-long" : (p.side === "SHORT" ? "is-short" : "")}" data-pod-drill="${escHtml(p.pod_id)}" title="${escHtml(p.name)} · 点击查看逐笔流水">
+            <span class="dot ${p.running ? "running" : ""}"></span>
+            <span class="pnl-chip-name">${escHtml(shortName)} ${escHtml(p.coin)}</span>
+            ${posBadge ? `<span class="pnl-chip-side ${p.side === "LONG" ? "pos" : "neg"}">${posBadge}</span>` : ""}
+            <span class="tabular ${cls}" style="font-weight:600;">${fmtNum(ret, 2, true)}%</span>
+          </button>
+        `;
+      }).join("");
+    }
+  }
 
   $("deskKpiPos").textContent = `${sum.active_positions || 0} / ${sum.running_pods || 0} 仓运行`;
   $("deskKpiOkxUsdt").textContent = sum.okx_usdt_free !== null && sum.okx_usdt_free !== undefined
@@ -202,11 +232,14 @@ async function refreshDeskOverview() {
         ? `<button class="btn btn-danger btn-sm pod-ctl-btn" data-pod-action="stop" data-pod-id="${p.pod_id}">停止</button>`
         : `<button class="btn btn-profit btn-sm pod-ctl-btn" data-pod-action="start" data-pod-id="${p.pod_id}" ${startDisabledAttr}>启动</button>`;
 
+      const rowDirCls = p.side === "LONG" ? "row-long" : (p.side === "SHORT" ? "row-short" : "");
+      const helpBtn = typeof stratHelpBtnHtml === "function" ? stratHelpBtnHtml(p.strategy_id, p.pod_id) : "";
+
       mobileCardsHtml.push(`
-        <div class="desk-pod-card">
+        <div class="desk-pod-card ${rowDirCls}">
           <div class="desk-pod-head">
             <div>
-              <div class="desk-pod-title">${p.name}${disabledTag}</div>
+              <div class="desk-pod-title" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;"><span>${p.name}${disabledTag}</span>${helpBtn}</div>
               <div class="desk-pod-sub tabular">${p.coin}-SWAP · ${p.timeframe} · ${p.margin_mode === "isolated" ? "逐仓" : "全仓"} ${p.leverage}x · 本金 ${fmtNum(p.initial_usdt, 0)}U</div>
             </div>
             <div class="desk-pod-status-col">
@@ -248,9 +281,9 @@ async function refreshDeskOverview() {
       `);
 
       return `
-        <tr>
+        <tr class="${rowDirCls}">
           <td>
-            <div style="font-weight:600;">${p.name}${disabledTag}</div>
+            <div style="display:flex; align-items:center; gap:6px; font-weight:600;"><span>${p.name}${disabledTag}</span>${helpBtn}</div>
             <div class="muted tabular" style="font-size:11px;">${p.margin_mode === "isolated" ? "逐仓" : "全仓"} ${p.leverage}x · 本金 ${fmtNum(p.initial_usdt, 0)}U</div>
           </td>
           <td class="num">${p.coin}-SWAP · ${p.timeframe}</td>
@@ -702,6 +735,12 @@ const _onDeskPodCtlClick = (ev) => {
   if (!btn) return;
   handleSinglePodAction(btn.dataset.podId, btn.dataset.podAction, btn).catch(() => {});
 };
+if ($("deskPnlStrip")) {
+  $("deskPnlStrip").addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-pod-drill]");
+    if (btn) openPodFillsDrawer(btn.dataset.podDrill).catch(() => {});
+  });
+}
 $("deskPositionsBody").addEventListener("click", _onDeskPodCtlClick);
 if ($("deskPositionsMobile")) {
   $("deskPositionsMobile").addEventListener("click", _onDeskPodCtlClick);
