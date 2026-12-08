@@ -8,12 +8,13 @@ function startPollingLoop() {
       if (state.activeView === "desk") {
         await refreshDeskOverview();
         state.deskTickCount = (state.deskTickCount || 0) + 1;
-        if (state.deskTickCount % 2 === 0) {
+        if (state.deskTickCount % 2 === 0 && Number(state.fillsFilter.page || 1) === 1) {
           await refreshDeskFills();
         }
-        if (state.deskTab === "logs" && st && st.running) {
-          await refreshLogs();
-        }
+      }
+      const diag = $("settingsDiagPanel");
+      if (state.activeView === "settings" && diag && diag.open && st && st.running) {
+        await refreshLogs();
       }
     } catch (_) {
     } finally {
@@ -27,7 +28,7 @@ async function startWorkbench() {
     updateFourHourCountdown();
     state.countdownTimer = setInterval(updateFourHourCountdown, 1000);
   }
-  await Promise.all([loadCredentials(), refreshDemoStatus(), refreshLogs(), loadPods(), refreshDeskOverview(), refreshDeskFills()]);
+  await Promise.all([loadCredentials(), refreshDemoStatus(), loadPods(), refreshDeskOverview(), refreshDeskFills()]);
   state.backtestData = await apiFetch("/api/backtest/data");
   renderPortfolioView();
   renderSensitivityView();
@@ -72,7 +73,6 @@ async function completeAuthEntry(user) {
     await Promise.all([
       loadCredentials(),
       refreshDemoStatus(),
-      refreshLogs(),
       loadPods(),
       refreshDeskOverview(),
       refreshDeskFills(),
@@ -193,5 +193,5 @@ async function init() {
 }
 
 init().catch((err) => {
-  $("logTerminal").textContent = `初始化异常: ${err.message}`;
+  if ($("logTerminal")) $("logTerminal").textContent = `初始化异常: ${err.message}`;
 });

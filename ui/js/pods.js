@@ -1028,29 +1028,39 @@ function collectPodsFromDom() {
 
 function renderPodsBacktestChartAndTable() {
   const pd = state.podsData;
-  if (!pd) return;
-  const rows = pd.backtest_summary || [];
-  $("podsSummaryBody").innerHTML = rows
-    .map((r) => `
-      <tr style="${r.pod_id === "TOTAL_PORTFOLIO" ? "font-weight:700;background:rgba(59,130,246,0.08);" : ""}">
-        <td class="num">${r.period}</td>
-        <td>${r.name}</td>
-        <td class="num">${fmtNum(r.initial_usdt)}</td>
-        <td class="num">${fmtNum(r.end_usdt)}</td>
-        <td class="num ${clsSigned(r.ret_pct)}">${fmtNum(r.ret_pct, 2, true)}%</td>
-        <td class="num neg">${fmtNum(r.dd_pct)}%</td>
-        <td class="num">${fmtNum(r.sharpe)}</td>
-        <td class="num">${r.trades}</td>
-        <td class="num">${r.win_rate_pct === null || r.win_rate_pct === undefined ? "-" : fmtNum(r.win_rate_pct, 1) + "%"}</td>
-        <td class="num">${fmtNum(r.fees)}</td>
-        <td class="num ${clsSigned(r.funding)}">${fmtNum(r.funding, 2, true)}</td>
-      </tr>
-    `)
-    .join("");
+  const emptyEl = $("podsBtEmptyState");
+  const contentEl = $("podsBtContent");
+  const rows = (pd && pd.backtest_summary) || [];
+  const eqObj = pd ? (state.podsPeriod === "2024" ? pd.equity_2024 : pd.equity_2026) : null;
+  const hasData = rows.length > 0 || Boolean(eqObj && eqObj.dates && eqObj.dates.length);
+  if (emptyEl) emptyEl.style.display = hasData ? "none" : "block";
+  if (contentEl) contentEl.style.display = hasData ? "block" : "none";
+  if (!pd || !hasData) return;
 
+  if ($("podsSummaryBody")) {
+    $("podsSummaryBody").innerHTML = rows
+      .map((r) => `
+        <tr style="${r.pod_id === "TOTAL_PORTFOLIO" ? "font-weight:700;background:rgba(59,130,246,0.08);" : ""}">
+          <td class="num">${r.period}</td>
+          <td>${r.name}</td>
+          <td class="num">${fmtNum(r.initial_usdt)}</td>
+          <td class="num">${fmtNum(r.end_usdt)}</td>
+          <td class="num ${clsSigned(r.ret_pct)}">${fmtNum(r.ret_pct, 2, true)}%</td>
+          <td class="num neg">${fmtNum(r.dd_pct)}%</td>
+          <td class="num">${fmtNum(r.sharpe)}</td>
+          <td class="num">${r.trades}</td>
+          <td class="num">${r.win_rate_pct === null || r.win_rate_pct === undefined ? "-" : fmtNum(r.win_rate_pct, 1) + "%"}</td>
+          <td class="num">${fmtNum(r.fees)}</td>
+          <td class="num ${clsSigned(r.funding)}">${fmtNum(r.funding, 2, true)}</td>
+        </tr>
+      `)
+      .join("");
+  }
+
+  const chartEl = $("chartPodsEquity");
+  if (!chartEl || chartEl.offsetParent === null) return;
   const ct = getChartTheme();
   const mobile = isMobileViewport();
-  const eqObj = state.podsPeriod === "2024" ? pd.equity_2024 : pd.equity_2026;
   const ch = ensureChart("podsEq", "chartPodsEquity");
   if (!ch || !eqObj || !eqObj.dates || !eqObj.dates.length) return;
   const palette = ["#3B82F6", "#10B981", "#F59E0B", "#EC4899", "#8B5CF6", "#06B6D4"];
@@ -1270,33 +1280,61 @@ $("btnSaveBudget").addEventListener("click", async () => {
   }
 });
 
-$("btnPodsBacktest").addEventListener("click", async () => {
+async function runMultiPodBacktest(triggerBtn) {
   const dirtyIds = getDirtyPodIds();
   if (dirtyIds.length) {
-    setPodsBanner("err", `存在未保存的仓位修改 (${dirtyIds.join(", ")})，请先逐仓保存或还原后再运行回测。`);
+    const msg = `存在未保存的仓位修改 (${dirtyIds.join(", ")})，请先逐仓保存或还原后再运行回测。`;
+    setPodsBanner("err", msg);
+    if (typeof showToast === "function") showToast(msg, "err", 3600);
     return;
   }
-  const btn = $("btnPodsBacktest");
-  btn.disabled = true;
-  btn.textContent = "检测数据 / 回测中...";
+  const origText = triggerBtn ? triggerBtn.textContent : "运行多仓逐仓回测";
+  if (triggerBtn) {
+    triggerBtn.disabled = true;
+    triggerBtn.textContent = "检测数据 / 回测中...";
+  }
   setPodsBanner("ok", "正在检测缺失历史数据并运行 2024 + 2026 多仓逐仓回测（首次缺少数据时会自动下载，请稍候）...");
+  if (typeof showToast === "function") showToast("正在运行多仓逐仓历史回测，请稍候...", "info", 2600);
   try {
     const res = await apiFetch("/api/pods/backtest", { method: "POST", body: JSON.stringify({ exchange: "okx" }) });
     state.podsData = res;
-    renderPodsView({ preserveBudgetDraft: !$("btnSaveBudget").disabled });
+    renderPodsView({ preserveBudgetDraft: $("btnSaveBudget") ? !$("btnSaveBudget").disabled : false });
     const dlCnt = (res.downloaded_files && res.downloaded_files.length) || 0;
     const dlHint = dlCnt > 0 ? `，已自动下载 ${dlCnt} 份历史行情` : "";
     const skippedNote = (res.skipped_pods && res.skipped_pods.length)
       ? `（已跳过分钟级仓位 ${res.skipped_pods.join("、")}，本地历史数据为 1H 粒度）`
       : "";
-    setPodsBanner("ok", `多仓逐仓回测完成${dlHint}${skippedNote}，下方收益率曲线与明细表已刷新。`);
+    const doneMsg = `多仓逐仓回测完成${dlHint}${skippedNote}`;
+    setPodsBanner("ok", `${doneMsg}，已跳转至「历史研究归档 → 多仓组合回测」。`);
+    if (typeof showToast === "function") showToast(doneMsg, "ok", 3600);
+    if (state.activeView !== "research" || state.researchTab !== "pods_bt") {
+      switchView("research", { researchTab: "pods_bt" });
+    } else {
+      renderPodsBacktestChartAndTable();
+    }
   } catch (err) {
     setPodsBanner("err", `多仓回测失败: ${err.message}`);
+    if (typeof showToast === "function") showToast(`多仓回测失败: ${err.message}`, "err", 3600);
   } finally {
-    btn.disabled = false;
-    btn.textContent = "运行多仓逐仓回测";
+    if (triggerBtn) {
+      triggerBtn.disabled = false;
+      triggerBtn.textContent = origText;
+    }
   }
-});
+}
+
+if ($("btnPodsBacktest")) {
+  $("btnPodsBacktest").addEventListener("click", () => runMultiPodBacktest($("btnPodsBacktest")));
+}
+if ($("btnResearchRunPodsBt")) {
+  $("btnResearchRunPodsBt").addEventListener("click", () => runMultiPodBacktest($("btnResearchRunPodsBt")));
+}
+if ($("btnResearchRerunPodsBt")) {
+  $("btnResearchRerunPodsBt").addEventListener("click", () => runMultiPodBacktest($("btnResearchRerunPodsBt")));
+}
+if ($("btnResearchGotoPods")) {
+  $("btnResearchGotoPods").addEventListener("click", () => switchView("pods"));
+}
 
 if ($("btnPodsCheck")) {
   $("btnPodsCheck").addEventListener("click", async () => {
@@ -1310,12 +1348,15 @@ if ($("btnPodsCheck")) {
     btn.textContent = "预检中...";
     try {
       const res = await apiFetch("/api/pods/demo/check", { method: "POST" });
-      $("logTerminal").textContent = res.output || "(无输出)";
+      if ($("logTerminal")) $("logTerminal").textContent = res.output || "(无输出)";
       if (res.exit_code === 0) {
-        setPodsBanner("ok", "多仓逐仓连通性预检通过！完整输出已写入「交易总台」日志区。");
+        setPodsBanner("ok", "多仓逐仓连通性预检通过！完整输出可在「系统设置 → 引擎诊断」查看。");
       } else {
         const lines = (res.output || "").trim().split(/\r?\n/).filter(Boolean);
         setPodsBanner("err", `预检异常 (exit_code=${res.exit_code}): ${lines[lines.length - 1] || ""}`);
+        if (typeof openPrecheckResultModal === "function") {
+          openPrecheckResultModal(res, "多仓连通性预检异常");
+        }
       }
     } catch (err) {
       setPodsBanner("err", `预检请求失败: ${err.message}`);

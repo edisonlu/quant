@@ -25,7 +25,9 @@ const state = {
   prevPrices: {},
   deskRefreshing: false,
   deskTickCount: 0,
-  fillsFilter: { podId: "", category: "all", limit: 80 },
+  fillsFilter: { podId: "", category: "all", page: 1, pageSize: 20 },
+  eventsFilter: { podId: "", level: "all", page: 1, pageSize: 20 },
+  lastEvents: [],
   fillsPodsMeta: [],
   drawerPodId: "",
   logTimer: null,
@@ -241,7 +243,9 @@ function resetUserSessionState() {
   if ($("sbBtResultBox")) $("sbBtResultBox").style.display = "none";
   if (typeof resetStrategyBuilder === "function") resetStrategyBuilder();
   state.prevPrices = {};
-  state.fillsFilter = { podId: "", category: "all", limit: 80 };
+  state.fillsFilter = { podId: "", category: "all", page: 1, pageSize: 20 };
+  state.eventsFilter = { podId: "", level: "all", page: 1, pageSize: 20 };
+  state.lastEvents = [];
   state.fillsPodsMeta = [];
   state.drawerPodId = "";
   updateCurrentUserUI(null);
@@ -318,18 +322,47 @@ async function apiFetch(url, options = {}) {
   return data;
 }
 
-// Navigation, Hash Routing & Mobile Drawer
+// Navigation, Hash Routing, Unified Scroll Lock & Mobile Drawer
+let _scrollLockCount = 0;
+
+function lockPageScroll() {
+  if (_scrollLockCount === 0) {
+    const sbw = Math.max(0, window.innerWidth - document.documentElement.clientWidth);
+    document.documentElement.style.setProperty("--scrollbar-comp", `${sbw}px`);
+    document.documentElement.classList.add("page-scroll-locked");
+  }
+  _scrollLockCount += 1;
+}
+
+function unlockPageScroll() {
+  if (_scrollLockCount <= 0) {
+    _scrollLockCount = 0;
+    return;
+  }
+  _scrollLockCount -= 1;
+  if (_scrollLockCount === 0) {
+    document.documentElement.classList.remove("page-scroll-locked");
+    document.documentElement.style.removeProperty("--scrollbar-comp");
+  }
+}
+
 const _MORE_DRAWER_VIEWS = new Set(["research", "settings"]);
 const _VALID_VIEWS = new Set(["desk", "pods", "strategies", "research", "settings"]);
-const _VALID_RESEARCH_TABS = new Set(["portfolio", "sensitivity", "compare"]);
-const _VALID_DESK_TABS = new Set(["fills", "events", "tickers", "logs"]);
+const _VALID_RESEARCH_TABS = new Set(["portfolio", "sensitivity", "compare", "pods_bt"]);
+const _VALID_DESK_TABS = new Set(["fills", "events", "tickers"]);
 
 function openDrawer() {
-  document.body.classList.add("drawer-open");
+  if (!document.body.classList.contains("drawer-open")) {
+    document.body.classList.add("drawer-open");
+    lockPageScroll();
+  }
 }
 
 function closeDrawer() {
-  document.body.classList.remove("drawer-open");
+  if (document.body.classList.contains("drawer-open")) {
+    document.body.classList.remove("drawer-open");
+    unlockPageScroll();
+  }
 }
 
 function parseRouteFromHash() {
@@ -375,9 +408,6 @@ function switchDeskTab(tab) {
     const pane = $(`desk-pane-${t}`);
     if (pane) pane.classList.toggle("active", t === clean);
   });
-  if (clean === "logs" && typeof refreshLogs === "function") {
-    refreshLogs().catch(() => {});
-  }
 }
 
 function switchResearchTab(tab, opts = {}) {
@@ -392,6 +422,9 @@ function switchResearchTab(tab, opts = {}) {
   });
   if (state.activeView === "research" && !opts.fromHash) {
     syncRouteUrl("research", clean);
+  }
+  if (clean === "pods_bt" && typeof renderPodsBacktestChartAndTable === "function") {
+    setTimeout(() => renderPodsBacktestChartAndTable(), 30);
   }
   setTimeout(() => {
     Object.values(state.charts).forEach((ch) => ch && ch.resize());
@@ -435,7 +468,6 @@ function switchView(view, opts = {}) {
   }
   if (targetView === "pods") {
     if (state.podsData) renderPodsView();
-    else renderPodsBacktestChartAndTable();
   }
   if (targetView === "strategies" && state.workbenchStarted) {
     loadCustomStrategies().catch(() => {});
@@ -536,7 +568,6 @@ function openAppModal(opts = {}) {
     return Promise.resolve({ confirmed: false, value: null });
   }
 
-  const prevOverflow = document.body.style.overflow;
   const confirmLabel = opts.confirmText || "确认";
   const cancelLabel = opts.cancelText || "取消";
   const toneCls = opts.tone === "danger"
@@ -642,7 +673,7 @@ function openAppModal(opts = {}) {
       cleanup();
       backdrop.classList.remove("show");
       backdrop.setAttribute("aria-hidden", "true");
-      document.body.style.overflow = prevOverflow;
+      unlockPageScroll();
       if (immediate) {
         bodyEl.innerHTML = "";
         setModalError("");
@@ -720,7 +751,7 @@ function openAppModal(opts = {}) {
     if (inputEl) inputEl.addEventListener("keydown", onInputKeyDown);
 
     backdrop.setAttribute("aria-hidden", "false");
-    document.body.style.overflow = "hidden";
+    lockPageScroll();
     requestAnimationFrame(() => {
       backdrop.classList.add("show");
       if (inputEl) {

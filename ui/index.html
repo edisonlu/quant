@@ -48,7 +48,7 @@
     html:not(.app-hydrated)[data-boot-view="settings"] #view-settings { display: block !important; }
   </style>
   <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=9" />
+  <link rel="stylesheet" href="/static/css/app.css?v=10" />
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -278,7 +278,6 @@
             <button class="tab-btn active" type="button" data-desk-tab="fills">成交明细</button>
             <button class="tab-btn" type="button" data-desk-tab="events">信号事件时间线</button>
             <button class="tab-btn" type="button" data-desk-tab="tickers">24H 行情水位</button>
-            <button class="tab-btn" type="button" data-desk-tab="logs">原始引擎日志</button>
           </div>
 
           <div class="sub-pane active" id="desk-pane-fills">
@@ -325,18 +324,46 @@
               <div class="fill-mobile-cards" id="deskFillsMobile">
                 <div class="muted" style="text-align:center; padding:14px;">正在加载成交明细...</div>
               </div>
-              <div id="fillsLoadMoreWrap" style="display:none; padding:10px 14px; text-align:center; border-top:1px solid var(--border);">
-                <button class="btn btn-sm" id="btnLoadMoreFills">加载更多历史成交</button>
+              <div class="pager-bar" id="fillsPaginationBar" style="display:none;">
+                <span class="muted tabular" id="fillsPageInfo">共 0 笔</span>
+                <div class="pager-controls">
+                  <select id="fillsPageSize" class="pager-select" aria-label="每页显示条数">
+                    <option value="20" selected>20 条/页</option>
+                    <option value="50">50 条/页</option>
+                    <option value="100">100 条/页</option>
+                  </select>
+                  <button class="btn btn-sm" id="btnFillsPrev" type="button">上一页</button>
+                  <span class="pager-cur tabular" id="fillsPageNum">1 / 1</span>
+                  <button class="btn btn-sm" id="btnFillsNext" type="button">下一页</button>
+                </div>
               </div>
             </div>
           </div>
 
           <div class="sub-pane" id="desk-pane-events">
             <div class="panel-header" style="margin-bottom:8px;">
-              <span class="muted" style="font-size:12px;">已自动过滤心跳杂讯 · 实时显示预热、收线判定与成交</span>
+              <span class="muted" style="font-size:12px;">已自动过滤心跳杂讯 · 最多保留最近 200 条关键事件与收线判定</span>
+            </div>
+            <div class="fill-filter-bar" style="border:1px solid var(--border); border-radius:8px; margin-bottom:10px;">
+              <div class="filter-pills" id="eventsPodTabs">
+                <button class="filter-pill active" type="button" data-ev-pod="">全部仓</button>
+              </div>
+              <div class="filter-pills" id="eventsLevelTabs">
+                <button class="filter-pill active" type="button" data-ev-level="all">全部事件</button>
+                <button class="filter-pill" type="button" data-ev-level="key">仅关键（成交·信号·告警）</button>
+                <button class="filter-pill" type="button" data-ev-level="eval">收线判定</button>
+              </div>
             </div>
             <div class="event-list" id="deskEventsList">
               <div class="muted" style="padding:12px 4px;">暂无关键事件，启动独立仓后将实时显示预热、K线收线判定与成交记录。</div>
+            </div>
+            <div class="pager-bar" id="eventsPaginationBar" style="display:none; margin-top:10px; border:1px solid var(--border); border-radius:8px;">
+              <span class="muted tabular" id="eventsPageInfo">共 0 条</span>
+              <div class="pager-controls">
+                <button class="btn btn-sm" id="btnEventsPrev" type="button">上一页</button>
+                <span class="pager-cur tabular" id="eventsPageNum">1 / 1</span>
+                <button class="btn btn-sm" id="btnEventsNext" type="button">下一页</button>
+              </div>
             </div>
           </div>
 
@@ -348,25 +375,6 @@
               <div class="muted" style="padding:12px 4px;">正在获取实时行情...</div>
             </div>
           </div>
-
-          <div class="sub-pane" id="desk-pane-logs">
-            <details class="raw-drawer" id="rawLogDrawer" open style="border:none; background:transparent;">
-              <summary style="display:none;">原始引擎日志与预检输出</summary>
-              <div class="raw-log-controls" style="border-top:none; padding:0 0 10px;">
-                <div class="raw-log-select-wrap">
-                  <label for="logPodSelect" style="margin:0; white-space:nowrap;">查看仓位日志:</label>
-                  <select id="logPodSelect" class="log-pod-select">
-                    <option value="">全部仓位</option>
-                  </select>
-                </div>
-                <div style="display:flex; gap:8px;">
-                  <button class="btn btn-sm" id="btnRefreshLogs">刷新日志</button>
-                  <button class="btn btn-sm" id="btnClearLogBox">清空视图</button>
-                </div>
-              </div>
-              <div class="terminal" id="logTerminal">等待操作...</div>
-            </details>
-          </div>
         </div>
       </section>
 
@@ -377,6 +385,7 @@
             <button class="tab-btn active" type="button" data-research-tab="portfolio">多币种组合回测</button>
             <button class="tab-btn" type="button" data-research-tab="sensitivity">参数敏感性检验</button>
             <button class="tab-btn" type="button" data-research-tab="compare">策略 A vs B 对比</button>
+            <button class="tab-btn" type="button" data-research-tab="pods_bt">多仓组合回测</button>
           </div>
         </div>
 
@@ -586,6 +595,62 @@
           </div>
         </div>
         </div>
+
+        <div class="sub-pane" id="research-pane-pods_bt">
+          <div class="panel pods-bt-empty" id="podsBtEmptyState">
+            <div style="font-size:15px; font-weight:700; color:var(--ink-primary); margin-bottom:6px;">尚未生成多仓逐仓历史回测</div>
+            <div class="muted" style="font-size:13px; max-width:560px; margin:0 auto 14px; line-height:1.65;">
+              此处按独立仓管理中配置的仓位与资金分配，模拟 2024 牛市与 2026 熊市历史行情（含 OKX 手续费、滑点与 8h 资金费率），生成多仓独立复利收益率曲线与逐仓对比明细。
+            </div>
+            <div style="display:flex; justify-content:center; gap:10px; flex-wrap:wrap;">
+              <button class="btn btn-primary" id="btnResearchRunPodsBt" type="button">运行多仓逐仓回测</button>
+              <button class="btn" id="btnResearchGotoPods" type="button">前往配置独立仓</button>
+            </div>
+          </div>
+
+          <div id="podsBtContent" style="display:none;">
+            <div class="panel" style="margin-bottom: 16px;">
+              <div class="panel-header">
+                <span class="panel-title">多仓独立复利收益率曲线（各仓独立本金 vs 合并总账户）</span>
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                  <div class="seg-group" id="podsPeriodSeg">
+                    <button class="seg-btn active" data-period="2024">2024 牛市</button>
+                    <button class="seg-btn" data-period="2026">2026 熊市 YTD</button>
+                  </div>
+                  <button class="btn btn-sm" id="btnResearchRerunPodsBt" type="button">重新运行回测</button>
+                </div>
+              </div>
+              <div class="chart-box" id="chartPodsEquity"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <span class="panel-title">各独立仓历史回测明细（含 OKX 手续费 + 滑点 + 8h 资金费率）</span>
+              </div>
+              <div class="table-scroll-hint">← 左右滑动查看完整数据 →</div>
+              <div class="table-wrap table-sticky-col">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>周期</th>
+                      <th>仓位名称</th>
+                      <th>初始本金</th>
+                      <th>期末净值</th>
+                      <th>收益率</th>
+                      <th>最大回撤</th>
+                      <th>夏普</th>
+                      <th>交易数</th>
+                      <th>胜率</th>
+                      <th>手续费</th>
+                      <th>资金费率</th>
+                    </tr>
+                  </thead>
+                  <tbody id="podsSummaryBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
       </section>
       <!-- View 5: Multi-Pod Isolated Portfolio -->
       <section class="view" id="view-pods">
@@ -664,44 +729,6 @@
             <summary id="podsWarnSummary" style="color:var(--warn);">运行提示（点击展开说明）</summary>
             <div id="podsWarnBody" style="padding:10px 14px; font-size:12.5px; line-height:1.6; color:var(--warn);"></div>
           </details>
-        </div>
-
-        <div class="panel" style="margin-bottom: 16px;">
-          <div class="panel-header">
-            <span class="panel-title">多仓独立复利收益率曲线（各仓独立本金 vs 合并总账户）</span>
-            <div class="seg-group" id="podsPeriodSeg">
-              <button class="seg-btn active" data-period="2024">2024 牛市</button>
-              <button class="seg-btn" data-period="2026">2026 熊市 YTD</button>
-            </div>
-          </div>
-          <div class="chart-box" id="chartPodsEquity"></div>
-        </div>
-
-        <div class="panel">
-          <div class="panel-header">
-            <span class="panel-title">各独立仓历史回测明细（含 OKX 手续费 + 滑点 + 8h 资金费率）</span>
-          </div>
-          <div class="table-scroll-hint">← 左右滑动查看完整数据 →</div>
-          <div class="table-wrap table-sticky-col">
-            <table>
-              <thead>
-                <tr>
-                  <th>周期</th>
-                  <th>仓位名称</th>
-                  <th>初始本金</th>
-                  <th>期末净值</th>
-                  <th>收益率</th>
-                  <th>最大回撤</th>
-                  <th>夏普</th>
-                  <th>交易数</th>
-                  <th>胜率</th>
-                  <th>手续费</th>
-                  <th>资金费率</th>
-                </tr>
-              </thead>
-              <tbody id="podsSummaryBody"></tbody>
-            </table>
-          </div>
         </div>
       </section>
 
@@ -1109,6 +1136,28 @@
             </div>
           </div>
         </div>
+
+        <details class="panel settings-diag-panel" id="settingsDiagPanel" style="margin-top:16px;">
+          <summary class="settings-diag-summary">
+            <span class="panel-title">引擎诊断与原始日志（排错用）</span>
+            <span class="muted" style="font-size:12px;">展开查看各仓实时引擎输出</span>
+          </summary>
+          <div class="settings-diag-body">
+            <div class="raw-log-controls" style="border-top:none; padding:10px 0;">
+              <div class="raw-log-select-wrap">
+                <label for="logPodSelect" style="margin:0; white-space:nowrap;">查看仓位日志:</label>
+                <select id="logPodSelect" class="log-pod-select">
+                  <option value="">全部仓位</option>
+                </select>
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button class="btn btn-sm" id="btnRefreshLogs" type="button">刷新日志</button>
+                <button class="btn btn-sm" id="btnClearLogBox" type="button">清空视图</button>
+              </div>
+            </div>
+            <div class="terminal" id="logTerminal">展开后自动加载日志...</div>
+          </div>
+        </details>
       </section>
     </main>
   </div>
@@ -1177,12 +1226,12 @@
 
   <div class="toast-stack" id="toastStack" aria-live="polite"></div>
 
-  <script src="/static/js/core.js?v=8"></script>
+  <script src="/static/js/core.js?v=9"></script>
   <script src="/static/js/settings.js?v=5"></script>
-  <script src="/static/js/desk.js?v=8"></script>
+  <script src="/static/js/desk.js?v=9"></script>
   <script src="/static/js/backtest.js?v=5"></script>
-  <script src="/static/js/pods.js?v=8"></script>
+  <script src="/static/js/pods.js?v=9"></script>
   <script src="/static/js/workshop.js?v=8"></script>
-  <script src="/static/js/app.js?v=6"></script>
+  <script src="/static/js/app.js?v=7"></script>
 </body>
 </html>

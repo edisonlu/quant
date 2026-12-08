@@ -258,6 +258,7 @@ def _parse_console_telemetry(
                             "tag": "SYSTEM",
                             "title": title,
                             "detail": "",
+                            "pod_id": pod_hint,
                         }
                     )
             continue
@@ -293,11 +294,12 @@ def _parse_console_telemetry(
                         "tag": "OKX",
                         "title": "OKX WebSocket 8443 端口迁移提醒（不影响运行）",
                         "detail": "NautilusTrader 默认使用 8443 端口，当前连接正常。",
+                        "pod_id": pod_hint,
                     }
                 )
             continue
 
-        def _push_event(level: str, tag: str, title: str, detail: str) -> None:
+        def _push_event(level: str, tag: str, title: str, detail: str, pod_id: str = "") -> None:
             k = (ts_iso, tag, title)
             if k in seen_event_keys:
                 return
@@ -310,6 +312,7 @@ def _parse_console_telemetry(
                     "tag": tag,
                     "title": title,
                     "detail": detail,
+                    "pod_id": pod_id or pod_hint,
                 }
             )
 
@@ -340,6 +343,7 @@ def _parse_console_telemetry(
                 ev_tag,
                 f"{pod_id or inst_id} 收盘 {bar_info['close']:.2f} → {bar_info['action']}",
                 f"DC=[{bar_info['dc_lower']:.2f}, {bar_info['dc_upper']:.2f}] | EMA={bar_info['ema']:.2f} | ER={bar_info['er']:.3f}",
+                pod_id=pod_id,
             )
             continue
 
@@ -373,6 +377,7 @@ def _parse_console_telemetry(
                 ev_tag,
                 f"{pod_id or inst_id} 收盘 {bar_info['close']:.2f} → {bar_info['action']}",
                 f"EMA={ema_v:.2f} | 实体={body_atr_v:.2f}ATR | 连根={streak_v}",
+                pod_id=pod_id,
             )
             continue
 
@@ -409,6 +414,7 @@ def _parse_console_telemetry(
                 ev_tag,
                 f"{pod_id or inst_id} 收盘 {bar_info['close']:.2f} → {bar_info['action']}",
                 f"网格 {dir_str} {filled_n}/{total_n} 格 | 间距={step_pct:.2f}% | EMA={ema_v:.2f} | ER={er_v:.3f}",
+                pod_id=pod_id,
             )
             continue
 
@@ -440,6 +446,7 @@ def _parse_console_telemetry(
                 ev_tag,
                 f"{pod_id or inst_id} 收盘 {bar_info['close']:.2f} → {bar_info['action']}",
                 f"ATR={atr_v:.2f} | SL={sl_s}",
+                pod_id=pod_id,
             )
             continue
 
@@ -468,7 +475,7 @@ def _parse_console_telemetry(
             _push_event("INFO", "节点", msg, src)
 
     raw_events.sort(key=lambda e: e["_ts"], reverse=True)
-    cleaned_events = [{k: v for k, v in e.items() if k != "_ts"} for e in raw_events[:50]]
+    cleaned_events = [{k: v for k, v in e.items() if k != "_ts"} for e in raw_events[:200]]
     return balances, cleaned_events, latest_bar_eval
 
 

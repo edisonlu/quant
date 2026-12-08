@@ -24,17 +24,25 @@ async function refreshDemoStatus() {
 }
 
 async function refreshLogs() {
+  const term = $("logTerminal");
+  if (!term) return;
   const sel = $("logPodSelect");
   const podId = sel ? sel.value : "";
   const url = podId ? `/api/demo/logs?pod_id=${encodeURIComponent(podId)}` : "/api/demo/logs";
   const res = await apiFetch(url);
-  const term = $("logTerminal");
   if (res.lines && res.lines.length > 0) {
     term.textContent = res.lines.join("\n");
     term.scrollTop = term.scrollHeight;
   } else {
     term.textContent = podId ? `暂无 ${podId} 的日志记录。` : "暂无日志记录。";
   }
+}
+
+const _diagPanel = $("settingsDiagPanel");
+if (_diagPanel) {
+  _diagPanel.addEventListener("toggle", () => {
+    if (_diagPanel.open) refreshLogs().catch(() => {});
+  });
 }
 
 const _logPodSel = $("logPodSelect");
@@ -319,22 +327,9 @@ async function refreshDeskOverview() {
     stopDemoBtn.title = runningCnt === 0 ? "当前没有运行中的独立仓" : "";
   }
 
-  const events = ov.events || [];
-  const evBox = $("deskEventsList");
-  if (!events.length) {
-    evBox.innerHTML = `<div class="muted" style="padding:12px 4px;">暂无关键事件，启动独立仓后将实时显示预热、K线收线判定与成交记录。</div>`;
-  } else {
-    evBox.innerHTML = events.map((e) => `
-      <div class="event-row">
-        <span class="muted tabular">${e.ts_bj}</span>
-        <span class="event-tag ${e.level}">${e.tag}</span>
-        <div>
-          <div style="color:var(--ink-primary); word-break:break-word;">${e.title}</div>
-          ${e.detail ? `<div class="muted tabular" style="font-size:11.5px; margin-top:2px;">${e.detail}</div>` : ""}
-        </div>
-      </div>
-    `).join("");
-  }
+  state.lastEvents = ov.events || [];
+  _syncEventsPodTabs(pods);
+  renderDeskEvents();
 
   const tickers = ov.tickers || {};
   const tkBox = $("deskTickersBox");
@@ -447,11 +442,22 @@ function renderFillsTable(data) {
   const fills = data.fills || [];
   const tbody = $("deskFillsBody");
   const mobBox = $("deskFillsMobile");
-  const moreWrap = $("fillsLoadMoreWrap");
+  const pagerBar = $("fillsPaginationBar");
+  const total = Number(data.total || 0);
+  const pageSize = Math.max(1, Number(state.fillsFilter.pageSize || 20));
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.max(1, Number(state.fillsFilter.page || 1));
+
+  if (total > 0 && page > totalPages) {
+    state.fillsFilter.page = totalPages;
+    refreshDeskFills().catch(() => {});
+    return;
+  }
+
   if (!fills.length) {
     tbody.innerHTML = `<tr><td colspan="8" class="muted" style="text-align:center; padding:18px;">暂无匹配的成交记录（可点击右上角「同步历史」从日志导入）。</td></tr>`;
     if (mobBox) mobBox.innerHTML = `<div class="muted" style="text-align:center; padding:14px;">暂无匹配的成交记录。</div>`;
-    if (moreWrap) moreWrap.style.display = "none";
+    if (pagerBar) pagerBar.style.display = "none";
     return;
   }
 
@@ -504,8 +510,14 @@ function renderFillsTable(data) {
     `;
   }).join("");
   if (mobBox) mobBox.innerHTML = mobHtml.join("");
-  if (moreWrap) {
-    moreWrap.style.display = (data.total || 0) > fills.length ? "block" : "none";
+  if (pagerBar) {
+    pagerBar.style.display = total > 0 ? "flex" : "none";
+    const startIdx = (page - 1) * pageSize + 1;
+    const endIdx = Math.min(total, startIdx + fills.length - 1);
+    if ($("fillsPageInfo")) $("fillsPageInfo").textContent = `共 ${total} 笔 · 第 ${startIdx}-${endIdx} 笔`;
+    if ($("fillsPageNum")) $("fillsPageNum").textContent = `${page} / ${totalPages}`;
+    if ($("btnFillsPrev")) $("btnFillsPrev").disabled = page <= 1;
+    if ($("btnFillsNext")) $("btnFillsNext").disabled = page >= totalPages;
   }
 }
 
@@ -513,10 +525,92 @@ async function refreshDeskFills() {
   const params = new URLSearchParams();
   if (state.fillsFilter.podId) params.set("pod_id", state.fillsFilter.podId);
   if (state.fillsFilter.category) params.set("category", state.fillsFilter.category);
-  params.set("limit", String(state.fillsFilter.limit || 80));
+  const page = Math.max(1, Number(state.fillsFilter.page || 1));
+  const pageSize = Math.max(1, Number(state.fillsFilter.pageSize || 20));
+  params.set("limit", String(pageSize));
+  params.set("offset", String((page - 1) * pageSize));
   const data = await apiFetch(`/api/desk/fills?${params.toString()}`);
   renderFillsTable(data);
   return data;
+}
+
+function _syncEventsPodTabs(pods) {
+  const box = $("eventsPodTabs");
+  if (!box) return;
+  const cur = (state.eventsFilter && state.eventsFilter.podId) || "";
+  const seen = new Set();
+  const list = [];
+  (pods || []).forEach((p) => {
+    if (!p || !p.pod_id || seen.has(p.pod_id)) return;
+    seen.add(p.pod_id);
+    list.push({ pod_id: p.pod_id, name: p.name || p.pod_id });
+  });
+  const pills = [`<button class="filter-pill ${cur === "" ? "active" : ""}" type="button" data-ev-pod="">全部仓</button>`];
+  list.forEach((m) => {
+    const shortName = String(m.name).split(" - ")[0];
+    pills.push(
+      `<button class="filter-pill ${cur === m.pod_id ? "active" : ""}" type="button" data-ev-pod="${escHtml(m.pod_id)}" title="${escHtml(m.name)}">${escHtml(shortName)}</button>`
+    );
+  });
+  box.innerHTML = pills.join("");
+}
+
+function renderDeskEvents() {
+  const evBox = $("deskEventsList");
+  const pagerBar = $("eventsPaginationBar");
+  if (!evBox) return;
+
+  const allEvents = state.lastEvents || [];
+  const filter = state.eventsFilter || { podId: "", level: "all", page: 1, pageSize: 20 };
+  const filtered = allEvents.filter((e) => {
+    if (filter.podId) {
+      const pidMatch = (e.pod_id && e.pod_id === filter.podId) || String(e.title || "").includes(filter.podId);
+      if (!pidMatch) return false;
+    }
+    if (filter.level === "key") {
+      return ["FILL", "SIGNAL", "ERROR", "WARN"].includes(e.level);
+    }
+    if (filter.level === "eval") {
+      return String(e.tag || "").includes("判定");
+    }
+    return true;
+  });
+
+  if (!filtered.length) {
+    const emptyMsg = allEvents.length
+      ? "当前筛选条件下暂无匹配事件，可切换「全部事件」或「全部仓」查看。"
+      : "暂无关键事件，启动独立仓后将实时显示预热、K线收线判定与成交记录。";
+    evBox.innerHTML = `<div class="muted" style="padding:12px 4px;">${emptyMsg}</div>`;
+    if (pagerBar) pagerBar.style.display = "none";
+    return;
+  }
+
+  const pageSize = Math.max(1, Number(filter.pageSize || 20));
+  const total = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.min(totalPages, Math.max(1, Number(filter.page || 1)));
+  filter.page = page;
+  const start = (page - 1) * pageSize;
+  const slice = filtered.slice(start, start + pageSize);
+
+  evBox.innerHTML = slice.map((e) => `
+    <div class="event-row">
+      <span class="muted tabular">${escHtml(e.ts_bj)}</span>
+      <span class="event-tag ${escHtml(e.level)}">${escHtml(e.tag)}</span>
+      <div>
+        <div style="color:var(--ink-primary); word-break:break-word;">${escHtml(e.title)}</div>
+        ${e.detail ? `<div class="muted tabular" style="font-size:11.5px; margin-top:2px;">${escHtml(e.detail)}</div>` : ""}
+      </div>
+    </div>
+  `).join("");
+
+  if (pagerBar) {
+    pagerBar.style.display = total > 0 ? "flex" : "none";
+    if ($("eventsPageInfo")) $("eventsPageInfo").textContent = `共 ${total} 条 · 第 ${start + 1}-${start + slice.length} 条`;
+    if ($("eventsPageNum")) $("eventsPageNum").textContent = `${page} / ${totalPages}`;
+    if ($("btnEventsPrev")) $("btnEventsPrev").disabled = page <= 1;
+    if ($("btnEventsNext")) $("btnEventsNext").disabled = page >= totalPages;
+  }
 }
 
 function renderDrawerEquitySvg(points, initialCap) {
@@ -565,7 +659,10 @@ async function openPodFillsDrawer(podId) {
   const bd = $("podFillsBackdrop");
   const dr = $("podFillsDrawer");
   if (bd) bd.classList.add("show");
-  if (dr) dr.classList.add("open");
+  if (dr && !dr.classList.contains("open")) {
+    dr.classList.add("open");
+    if (typeof lockPageScroll === "function") lockPageScroll();
+  }
   const meta = (state.fillsPodsMeta || []).find((m) => m.pod_id === podId);
   $("drawerPodTitle").textContent = meta ? meta.name : podId;
   $("drawerPodSub").textContent = meta ? `${meta.pod_id} · ${meta.coin}-SWAP · ${meta.timeframe} · 本金 ${fmtNum(meta.initial_capital_usdt, 0)} U` : podId;
@@ -620,7 +717,10 @@ function closePodFillsDrawer() {
   const bd = $("podFillsBackdrop");
   const dr = $("podFillsDrawer");
   if (bd) bd.classList.remove("show");
-  if (dr) dr.classList.remove("open");
+  if (dr && dr.classList.contains("open")) {
+    dr.classList.remove("open");
+    if (typeof unlockPageScroll === "function") unlockPageScroll();
+  }
 }
 
 function renderDemoPodsSummary() {
@@ -646,18 +746,34 @@ if ($("btnDeskWarns")) {
   });
 }
 
+function openPrecheckResultModal(res, title = "连通性预检详情") {
+  const ok = Number(res && res.exit_code) === 0;
+  const out = (res && res.output) || "(无输出)";
+  if (typeof openAppModal !== "function") return;
+  openAppModal({
+    title,
+    subtitle: ok ? "OKX 合约接口、代理连通性与逐仓配置检验通过" : `预检返回非零状态码 (exit_code=${res && res.exit_code})`,
+    badge: ok ? "预检通过" : `异常 (${res && res.exit_code})`,
+    badgeTone: ok ? "long" : "short",
+    modalClass: "ql-modal-wide",
+    bodyHtml: `<pre class="terminal" style="max-height:52vh; margin:0; white-space:pre-wrap; word-break:break-word;">${escHtml(out)}</pre>`,
+    showCancel: false,
+    confirmText: "关闭",
+  });
+}
+
 $("btnCheckDemo").addEventListener("click", async () => {
   const btn = $("btnCheckDemo");
   btn.disabled = true;
   if (typeof showToast === "function") showToast("正在连接 OKX 并校验独立仓配置...", "info", 2200);
   try {
     const res = await apiFetch("/api/pods/demo/check", { method: "POST" });
-    $("logTerminal").textContent = res.output || "(无输出)";
+    if ($("logTerminal")) $("logTerminal").textContent = res.output || "(无输出)";
     if (res.exit_code === 0) {
       if (typeof showToast === "function") showToast("独立仓连通性预检通过", "ok");
     } else {
-      if (typeof switchDeskTab === "function") switchDeskTab("logs");
-      if (typeof showToast === "function") showToast(`预检返回异常 (exit_code=${res.exit_code})，已切换至日志视图`, "err");
+      if (typeof showToast === "function") showToast(`预检返回异常 (exit_code=${res.exit_code})`, "err");
+      openPrecheckResultModal(res, "连通性预检异常");
     }
   } catch (err) {
     if (typeof showToast === "function") showToast(`预检失败: ${err.message}`, "err");
@@ -756,7 +872,7 @@ if ($("fillsPodTabs")) {
     const pill = ev.target.closest("[data-fill-pod]");
     if (!pill) return;
     state.fillsFilter.podId = pill.dataset.fillPod || "";
-    state.fillsFilter.limit = 80;
+    state.fillsFilter.page = 1;
     refreshDeskFills().catch(() => {});
   });
 }
@@ -765,20 +881,73 @@ if ($("fillsCatTabs")) {
     const pill = ev.target.closest("[data-fill-cat]");
     if (!pill) return;
     state.fillsFilter.category = pill.dataset.fillCat || "all";
+    state.fillsFilter.page = 1;
     document.querySelectorAll("#fillsCatTabs .filter-pill").forEach((b) => {
       b.classList.toggle("active", b === pill);
     });
     refreshDeskFills().catch(() => {});
   });
 }
-if ($("btnRefreshFills")) {
-  $("btnRefreshFills").addEventListener("click", () => {
+if ($("fillsPageSize")) {
+  $("fillsPageSize").addEventListener("change", (ev) => {
+    state.fillsFilter.pageSize = Math.max(1, Number(ev.target.value) || 20);
+    state.fillsFilter.page = 1;
     refreshDeskFills().catch(() => {});
   });
 }
-if ($("btnLoadMoreFills")) {
-  $("btnLoadMoreFills").addEventListener("click", () => {
-    state.fillsFilter.limit = (state.fillsFilter.limit || 80) + 100;
+if ($("btnFillsPrev")) {
+  $("btnFillsPrev").addEventListener("click", () => {
+    const cur = Number(state.fillsFilter.page || 1);
+    if (cur > 1) {
+      state.fillsFilter.page = cur - 1;
+      refreshDeskFills().catch(() => {});
+    }
+  });
+}
+if ($("btnFillsNext")) {
+  $("btnFillsNext").addEventListener("click", () => {
+    state.fillsFilter.page = Number(state.fillsFilter.page || 1) + 1;
+    refreshDeskFills().catch(() => {});
+  });
+}
+if ($("eventsPodTabs")) {
+  $("eventsPodTabs").addEventListener("click", (ev) => {
+    const pill = ev.target.closest("[data-ev-pod]");
+    if (!pill) return;
+    state.eventsFilter.podId = pill.dataset.evPod || "";
+    state.eventsFilter.page = 1;
+    _syncEventsPodTabs((state.lastOverview && state.lastOverview.pods) || []);
+    renderDeskEvents();
+  });
+}
+if ($("eventsLevelTabs")) {
+  $("eventsLevelTabs").addEventListener("click", (ev) => {
+    const pill = ev.target.closest("[data-ev-level]");
+    if (!pill) return;
+    state.eventsFilter.level = pill.dataset.evLevel || "all";
+    state.eventsFilter.page = 1;
+    document.querySelectorAll("#eventsLevelTabs .filter-pill").forEach((b) => {
+      b.classList.toggle("active", b === pill);
+    });
+    renderDeskEvents();
+  });
+}
+if ($("btnEventsPrev")) {
+  $("btnEventsPrev").addEventListener("click", () => {
+    if ((state.eventsFilter.page || 1) > 1) {
+      state.eventsFilter.page -= 1;
+      renderDeskEvents();
+    }
+  });
+}
+if ($("btnEventsNext")) {
+  $("btnEventsNext").addEventListener("click", () => {
+    state.eventsFilter.page = (state.eventsFilter.page || 1) + 1;
+    renderDeskEvents();
+  });
+}
+if ($("btnRefreshFills")) {
+  $("btnRefreshFills").addEventListener("click", () => {
     refreshDeskFills().catch(() => {});
   });
 }
@@ -807,6 +976,7 @@ if ($("btnDrawerFilterTable")) {
     closePodFillsDrawer();
     if (pid) {
       state.fillsFilter.podId = pid;
+      state.fillsFilter.page = 1;
       if (typeof switchDeskTab === "function") switchDeskTab("fills");
       refreshDeskFills().catch(() => {});
       const panel = $("deskFillsPanel");
@@ -835,7 +1005,9 @@ $("btnStopDemo").addEventListener("click", async () => {
   }
 });
 
-$("btnRefreshLogs").addEventListener("click", refreshLogs);
-$("btnClearLogBox").addEventListener("click", () => {
-  $("logTerminal").textContent = "";
-});
+if ($("btnRefreshLogs")) $("btnRefreshLogs").addEventListener("click", refreshLogs);
+if ($("btnClearLogBox")) {
+  $("btnClearLogBox").addEventListener("click", () => {
+    if ($("logTerminal")) $("logTerminal").textContent = "";
+  });
+}
