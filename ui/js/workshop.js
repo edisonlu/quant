@@ -720,6 +720,7 @@ if ($("customStratList")) {
             .join("");
           $("npStrategy").value = sid;
           $("npTf").value = (rec && rec.default_timeframe) || "1H";
+          if (typeof syncAutoNewPodName === "function") syncAutoNewPodName(true);
           panel.style.display = "block";
           panel.scrollIntoView({ behavior: "smooth", block: "start" });
         }

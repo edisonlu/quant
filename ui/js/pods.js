@@ -1089,6 +1089,36 @@ $("podsPeriodSeg").querySelectorAll(".seg-btn").forEach((btn) => {
   });
 });
 
+let _npNameManuallyEdited = false;
+
+function _cleanStrategyShortName(spec) {
+  if (!spec || !spec.name) return "新独立仓";
+  return String(spec.name)
+    .replace(/^\[[^\]]+\]\s*/, "")
+    .replace(/^Strategy\s+[A-Z]\s*[—-]\s*/i, "")
+    .trim() || "新独立仓";
+}
+
+function buildAutoNewPodName(podNumOverride = null) {
+  const num = podNumOverride || (collectPodsFromDom().pods.length + 1);
+  const coinRaw = ($("npCoins") ? $("npCoins").value : "") || "";
+  const primaryCoin = coinRaw.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean)[0] || "";
+  const tf = ($("npTf") ? $("npTf").value : "") || "";
+  const stratId = ($("npStrategy") ? $("npStrategy").value : "") || "";
+  const spec = findStrategySpec(stratId);
+  const shortStrat = _cleanStrategyShortName(spec);
+  const label = [primaryCoin, tf, shortStrat].filter(Boolean).join(" ");
+  return `${num}号仓 - ${label || "新独立仓"}`;
+}
+
+function syncAutoNewPodName(force = false) {
+  const nameEl = $("npName");
+  if (!nameEl) return;
+  if (force) _npNameManuallyEdited = false;
+  if (_npNameManuallyEdited && !force) return;
+  nameEl.value = buildAutoNewPodName();
+}
+
 $("btnAddPod").addEventListener("click", () => {
   if (!state.podsData) return;
   const panel = $("newPodPanel");
@@ -1097,11 +1127,8 @@ $("btnAddPod").addEventListener("click", () => {
     panel.style.display = "none";
     return;
   }
-  const cur = collectPodsFromDom();
-  const nextNum = cur.pods.length + 1;
   const { remaining } = updateBudgetMeter();
 
-  $("npName").value = `${nextNum}号仓 - 新独立仓`;
   $("npCapital").value = remaining > 0 ? Math.min(100, Math.floor(remaining)) : "";
   $("npCoins").value = "SOL";
   $("npTf").value = "1H";
@@ -1109,10 +1136,21 @@ $("btnAddPod").addEventListener("click", () => {
   $("npStrategy").innerHTML = (state.strategies || [])
     .map((s) => `<option value="${s.strategy_id}">${s.name}</option>`)
     .join("");
+  const initSpec = findStrategySpec($("npStrategy").value);
+  if (initSpec && initSpec.is_custom && initSpec.default_timeframe && $("npTf")) {
+    $("npTf").value = initSpec.default_timeframe;
+  }
+  syncAutoNewPodName(true);
 
   panel.style.display = "block";
   $("npCapital").focus();
 });
+
+if ($("npName")) {
+  $("npName").addEventListener("input", () => {
+    _npNameManuallyEdited = Boolean($("npName").value.trim());
+  });
+}
 
 if ($("npStrategy")) {
   $("npStrategy").addEventListener("change", () => {
@@ -1120,7 +1158,16 @@ if ($("npStrategy")) {
     if (spec && spec.is_custom && spec.default_timeframe && $("npTf")) {
       $("npTf").value = spec.default_timeframe;
     }
+    syncAutoNewPodName(false);
   });
+}
+
+if ($("npCoins")) {
+  $("npCoins").addEventListener("input", () => syncAutoNewPodName(false));
+}
+
+if ($("npTf")) {
+  $("npTf").addEventListener("change", () => syncAutoNewPodName(false));
 }
 
 $("btnCancelNewPod").addEventListener("click", () => {
@@ -1132,7 +1179,7 @@ $("btnConfirmNewPod").addEventListener("click", async () => {
     const cfg = (state.podsData && state.podsData.config) || {};
     const savedPods = cfg.pods || [];
     const savedBudget = Number(cfg.total_budget_usdt || 1000);
-    const name = $("npName").value.trim() || `${savedPods.length + 1}号仓 - 新独立仓`;
+    const name = $("npName").value.trim() || buildAutoNewPodName(savedPods.length + 1);
     const capital = Number($("npCapital").value);
     const coins = [...new Set(
       $("npCoins").value.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean)
