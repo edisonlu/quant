@@ -926,10 +926,51 @@ function renderPodsView(opts = {}) {
     });
   });
 
+  applyPodsPagination();
   renderPodsBacktestChartAndTable();
   renderDemoPodsSummary();
   updateBudgetMeter();
   syncGlobalPodButtons();
+}
+
+function applyPodsPagination() {
+  const grid = $("podsCardGrid");
+  const pagerBar = $("podsPaginationBar");
+  if (!grid || !pagerBar) return;
+  const cards = Array.from(grid.querySelectorAll(".pod-card"));
+  const filter = state.podsFilter || { page: 1, pageSize: 6 };
+  const total = cards.length;
+  if (!total) {
+    pagerBar.style.display = "none";
+    pagerBar.innerHTML = "";
+    return;
+  }
+  const pageSize = Math.max(1, Number(filter.pageSize || 6));
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.min(totalPages, Math.max(1, Number(filter.page || 1)));
+  filter.page = page;
+  const start = (page - 1) * pageSize;
+  const end = start + pageSize;
+  cards.forEach((card, idx) => {
+    card.classList.toggle("pod-card-hidden", idx < start || idx >= end);
+  });
+  renderPaginationBar(pagerBar, {
+    total,
+    page,
+    pageSize,
+    unit: "仓",
+    pageSizes: [6, 12, 24],
+    onPageChange: (nextPage) => {
+      filter.page = nextPage;
+      applyPodsPagination();
+      if ($("view-pods")) $("view-pods").scrollIntoView({ behavior: "smooth", block: "start" });
+    },
+    onPageSizeChange: (nextSize) => {
+      filter.pageSize = nextSize;
+      filter.page = 1;
+      applyPodsPagination();
+    },
+  });
 }
 
 function updateBudgetMeter() {
@@ -1250,6 +1291,9 @@ $("btnConfirmNewPod").addEventListener("click", async () => {
     };
     state.podsData = await apiFetch("/api/pods/create", { method: "POST", body: JSON.stringify(newPod) });
     $("newPodPanel").style.display = "none";
+    const totalPods = ((state.podsData && state.podsData.config && state.podsData.config.pods) || []).length;
+    const pageSize = Math.max(1, Number((state.podsFilter && state.podsFilter.pageSize) || 6));
+    if (state.podsFilter) state.podsFilter.page = Math.max(1, Math.ceil(totalPods / pageSize));
     renderPodsView({ preserveBudgetDraft: !$("btnSaveBudget").disabled });
     await refreshDeskOverview();
     setPodsBanner("ok", `已创建并保存「${name}」（本金 ${fmtNum(capital)} U）。`);

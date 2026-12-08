@@ -27,6 +27,8 @@ const state = {
   deskTickCount: 0,
   fillsFilter: { podId: "", category: "all", page: 1, pageSize: 20 },
   eventsFilter: { podId: "", level: "all", page: 1, pageSize: 20 },
+  podsFilter: { page: 1, pageSize: 6 },
+  workshopTab: "library",
   lastEvents: [],
   fillsPodsMeta: [],
   drawerPodId: "",
@@ -245,6 +247,8 @@ function resetUserSessionState() {
   state.prevPrices = {};
   state.fillsFilter = { podId: "", category: "all", page: 1, pageSize: 20 };
   state.eventsFilter = { podId: "", level: "all", page: 1, pageSize: 20 };
+  state.podsFilter = { page: 1, pageSize: 6 };
+  state.workshopTab = "library";
   state.lastEvents = [];
   state.fillsPodsMeta = [];
   state.drawerPodId = "";
@@ -469,9 +473,14 @@ function switchView(view, opts = {}) {
   if (targetView === "pods") {
     if (state.podsData) renderPodsView();
   }
-  if (targetView === "strategies" && state.workbenchStarted) {
-    loadCustomStrategies().catch(() => {});
-    setTimeout(() => renderPreviewBacktestChart(), 50);
+  if (targetView === "strategies") {
+    if (typeof switchWorkshopTab === "function") switchWorkshopTab(state.workshopTab || "library");
+    if (state.workbenchStarted) {
+      loadCustomStrategies().catch(() => {});
+      if (state.workshopTab === "editor") {
+        setTimeout(() => renderPreviewBacktestChart(), 50);
+      }
+    }
   }
   if (targetView === "settings" && state.workbenchStarted && state.currentUser && state.currentUser.role === "admin") {
     loadAdminUsers().catch(() => {});
@@ -1191,3 +1200,77 @@ document.addEventListener("click", (ev) => {
   ev.stopPropagation();
   openStrategyGuideModal(btn.dataset.stratGuide, btn.dataset.guidePod || "");
 });
+
+function _buildPageRange(cur, totalPages) {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const pages = new Set([1, totalPages, cur - 1, cur, cur + 1]);
+  if (cur <= 3) { pages.add(2); pages.add(3); pages.add(4); }
+  if (cur >= totalPages - 2) {
+    pages.add(totalPages - 1);
+    pages.add(totalPages - 2);
+    pages.add(totalPages - 3);
+  }
+  const sorted = Array.from(pages).filter((n) => n >= 1 && n <= totalPages).sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i < sorted.length; i += 1) {
+    if (i > 0 && sorted[i] - sorted[i - 1] > 1) out.push("...");
+    out.push(sorted[i]);
+  }
+  return out;
+}
+
+function renderPaginationBar(containerEl, opts = {}) {
+  if (!containerEl) return;
+  const total = Math.max(0, Number(opts.total || 0));
+  const pageSize = Math.max(1, Number(opts.pageSize || 20));
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.min(totalPages, Math.max(1, Number(opts.page || 1)));
+  const unit = opts.unit || "条";
+  const pageSizes = Array.isArray(opts.pageSizes) && opts.pageSizes.length ? opts.pageSizes : null;
+
+  if (total === 0) {
+    containerEl.style.display = "none";
+    containerEl.innerHTML = "";
+    return;
+  }
+
+  containerEl.style.display = "flex";
+  const tokens = _buildPageRange(page, totalPages);
+  const pageBtnsHtml = tokens.map((t) => {
+    if (t === "...") return `<span class="pager-ellipsis">…</span>`;
+    return `<button class="pager-btn ${t === page ? "active" : ""}" type="button" data-pager-page="${t}" ${t === page ? 'aria-current="page"' : ""}>${t}</button>`;
+  }).join("");
+
+  const sizeSelHtml = pageSizes
+    ? `<select class="pager-select" data-pager-size aria-label="每页显示数量">${pageSizes.map((sz) => `<option value="${sz}" ${sz === pageSize ? "selected" : ""}>${sz} ${escHtml(unit)}/页</option>`).join("")}</select>`
+    : "";
+
+  containerEl.innerHTML = `
+    <span class="pager-total muted tabular">共 ${total} ${escHtml(unit)}</span>
+    <div class="pager-controls">
+      ${sizeSelHtml}
+      <div class="pager-pages">
+        <button class="pager-btn" type="button" data-pager-page="${page - 1}" ${page <= 1 ? "disabled" : ""} aria-label="上一页">‹</button>
+        ${pageBtnsHtml}
+        <button class="pager-btn" type="button" data-pager-page="${page + 1}" ${page >= totalPages ? "disabled" : ""} aria-label="下一页">›</button>
+      </div>
+    </div>
+  `;
+
+  containerEl.onclick = (ev) => {
+    const btn = ev.target.closest("[data-pager-page]");
+    if (!btn || btn.disabled) return;
+    const nextPage = Number(btn.dataset.pagerPage);
+    if (!Number.isFinite(nextPage) || nextPage < 1 || nextPage > totalPages || nextPage === page) return;
+    if (typeof opts.onPageChange === "function") opts.onPageChange(nextPage);
+  };
+  const sel = containerEl.querySelector("[data-pager-size]");
+  if (sel) {
+    sel.onchange = () => {
+      const nextSize = Math.max(1, Number(sel.value) || pageSize);
+      if (typeof opts.onPageSizeChange === "function") opts.onPageSizeChange(nextSize);
+    };
+  }
+}

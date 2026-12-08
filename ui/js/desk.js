@@ -511,13 +511,22 @@ function renderFillsTable(data) {
   }).join("");
   if (mobBox) mobBox.innerHTML = mobHtml.join("");
   if (pagerBar) {
-    pagerBar.style.display = total > 0 ? "flex" : "none";
-    const startIdx = (page - 1) * pageSize + 1;
-    const endIdx = Math.min(total, startIdx + fills.length - 1);
-    if ($("fillsPageInfo")) $("fillsPageInfo").textContent = `共 ${total} 笔 · 第 ${startIdx}-${endIdx} 笔`;
-    if ($("fillsPageNum")) $("fillsPageNum").textContent = `${page} / ${totalPages}`;
-    if ($("btnFillsPrev")) $("btnFillsPrev").disabled = page <= 1;
-    if ($("btnFillsNext")) $("btnFillsNext").disabled = page >= totalPages;
+    renderPaginationBar(pagerBar, {
+      total,
+      page,
+      pageSize,
+      unit: "笔",
+      pageSizes: [20, 50, 100],
+      onPageChange: (nextPage) => {
+        state.fillsFilter.page = nextPage;
+        refreshDeskFills().catch(() => {});
+      },
+      onPageSizeChange: (nextSize) => {
+        state.fillsFilter.pageSize = nextSize;
+        state.fillsFilter.page = 1;
+        refreshDeskFills().catch(() => {});
+      },
+    });
   }
 }
 
@@ -605,11 +614,22 @@ function renderDeskEvents() {
   `).join("");
 
   if (pagerBar) {
-    pagerBar.style.display = total > 0 ? "flex" : "none";
-    if ($("eventsPageInfo")) $("eventsPageInfo").textContent = `共 ${total} 条 · 第 ${start + 1}-${start + slice.length} 条`;
-    if ($("eventsPageNum")) $("eventsPageNum").textContent = `${page} / ${totalPages}`;
-    if ($("btnEventsPrev")) $("btnEventsPrev").disabled = page <= 1;
-    if ($("btnEventsNext")) $("btnEventsNext").disabled = page >= totalPages;
+    renderPaginationBar(pagerBar, {
+      total,
+      page,
+      pageSize,
+      unit: "条",
+      pageSizes: [10, 20, 50],
+      onPageChange: (nextPage) => {
+        filter.page = nextPage;
+        renderDeskEvents();
+      },
+      onPageSizeChange: (nextSize) => {
+        filter.pageSize = nextSize;
+        filter.page = 1;
+        renderDeskEvents();
+      },
+    });
   }
 }
 
@@ -888,28 +908,6 @@ if ($("fillsCatTabs")) {
     refreshDeskFills().catch(() => {});
   });
 }
-if ($("fillsPageSize")) {
-  $("fillsPageSize").addEventListener("change", (ev) => {
-    state.fillsFilter.pageSize = Math.max(1, Number(ev.target.value) || 20);
-    state.fillsFilter.page = 1;
-    refreshDeskFills().catch(() => {});
-  });
-}
-if ($("btnFillsPrev")) {
-  $("btnFillsPrev").addEventListener("click", () => {
-    const cur = Number(state.fillsFilter.page || 1);
-    if (cur > 1) {
-      state.fillsFilter.page = cur - 1;
-      refreshDeskFills().catch(() => {});
-    }
-  });
-}
-if ($("btnFillsNext")) {
-  $("btnFillsNext").addEventListener("click", () => {
-    state.fillsFilter.page = Number(state.fillsFilter.page || 1) + 1;
-    refreshDeskFills().catch(() => {});
-  });
-}
 if ($("eventsPodTabs")) {
   $("eventsPodTabs").addEventListener("click", (ev) => {
     const pill = ev.target.closest("[data-ev-pod]");
@@ -929,20 +927,6 @@ if ($("eventsLevelTabs")) {
     document.querySelectorAll("#eventsLevelTabs .filter-pill").forEach((b) => {
       b.classList.toggle("active", b === pill);
     });
-    renderDeskEvents();
-  });
-}
-if ($("btnEventsPrev")) {
-  $("btnEventsPrev").addEventListener("click", () => {
-    if ((state.eventsFilter.page || 1) > 1) {
-      state.eventsFilter.page -= 1;
-      renderDeskEvents();
-    }
-  });
-}
-if ($("btnEventsNext")) {
-  $("btnEventsNext").addEventListener("click", () => {
-    state.eventsFilter.page = (state.eventsFilter.page || 1) + 1;
     renderDeskEvents();
   });
 }

@@ -48,7 +48,7 @@
     html:not(.app-hydrated)[data-boot-view="settings"] #view-settings { display: block !important; }
   </style>
   <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=10" />
+  <link rel="stylesheet" href="/static/css/app.css?v=11" />
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -324,19 +324,7 @@
               <div class="fill-mobile-cards" id="deskFillsMobile">
                 <div class="muted" style="text-align:center; padding:14px;">正在加载成交明细...</div>
               </div>
-              <div class="pager-bar" id="fillsPaginationBar" style="display:none;">
-                <span class="muted tabular" id="fillsPageInfo">共 0 笔</span>
-                <div class="pager-controls">
-                  <select id="fillsPageSize" class="pager-select" aria-label="每页显示条数">
-                    <option value="20" selected>20 条/页</option>
-                    <option value="50">50 条/页</option>
-                    <option value="100">100 条/页</option>
-                  </select>
-                  <button class="btn btn-sm" id="btnFillsPrev" type="button">上一页</button>
-                  <span class="pager-cur tabular" id="fillsPageNum">1 / 1</span>
-                  <button class="btn btn-sm" id="btnFillsNext" type="button">下一页</button>
-                </div>
-              </div>
+              <div class="pager-bar" id="fillsPaginationBar" style="display:none;"></div>
             </div>
           </div>
 
@@ -357,14 +345,7 @@
             <div class="event-list" id="deskEventsList">
               <div class="muted" style="padding:12px 4px;">暂无关键事件，启动独立仓后将实时显示预热、K线收线判定与成交记录。</div>
             </div>
-            <div class="pager-bar" id="eventsPaginationBar" style="display:none; margin-top:10px; border:1px solid var(--border); border-radius:8px;">
-              <span class="muted tabular" id="eventsPageInfo">共 0 条</span>
-              <div class="pager-controls">
-                <button class="btn btn-sm" id="btnEventsPrev" type="button">上一页</button>
-                <span class="pager-cur tabular" id="eventsPageNum">1 / 1</span>
-                <button class="btn btn-sm" id="btnEventsNext" type="button">下一页</button>
-              </div>
-            </div>
+            <div class="pager-bar" id="eventsPaginationBar" style="display:none; margin-top:10px; border:1px solid var(--border); border-radius:8px;"></div>
           </div>
 
           <div class="sub-pane" id="desk-pane-tickers">
@@ -725,6 +706,7 @@
 
           <div class="status-banner" id="podsBanner" style="margin-bottom: 12px;"></div>
           <div class="pod-grid" id="podsCardGrid"></div>
+          <div class="pager-bar pods-pager-bar" id="podsPaginationBar" style="display:none;"></div>
           <details class="raw-drawer" id="podsWarnBox" style="display:none; margin-top:12px;">
             <summary id="podsWarnSummary" style="color:var(--warn);">运行提示（点击展开说明）</summary>
             <div id="podsWarnBody" style="padding:10px 14px; font-size:12.5px; line-height:1.6; color:var(--warn);"></div>
@@ -734,250 +716,259 @@
 
       <!-- View 5B: Strategy Workshop -->
       <section class="view" id="view-strategies">
-        <div class="workshop-grid">
-          <div class="panel">
-            <div class="panel-header">
-              <span class="panel-title">我的自定义策略</span>
-              <div style="display:flex; align-items:center; gap:6px;">
-                <span class="muted tabular" id="customStratCount">0 个</span>
-                <button class="btn btn-sm" id="btnRefreshCustomStrats" type="button">刷新</button>
-              </div>
+        <div class="panel workshop-topbar">
+          <div class="tab-bar" role="tablist" aria-label="策略工坊视图" style="border-bottom:none;">
+            <button class="tab-btn active" type="button" data-workshop-tab="library">我的策略库 <span class="workshop-count-pill tabular" id="customStratCount">0</span></button>
+            <button class="tab-btn" type="button" data-workshop-tab="editor">策略编辑器</button>
+          </div>
+          <div class="workshop-topbar-actions">
+            <button class="btn btn-sm" id="btnRefreshCustomStrats" type="button">刷新</button>
+            <button class="btn btn-primary btn-sm" id="btnWorkshopNew" type="button">+ 新建策略</button>
+          </div>
+        </div>
+
+        <div class="sub-pane active" id="workshop-pane-library">
+          <div id="customStratList" class="strat-library-grid"></div>
+        </div>
+
+        <div class="sub-pane" id="workshop-pane-editor">
+          <div class="panel sb-editor-toolbar">
+            <div style="display:flex; align-items:center; gap:10px; min-width:0; flex-wrap:wrap;">
+              <button class="btn btn-sm" id="btnSbBackToLib" type="button">← 返回策略库</button>
+              <span class="panel-title" id="sbHeaderTitle">新建自定义策略</span>
             </div>
-            <div id="customStratList" class="stack" style="gap:10px;"></div>
+            <div class="sb-header-actions">
+              <select id="sbPresetSelect" class="sb-preset-select" aria-label="从策略模板载入">
+                <option value="">从模板载入…</option>
+              </select>
+              <button class="btn btn-sm" id="btnSbNew" type="button">清空重置</button>
+            </div>
           </div>
 
-          <div class="panel" id="stratBuilderPanel">
-            <div class="panel-header">
-              <span class="panel-title" id="sbHeaderTitle">新建自定义策略</span>
-              <div class="sb-header-actions">
-                <button class="btn btn-sm" id="btnSbPresetV2d" type="button">模板：神经动量 V2d 进取</button>
-                <button class="btn btn-sm" id="btnSbPresetV2c" type="button">模板：神经动量 V2c 稳健</button>
-                <button class="btn btn-sm" id="btnSbNew" type="button">清空新建</button>
-              </div>
-            </div>
-
-            <div class="field" style="margin-bottom:10px;">
-              <label>策略引擎类型</label>
-              <div class="seg-group" id="sbEngineSeg" style="width:100%; display:grid; grid-template-columns:1fr 1fr;">
-                <button class="seg-btn active" type="button" data-sb-engine="custom_tpsl">信号 + 分批止盈止损</button>
-                <button class="seg-btn" type="button" data-sb-engine="custom_grid">自定义网格策略</button>
-              </div>
-            </div>
-
-            <div class="form-grid">
-              <div class="field">
-                <label for="sbName">策略名称</label>
-                <input type="text" id="sbName" placeholder="例如：BTC 双均线分批止盈" />
-              </div>
-              <div class="field">
-                <label for="sbTimeframe">默认周期</label>
-                <select id="sbTimeframe">
-                  <option value="15M">15min（仅实盘/模拟盘）</option>
-                  <option value="1H" selected>1H</option>
-                  <option value="4H">4H</option>
-                  <option value="1D">1D</option>
-                </select>
-              </div>
-              <div class="field full">
-                <label for="sbDesc">策略备注（可选）</label>
-                <input type="text" id="sbDesc" placeholder="记录策略思路或适用行情" />
-              </div>
-            </div>
-
-            <!-- Engine 1: Custom Signal + Partial TP / SL -->
-            <div id="sbTpslFields">
-              <div class="sb-section">
-                <div class="sb-section-head">
-                  <span>1. 入场条件（默认 1 个，支持最多 3 个“且/AND”叠加）</span>
-                  <button class="btn btn-sm" id="btnSbAddCond" type="button">+ 添加辅助条件</button>
-                </div>
-                <div class="form-grid" style="margin-bottom:10px;">
-                  <div class="field">
-                    <label for="sbDirection">允许交易方向</label>
-                    <select id="sbDirection">
-                      <option value="both" selected>多空双向</option>
-                      <option value="long_only">仅做多</option>
-                      <option value="short_only">仅做空</option>
-                    </select>
-                  </div>
-                  <div class="field">
-                    <label for="sbAtrPeriod">ATR 计算周期</label>
-                    <input type="number" id="sbAtrPeriod" min="5" max="100" value="14" />
-                  </div>
-                </div>
-                <div id="sbCondList"></div>
-              </div>
-
-              <div class="sb-section">
-                <div class="sb-section-head">
-                  <span>2. 止损与分批止盈设置</span>
-                </div>
-                <div class="form-grid">
-                  <div class="field">
-                    <label for="sbSlMode">止损方式</label>
-                    <select id="sbSlMode">
-                      <option value="atr" selected>ATR 倍数止损</option>
-                      <option value="price_pct">固定价格跌幅 (%)</option>
-                      <option value="roi_pct">保证金 ROI 止损 (%)</option>
-                    </select>
-                  </div>
-                  <div class="field">
-                    <label for="sbSlValue" id="sbSlValueLabel">止损倍数 (×ATR)</label>
-                    <input type="number" id="sbSlValue" step="0.1" min="0.2" max="95" value="2.0" />
-                  </div>
-                  <div class="field full">
-                    <label for="sbTpMode">止盈方式</label>
-                    <select id="sbTpMode">
-                      <option value="rr" selected>分批止盈 · 按盈亏比 (R 倍数)</option>
-                      <option value="price_pct">分批止盈 · 按价格涨跌幅 (%)</option>
-                      <option value="roi_pct">分批止盈 · 按保证金 ROI (%)</option>
-                      <option value="atr_trail">ATR 移动止盈（整体跟随趋势）</option>
-                      <option value="bb_mid">回归布林中轨全部止盈</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div id="sbTpTiersBox" style="margin-top:10px;">
-                  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px;">
-                    <span style="font-size:12px; font-weight:600;" id="sbTpTierTitle">分批止盈档位（最多 3 档）</span>
-                    <button class="btn btn-sm" id="btnSbAddTier" type="button">+ 添加止盈档位</button>
-                  </div>
-                  <div id="sbTpTierList"></div>
-                  <div class="muted" id="sbTierSummary" style="font-size:11.5px;"></div>
-                  <div class="checks" style="margin-top:8px;">
-                    <label class="check-item"><input type="checkbox" id="sbBreakevenTp1" checked /> TP1 触发后移损至保本价</label>
-                    <label class="check-item"><input type="checkbox" id="sbTrailAfterTp1" /> 剩余仓位启用 ATR 移动止盈</label>
-                  </div>
-                </div>
-
-                <div class="form-grid" id="sbTrailMultWrap" style="margin-top:8px;">
-                  <div class="field">
-                    <label for="sbTrailMult">移动止盈 ATR 倍数</label>
-                    <input type="number" id="sbTrailMult" step="0.1" min="0.5" max="15" value="2.5" />
-                  </div>
+          <div class="sb-workspace-grid">
+            <div class="panel sb-config-col" id="stratBuilderPanel">
+              <div class="field" style="margin-bottom:10px;">
+                <label>策略引擎类型</label>
+                <div class="seg-group" id="sbEngineSeg" style="width:100%; display:grid; grid-template-columns:1fr 1fr;">
+                  <button class="seg-btn active" type="button" data-sb-engine="custom_tpsl">信号 + 分批止盈止损</button>
+                  <button class="seg-btn" type="button" data-sb-engine="custom_grid">自定义网格策略</button>
                 </div>
               </div>
 
-              <div class="sb-section">
-                <div class="sb-section-head">
-                  <span>3. 仓位风控与离场辅助</span>
+              <div class="form-grid">
+                <div class="field">
+                  <label for="sbName">策略名称</label>
+                  <input type="text" id="sbName" placeholder="例如：BTC 双均线分批止盈" />
                 </div>
-                <div class="form-grid">
-                  <div class="field">
-                    <label for="sbSizingMode">下单仓位计算方式</label>
-                    <select id="sbSizingMode">
-                      <option value="risk_pct" selected>按止损距离反推单笔风险 %</option>
-                      <option value="margin_pct">固定保证金占比 %</option>
-                    </select>
+                <div class="field">
+                  <label for="sbTimeframe">默认周期</label>
+                  <select id="sbTimeframe">
+                    <option value="15M">15min（仅实盘/模拟盘）</option>
+                    <option value="1H" selected>1H</option>
+                    <option value="4H">4H</option>
+                    <option value="1D">1D</option>
+                  </select>
+                </div>
+                <div class="field full">
+                  <label for="sbDesc">策略备注（可选）</label>
+                  <input type="text" id="sbDesc" placeholder="记录策略思路或适用行情" />
+                </div>
+              </div>
+
+              <!-- Engine 1: Custom Signal + Partial TP / SL -->
+              <div id="sbTpslFields">
+                <div class="sb-section">
+                  <div class="sb-section-head">
+                    <span>1. 入场条件（默认 1 个，支持最多 3 个“且/AND”叠加）</span>
+                    <button class="btn btn-sm" id="btnSbAddCond" type="button">+ 添加辅助条件</button>
                   </div>
-                  <div class="field" id="sbRiskWrap">
-                    <label for="sbRiskPct">单笔止损风险占比 (0.012=1.2%)</label>
-                    <input type="number" id="sbRiskPct" step="0.002" min="0.001" max="0.15" value="0.012" />
+                  <div class="form-grid" style="margin-bottom:10px;">
+                    <div class="field">
+                      <label for="sbDirection">允许交易方向</label>
+                      <select id="sbDirection">
+                        <option value="both" selected>多空双向</option>
+                        <option value="long_only">仅做多</option>
+                        <option value="short_only">仅做空</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="sbAtrPeriod">ATR 计算周期</label>
+                      <input type="number" id="sbAtrPeriod" min="5" max="100" value="14" />
+                    </div>
                   </div>
-                  <div class="field" id="sbMarginWrap" style="display:none;">
-                    <label for="sbMarginFrac">固定保证金占比 (0.30=30%)</label>
-                    <input type="number" id="sbMarginFrac" step="0.05" min="0.05" max="1" value="0.30" />
+                  <div id="sbCondList"></div>
+                </div>
+
+                <div class="sb-section">
+                  <div class="sb-section-head">
+                    <span>2. 止损与分批止盈设置</span>
                   </div>
-                  <div class="field">
-                    <label for="sbMaxLev">名义杠杆上限 (x)</label>
-                    <input type="number" id="sbMaxLev" step="0.1" min="0.2" max="20" value="1.5" />
+                  <div class="form-grid">
+                    <div class="field">
+                      <label for="sbSlMode">止损方式</label>
+                      <select id="sbSlMode">
+                        <option value="atr" selected>ATR 倍数止损</option>
+                        <option value="price_pct">固定价格跌幅 (%)</option>
+                        <option value="roi_pct">保证金 ROI 止损 (%)</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="sbSlValue" id="sbSlValueLabel">止损倍数 (×ATR)</label>
+                      <input type="number" id="sbSlValue" step="0.1" min="0.2" max="95" value="2.0" />
+                    </div>
+                    <div class="field full">
+                      <label for="sbTpMode">止盈方式</label>
+                      <select id="sbTpMode">
+                        <option value="rr" selected>分批止盈 · 按盈亏比 (R 倍数)</option>
+                        <option value="price_pct">分批止盈 · 按价格涨跌幅 (%)</option>
+                        <option value="roi_pct">分批止盈 · 按保证金 ROI (%)</option>
+                        <option value="atr_trail">ATR 移动止盈（整体跟随趋势）</option>
+                        <option value="bb_mid">回归布林中轨全部止盈</option>
+                      </select>
+                    </div>
                   </div>
-                  <div class="field">
-                    <label for="sbCooldown">平仓后冷却 K 线数</label>
-                    <input type="number" id="sbCooldown" min="0" max="100" value="1" />
+
+                  <div id="sbTpTiersBox" style="margin-top:10px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px;">
+                      <span style="font-size:12px; font-weight:600;" id="sbTpTierTitle">分批止盈档位（最多 3 档）</span>
+                      <button class="btn btn-sm" id="btnSbAddTier" type="button">+ 添加止盈档位</button>
+                    </div>
+                    <div id="sbTpTierList"></div>
+                    <div class="muted" id="sbTierSummary" style="font-size:11.5px;"></div>
+                    <div class="checks" style="margin-top:8px;">
+                      <label class="check-item"><input type="checkbox" id="sbBreakevenTp1" checked /> TP1 触发后移损至保本价</label>
+                      <label class="check-item"><input type="checkbox" id="sbTrailAfterTp1" /> 剩余仓位启用 ATR 移动止盈</label>
+                    </div>
                   </div>
-                  <div class="field">
-                    <label for="sbMaxHold">最大持仓 K 线数 (0=不限)</label>
-                    <input type="number" id="sbMaxHold" min="0" max="500" value="0" />
+
+                  <div class="form-grid" id="sbTrailMultWrap" style="margin-top:8px;">
+                    <div class="field">
+                      <label for="sbTrailMult">移动止盈 ATR 倍数</label>
+                      <input type="number" id="sbTrailMult" step="0.1" min="0.5" max="15" value="2.5" />
+                    </div>
                   </div>
-                  <div class="field full" style="justify-content:flex-end;">
-                    <div class="checks">
-                      <label class="check-item"><input type="checkbox" id="sbReverseSig" /> 反向信号直接平仓</label>
-                      <label class="check-item"><input type="checkbox" id="sbExitRegimeFlip" /> 高周期宏观趋势反转平仓</label>
+                </div>
+
+                <div class="sb-section">
+                  <div class="sb-section-head">
+                    <span>3. 仓位风控与离场辅助</span>
+                  </div>
+                  <div class="form-grid">
+                    <div class="field">
+                      <label for="sbSizingMode">下单仓位计算方式</label>
+                      <select id="sbSizingMode">
+                        <option value="risk_pct" selected>按止损距离反推单笔风险 %</option>
+                        <option value="margin_pct">固定保证金占比 %</option>
+                      </select>
+                    </div>
+                    <div class="field" id="sbRiskWrap">
+                      <label for="sbRiskPct">单笔止损风险占比 (0.012=1.2%)</label>
+                      <input type="number" id="sbRiskPct" step="0.002" min="0.001" max="0.15" value="0.012" />
+                    </div>
+                    <div class="field" id="sbMarginWrap" style="display:none;">
+                      <label for="sbMarginFrac">固定保证金占比 (0.30=30%)</label>
+                      <input type="number" id="sbMarginFrac" step="0.05" min="0.05" max="1" value="0.30" />
+                    </div>
+                    <div class="field">
+                      <label for="sbMaxLev">名义杠杆上限 (x)</label>
+                      <input type="number" id="sbMaxLev" step="0.1" min="0.2" max="20" value="1.5" />
+                    </div>
+                    <div class="field">
+                      <label for="sbCooldown">平仓后冷却 K 线数</label>
+                      <input type="number" id="sbCooldown" min="0" max="100" value="1" />
+                    </div>
+                    <div class="field">
+                      <label for="sbMaxHold">最大持仓 K 线数 (0=不限)</label>
+                      <input type="number" id="sbMaxHold" min="0" max="500" value="0" />
+                    </div>
+                    <div class="field full" style="justify-content:flex-end;">
+                      <div class="checks">
+                        <label class="check-item"><input type="checkbox" id="sbReverseSig" /> 反向信号直接平仓</label>
+                        <label class="check-item"><input type="checkbox" id="sbExitRegimeFlip" /> 高周期宏观趋势反转平仓</label>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Engine 2: Custom Grid -->
+              <div id="sbGridFields" style="display:none;">
+                <div class="sb-section">
+                  <div class="sb-section-head">
+                    <span>网格结构与间距设置</span>
+                  </div>
+                  <div class="form-grid">
+                    <div class="field">
+                      <label for="sbGridDir">网格方向模式</label>
+                      <select id="sbGridDir">
+                        <option value="ema_auto" selected>顺 EMA 自动切换多/空</option>
+                        <option value="long_only">固定仅做多网格</option>
+                        <option value="short_only">固定仅做空网格</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="sbGridStepMode">格距计算模式</label>
+                      <select id="sbGridStepMode">
+                        <option value="atr" selected>动态 ATR 等比格距</option>
+                        <option value="fixed">固定百分比等比格距</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="sbGridLevels">网格层数 (2~20)</label>
+                      <input type="number" id="sbGridLevels" min="2" max="20" value="5" />
+                    </div>
+                    <div class="field">
+                      <label for="sbGridMaxLev">满网名义杠杆上限 (x)</label>
+                      <input type="number" id="sbGridMaxLev" step="0.1" min="0.2" max="20" value="1.5" />
+                    </div>
+                    <div class="field sb-grid-atr-only">
+                      <label for="sbGridAtrMult">ATR 格距倍数</label>
+                      <input type="number" id="sbGridAtrMult" step="0.1" min="0.2" max="6" value="1.2" />
+                    </div>
+                    <div class="field sb-grid-atr-only">
+                      <label for="sbGridStepMin">最小单格间距 (0.012=1.2%)</label>
+                      <input type="number" id="sbGridStepMin" step="0.002" min="0.002" max="0.2" value="0.012" />
+                    </div>
+                    <div class="field sb-grid-atr-only">
+                      <label for="sbGridStepMax">最大单格间距 (0.035=3.5%)</label>
+                      <input type="number" id="sbGridStepMax" step="0.005" min="0.005" max="0.5" value="0.035" />
+                    </div>
+                    <div class="field" id="sbGridFixedWrap" style="display:none;">
+                      <label for="sbGridFixedStep">固定每格间距 (0.015=1.5%)</label>
+                      <input type="number" id="sbGridFixedStep" step="0.001" min="0.003" max="0.2" value="0.015" />
+                    </div>
+                    <div class="field">
+                      <label for="sbGridEmaPeriod">趋势均线 EMA 周期</label>
+                      <input type="number" id="sbGridEmaPeriod" min="10" max="400" value="200" />
+                    </div>
+                    <div class="field">
+                      <label for="sbGridAtrPeriod">ATR 周期</label>
+                      <input type="number" id="sbGridAtrPeriod" min="5" max="100" value="24" />
+                    </div>
+                    <div class="field">
+                      <label for="sbGridErPeriod">ER 效率比周期</label>
+                      <input type="number" id="sbGridErPeriod" min="5" max="100" value="24" />
+                    </div>
+                    <div class="field">
+                      <label for="sbGridErPause">ER 暂停阈值 (1.0=关闭暂停)</label>
+                      <input type="number" id="sbGridErPause" step="0.05" min="0.05" max="1" value="0.35" />
+                    </div>
+                    <div class="field">
+                      <label for="sbGridStopExtra">破位止损外延格数</label>
+                      <input type="number" id="sbGridStopExtra" step="0.5" min="0.5" max="6" value="1.5" />
+                    </div>
+                    <div class="field">
+                      <label for="sbGridCooldown">重置冷却 K 线数</label>
+                      <input type="number" id="sbGridCooldown" min="0" max="100" value="4" />
                     </div>
                   </div>
                 </div>
               </div>
             </div>
 
-            <!-- Engine 2: Custom Grid -->
-            <div id="sbGridFields" style="display:none;">
-              <div class="sb-section">
-                <div class="sb-section-head">
-                  <span>网格结构与间距设置</span>
-                </div>
-                <div class="form-grid">
-                  <div class="field">
-                    <label for="sbGridDir">网格方向模式</label>
-                    <select id="sbGridDir">
-                      <option value="ema_auto" selected>顺 EMA 自动切换多/空</option>
-                      <option value="long_only">固定仅做多网格</option>
-                      <option value="short_only">固定仅做空网格</option>
-                    </select>
-                  </div>
-                  <div class="field">
-                    <label for="sbGridStepMode">格距计算模式</label>
-                    <select id="sbGridStepMode">
-                      <option value="atr" selected>动态 ATR 等比格距</option>
-                      <option value="fixed">固定百分比等比格距</option>
-                    </select>
-                  </div>
-                  <div class="field">
-                    <label for="sbGridLevels">网格层数 (2~20)</label>
-                    <input type="number" id="sbGridLevels" min="2" max="20" value="5" />
-                  </div>
-                  <div class="field">
-                    <label for="sbGridMaxLev">满网名义杠杆上限 (x)</label>
-                    <input type="number" id="sbGridMaxLev" step="0.1" min="0.2" max="20" value="1.5" />
-                  </div>
-                  <div class="field sb-grid-atr-only">
-                    <label for="sbGridAtrMult">ATR 格距倍数</label>
-                    <input type="number" id="sbGridAtrMult" step="0.1" min="0.2" max="6" value="1.2" />
-                  </div>
-                  <div class="field sb-grid-atr-only">
-                    <label for="sbGridStepMin">最小单格间距 (0.012=1.2%)</label>
-                    <input type="number" id="sbGridStepMin" step="0.002" min="0.002" max="0.2" value="0.012" />
-                  </div>
-                  <div class="field sb-grid-atr-only">
-                    <label for="sbGridStepMax">最大单格间距 (0.035=3.5%)</label>
-                    <input type="number" id="sbGridStepMax" step="0.005" min="0.005" max="0.5" value="0.035" />
-                  </div>
-                  <div class="field" id="sbGridFixedWrap" style="display:none;">
-                    <label for="sbGridFixedStep">固定每格间距 (0.015=1.5%)</label>
-                    <input type="number" id="sbGridFixedStep" step="0.001" min="0.003" max="0.2" value="0.015" />
-                  </div>
-                  <div class="field">
-                    <label for="sbGridEmaPeriod">趋势均线 EMA 周期</label>
-                    <input type="number" id="sbGridEmaPeriod" min="10" max="400" value="200" />
-                  </div>
-                  <div class="field">
-                    <label for="sbGridAtrPeriod">ATR 周期</label>
-                    <input type="number" id="sbGridAtrPeriod" min="5" max="100" value="24" />
-                  </div>
-                  <div class="field">
-                    <label for="sbGridErPeriod">ER 效率比周期</label>
-                    <input type="number" id="sbGridErPeriod" min="5" max="100" value="24" />
-                  </div>
-                  <div class="field">
-                    <label for="sbGridErPause">ER 暂停阈值 (1.0=关闭暂停)</label>
-                    <input type="number" id="sbGridErPause" step="0.05" min="0.05" max="1" value="0.35" />
-                  </div>
-                  <div class="field">
-                    <label for="sbGridStopExtra">破位止损外延格数</label>
-                    <input type="number" id="sbGridStopExtra" step="0.5" min="0.5" max="6" value="1.5" />
-                  </div>
-                  <div class="field">
-                    <label for="sbGridCooldown">重置冷却 K 线数</label>
-                    <input type="number" id="sbGridCooldown" min="0" max="100" value="4" />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Preview Backtest & Save Controls -->
-            <div class="sb-section">
-              <div class="sb-section-head">
-                <span>4. 保存前试跑回测 &amp; 保存策略</span>
+            <div class="panel sb-preview-col">
+              <div class="panel-header" style="margin-bottom:10px;">
+                <span class="panel-title">回测预览 &amp; 保存策略</span>
               </div>
               <div class="form-grid">
                 <div class="field">
@@ -1004,17 +995,20 @@
                   <input type="number" id="sbBtLev" min="1" max="20" value="3" />
                 </div>
               </div>
-              <div class="btn-row" style="margin-top:12px;">
+              <div class="btn-row sb-preview-actions" style="margin-top:12px;">
                 <button class="btn" id="btnSbBacktest" type="button">试跑历史回测</button>
                 <button class="btn btn-primary" id="btnSbSave" type="button">保存策略</button>
               </div>
               <div class="status-banner" id="sbBanner"></div>
-            </div>
 
-            <div id="sbBtResultBox" style="display:none; margin-top:12px;">
-              <div class="kpi-strip" id="sbBtKpis" style="margin-bottom:10px;"></div>
-              <div class="panel" style="padding:10px;">
-                <div class="chart-box" id="sbBtChart" style="height:260px;"></div>
+              <div id="sbBtPlaceholder" class="sb-bt-placeholder">
+                在左侧调整参数或从右上角载入模板后，点击「试跑历史回测」可在此实时预览净值曲线、收益率与最大回撤（不落盘即可反复验证）。
+              </div>
+              <div id="sbBtResultBox" style="display:none; margin-top:12px;">
+                <div class="kpi-strip sb-bt-kpis" id="sbBtKpis" style="margin-bottom:10px;"></div>
+                <div class="sb-bt-chart-wrap">
+                  <div class="chart-box" id="sbBtChart" style="height:260px;"></div>
+                </div>
               </div>
             </div>
           </div>
@@ -1226,12 +1220,12 @@
 
   <div class="toast-stack" id="toastStack" aria-live="polite"></div>
 
-  <script src="/static/js/core.js?v=9"></script>
+  <script src="/static/js/core.js?v=10"></script>
   <script src="/static/js/settings.js?v=5"></script>
-  <script src="/static/js/desk.js?v=9"></script>
+  <script src="/static/js/desk.js?v=10"></script>
   <script src="/static/js/backtest.js?v=5"></script>
-  <script src="/static/js/pods.js?v=9"></script>
-  <script src="/static/js/workshop.js?v=8"></script>
+  <script src="/static/js/pods.js?v=10"></script>
+  <script src="/static/js/workshop.js?v=9"></script>
   <script src="/static/js/app.js?v=7"></script>
 </body>
 </html>

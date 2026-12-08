@@ -318,7 +318,9 @@ function resetStrategyBuilder() {
     { target: 3.0, close_pct: 50 },
   ];
   state.sbPreviewData = null;
+  if ($("sbPresetSelect")) $("sbPresetSelect").value = "";
   if ($("sbBtResultBox")) $("sbBtResultBox").style.display = "none";
+  if ($("sbBtPlaceholder")) $("sbBtPlaceholder").style.display = "block";
   setSbBanner("", "");
   renderConditionRows();
   renderTpTierRows();
@@ -375,9 +377,11 @@ function loadStrategyIntoBuilder(rec) {
     $("sbGridStopExtra").value = d.stop_extra_levels ?? 1.5;
     $("sbGridCooldown").value = d.cooldown_bars ?? 4;
   }
-  setSbBanner(rec.locked ? "err" : "", rec.locked ? "该策略正被运行中/持仓中的独立仓使用，不可直接覆写，可点击左侧「复制」迭代新版本。" : "");
+  if ($("sbPresetSelect")) $("sbPresetSelect").value = "";
+  setSbBanner(rec.locked ? "err" : "", rec.locked ? "该策略正被运行中/持仓中的独立仓使用，不可直接覆写，可返回策略库点击「复制」迭代新版本。" : "");
   syncStrategyBuilderVisibility();
-  if ($("stratBuilderPanel")) $("stratBuilderPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+  switchWorkshopTab("editor");
+  if ($("view-strategies")) $("view-strategies").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function collectStrategyBuilderPayload() {
@@ -438,9 +442,21 @@ function renderCustomStratList() {
   const cntEl = $("customStratCount");
   if (!listEl) return;
   const items = state.customStrategies || [];
-  if (cntEl) cntEl.textContent = `${items.length} 个`;
+  if (cntEl) cntEl.textContent = String(items.length);
   if (!items.length) {
-    listEl.innerHTML = `<div class="muted" style="text-align:center; padding:18px 10px; font-size:12.5px;">暂无自定义策略，请在右侧设计参数后试跑回测并保存。</div>`;
+    listEl.innerHTML = `
+      <div class="strat-library-empty">
+        <div style="font-size:15px; font-weight:700; color:var(--ink-primary); margin-bottom:6px;">还没有自定义策略</div>
+        <div class="muted" style="font-size:13px; margin-bottom:14px;">点击右上角「+ 新建策略」进入编辑器，可从模板快速载入或自由组合入场/止盈止损规则。</div>
+        <button class="btn btn-primary btn-sm" id="btnEmptyCreateStrat" type="button">+ 新建我的第一个策略</button>
+      </div>
+    `;
+    if ($("btnEmptyCreateStrat")) {
+      $("btnEmptyCreateStrat").addEventListener("click", () => {
+        resetStrategyBuilder();
+        switchWorkshopTab("editor");
+      });
+    }
     return;
   }
   listEl.innerHTML = items
@@ -454,19 +470,19 @@ function renderCustomStratList() {
       return `
         <div class="strat-saved-card" data-sid="${s.strategy_id}">
           <div class="strat-saved-head">
-            <div>
-              <div style="display:flex; align-items:center; gap:6px; font-weight:700; font-size:13.5px;">
-                <span>${escHtml(s.name)}</span>
+            <div style="min-width:0;">
+              <div style="display:flex; align-items:center; gap:6px; font-weight:700; font-size:14px;">
+                <span style="word-break:break-word;">${escHtml(s.name)}</span>
                 ${typeof stratHelpBtnHtml === "function" ? stratHelpBtnHtml(s.strategy_id) : ""}
               </div>
-              <div class="muted tabular" style="font-size:11px; margin-top:2px;">周期 ${escHtml(s.default_timeframe)} · ${escHtml(s.strategy_id)}</div>
+              <div class="muted tabular" style="font-size:11.5px; margin-top:3px;">周期 ${escHtml(s.default_timeframe)} · ${escHtml(s.strategy_id)}</div>
             </div>
-            <div style="display:flex; gap:4px; flex-wrap:wrap; justify-content:flex-end;">
+            <div style="display:flex; gap:4px; flex-wrap:wrap; justify-content:flex-end; flex-shrink:0;">
               ${engBadge}
               ${useBadge}
             </div>
           </div>
-          <div style="font-size:12px; color:var(--text-muted); line-height:1.45;">${escHtml(s.summary || s.description || "")}</div>
+          <div class="strat-saved-summary">${escHtml(s.summary || s.description || "暂无规则摘要")}</div>
           <div class="strat-saved-actions">
             <button class="btn btn-sm sb-item-edit" data-sid="${s.strategy_id}" type="button">${s.locked ? "查看" : "编辑"}</button>
             <button class="btn btn-sm sb-item-clone" data-sid="${s.strategy_id}" type="button">复制</button>
@@ -492,7 +508,13 @@ async function loadCustomStrategies() {
 function renderPreviewBacktestChart() {
   const res = state.sbPreviewData;
   const box = $("sbBtResultBox");
-  if (!res || !box) return;
+  const placeholder = $("sbBtPlaceholder");
+  if (!res || !box) {
+    if (placeholder) placeholder.style.display = "block";
+    if (box) box.style.display = "none";
+    return;
+  }
+  if (placeholder) placeholder.style.display = "none";
   box.style.display = "block";
   const m = res.metrics || {};
   const kpis = [
@@ -506,6 +528,8 @@ function renderPreviewBacktestChart() {
     .map((k) => `<div class="kpi"><div class="kpi-lbl">${k.lbl}</div><div class="kpi-val ${k.cls}">${k.val}</div></div>`)
     .join("");
 
+  const chartEl = $("sbBtChart");
+  if (!chartEl || chartEl.offsetParent === null) return;
   const chart = ensureChart("sbPreview", "sbBtChart");
   const ct = getChartTheme();
   chart.setOption({
@@ -628,9 +652,46 @@ if ($("sbTpTierList")) {
   }
 });
 
+const WORKSHOP_PRESETS = [
+  { id: "v2d", label: "神经动量 V2d 进取（4H · 回调再入 + 1D 过滤）" },
+  { id: "v2c", label: "神经动量 V2c 稳健（4H · 过轴交叉 + 1D 过滤）" },
+];
+
+function switchWorkshopTab(tab) {
+  const clean = tab === "editor" ? "editor" : "library";
+  state.workshopTab = clean;
+  document.querySelectorAll("[data-workshop-tab]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.workshopTab === clean);
+  });
+  ["library", "editor"].forEach((t) => {
+    const pane = $(`workshop-pane-${t}`);
+    if (pane) pane.classList.toggle("active", t === clean);
+  });
+  if (clean === "editor") {
+    setTimeout(() => {
+      if (state.sbPreviewData) renderPreviewBacktestChart();
+      else if (state.charts && state.charts.sbPreview) state.charts.sbPreview.resize();
+    }, 35);
+  }
+}
+
+document.querySelectorAll("[data-workshop-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => switchWorkshopTab(btn.dataset.workshopTab));
+});
+
+if ($("btnWorkshopNew")) {
+  $("btnWorkshopNew").addEventListener("click", () => {
+    resetStrategyBuilder();
+    switchWorkshopTab("editor");
+  });
+}
+if ($("btnSbBackToLib")) {
+  $("btnSbBackToLib").addEventListener("click", () => switchWorkshopTab("library"));
+}
 if ($("btnSbNew")) $("btnSbNew").addEventListener("click", resetStrategyBuilder);
 
 function applyWorkshopPreset(presetKey) {
+  if (!presetKey) return;
   resetStrategyBuilder();
   const isV2d = presetKey === "v2d";
   if ($("sbName")) $("sbName").value = isV2d ? "神经动量 V2d 进取" : "神经动量 V2c 稳健";
@@ -679,12 +740,20 @@ function applyWorkshopPreset(presetKey) {
   renderConditionRows();
   renderTpTierRows();
   syncStrategyBuilderVisibility();
+  if ($("sbPresetSelect")) $("sbPresetSelect").value = presetKey;
   setSbBanner("ok", `已载入「${isV2d ? "神经动量 V2d 进取" : "神经动量 V2c 稳健"}」模板，可直接试跑回测或保存。`);
   if (typeof showToast === "function") showToast(`已载入「${isV2d ? "神经动量 V2d 进取" : "神经动量 V2c 稳健"}」模板`, "info");
 }
 
-if ($("btnSbPresetV2d")) $("btnSbPresetV2d").addEventListener("click", () => applyWorkshopPreset("v2d"));
-if ($("btnSbPresetV2c")) $("btnSbPresetV2c").addEventListener("click", () => applyWorkshopPreset("v2c"));
+if ($("sbPresetSelect")) {
+  $("sbPresetSelect").innerHTML = `<option value="">从模板载入…</option>` + WORKSHOP_PRESETS
+    .map((p) => `<option value="${escHtml(p.id)}">${escHtml(p.label)}</option>`)
+    .join("");
+  $("sbPresetSelect").addEventListener("change", (ev) => {
+    const val = ev.target.value;
+    if (val) applyWorkshopPreset(val);
+  });
+}
 if ($("btnRefreshCustomStrats")) {
   $("btnRefreshCustomStrats").addEventListener("click", () => {
     loadCustomStrategies().catch((err) => setSbBanner("err", err.message));
