@@ -2255,6 +2255,18 @@ details.raw-drawer .terminal {
   font-size: 12px;
 }
 
+.warn-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--warn) !important;
+  border-color: rgba(245, 165, 36, 0.45) !important;
+  background: rgba(245, 165, 36, 0.10) !important;
+}
+.warn-pill-btn:hover:not(:disabled) {
+  background: rgba(245, 165, 36, 0.18) !important;
+}
+
 @media (max-width: 960px) {
   .desk-hero-bar { flex-direction: column; align-items: stretch; }
   .desk-hero-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 0; }

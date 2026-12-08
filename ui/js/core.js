@@ -577,6 +577,7 @@ function openAppModal(opts = {}) {
   errEl.textContent = "";
   errEl.style.display = "none";
   cancelBtn.textContent = cancelLabel;
+  cancelBtn.style.display = opts.showCancel === false ? "none" : "";
   confirmBtn.textContent = confirmLabel;
   confirmBtn.className = `btn ql-modal-confirm ${toneCls}`;
   closeBtn.disabled = false;

@@ -48,7 +48,7 @@
     html:not(.app-hydrated)[data-boot-view="settings"] #view-settings { display: block !important; }
   </style>
   <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=6" />
+  <link rel="stylesheet" href="/static/css/app.css?v=7" />
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -232,17 +232,13 @@
           </div>
         </div>
 
-        <div class="status-banner" id="demoActionBanner" style="margin-bottom: 12px;"></div>
-
-        <details class="raw-drawer" id="demoPodsWarn" style="display:none; margin-bottom:12px;">
-          <summary id="demoPodsWarnSummary" style="color:var(--warn);">运行提示（点击展开说明）</summary>
-          <div id="demoPodsWarnBody" style="padding:10px 14px; font-size:12.5px; line-height:1.6; color:var(--warn);"></div>
-        </details>
-
         <div class="panel">
           <div class="panel-header">
             <span class="panel-title">实时持仓与执行台</span>
-            <span class="muted tabular" style="font-size:12px;" id="deskLastSync">每 3 秒自动刷新</span>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <button class="btn btn-sm warn-pill-btn" id="btnDeskWarns" type="button" style="display:none;">⚠ 0 条提示</button>
+              <span class="muted tabular" style="font-size:12px;" id="deskLastSync">每 3 秒自动刷新</span>
+            </div>
           </div>
           <div class="table-wrap" id="deskPositionsTableWrap">
             <table>
@@ -1171,9 +1167,9 @@
 
   <div class="toast-stack" id="toastStack" aria-live="polite"></div>
 
-  <script src="/static/js/core.js?v=5"></script>
+  <script src="/static/js/core.js?v=6"></script>
   <script src="/static/js/settings.js?v=5"></script>
-  <script src="/static/js/desk.js?v=5"></script>
+  <script src="/static/js/desk.js?v=6"></script>
   <script src="/static/js/backtest.js?v=5"></script>
   <script src="/static/js/pods.js?v=6"></script>
   <script src="/static/js/workshop.js?v=7"></script>

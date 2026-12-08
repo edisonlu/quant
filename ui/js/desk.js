@@ -96,23 +96,15 @@ async function refreshDeskOverview() {
     ? `${fmtNum(sum.okx_usdt_free)} U`
     : "待连接同步";
 
-  const warnEl = $("demoPodsWarn");
-  const warnSum = $("demoPodsWarnSummary");
-  const warnBody = $("demoPodsWarnBody");
   const warns = ov.warnings || [];
-  if (warnEl && warnSum && warnBody) {
+  state.deskWarnings = warns;
+  const warnBtn = $("btnDeskWarns");
+  if (warnBtn) {
     if (warns.length) {
-      warnEl.style.display = "block";
-      const key = warns.join("\n");
-      if (warnEl.dataset.warnKey !== key) {
-        warnEl.dataset.warnKey = key;
-        warnSum.textContent = `运行提示（${warns.length} 条，点击展开说明）`;
-        warnBody.innerHTML = warns.map((w) => `<div>⚠ ${escHtml(w)}</div>`).join("");
-      }
+      warnBtn.style.display = "inline-flex";
+      warnBtn.textContent = `⚠ ${warns.length} 条运行提示`;
     } else {
-      warnEl.style.display = "none";
-      warnEl.dataset.warnKey = "";
-      warnBody.innerHTML = "";
+      warnBtn.style.display = "none";
     }
   }
 
@@ -602,29 +594,39 @@ function renderDemoPodsSummary() {
   refreshDeskOverview().catch(() => {});
 }
 
+if ($("btnDeskWarns")) {
+  $("btnDeskWarns").addEventListener("click", () => {
+    const warns = state.deskWarnings || [];
+    if (!warns.length) return;
+    const html = `<div style="display:flex;flex-direction:column;gap:8px;font-size:12.5px;line-height:1.55;">` +
+      warns.map((w) => `<div style="padding:8px 10px;border-radius:6px;background:var(--bg-elevated);border:1px solid var(--border);color:var(--warn);">⚠ ${escHtml(w)}</div>`).join("") +
+      `</div>`;
+    openAppModal({
+      title: "运行提示",
+      badge: `${warns.length} 条`,
+      badgeTone: "warn",
+      tone: "warn",
+      bodyHtml: html,
+      showCancel: false,
+      confirmText: "知道了",
+    });
+  });
+}
+
 $("btnCheckDemo").addEventListener("click", async () => {
-  const banner = $("demoActionBanner");
   const btn = $("btnCheckDemo");
   btn.disabled = true;
-  banner.className = "status-banner show";
-  banner.textContent = "正在连接 OKX DEMO 公共节点并校验所有独立仓配置...";
+  if (typeof showToast === "function") showToast("正在连接 OKX DEMO 并校验独立仓配置...", "info", 2200);
   try {
     const res = await apiFetch("/api/pods/demo/check", { method: "POST" });
     $("logTerminal").textContent = res.output || "(无输出)";
-    banner.className = `status-banner show ${res.exit_code === 0 ? "ok" : "err"}`;
     if (res.exit_code === 0) {
-      banner.textContent = "独立仓连通性预检通过（exit_code=0）。";
       if (typeof showToast === "function") showToast("独立仓连通性预检通过", "ok");
     } else {
-      const lines = (res.output || "").split(/\r?\n/).filter((l) => l.trim());
-      const tail = lines.length ? lines[lines.length - 1] : "未知错误";
-      banner.textContent = `预检返回异常 (exit_code=${res.exit_code}): ${tail}`;
       if (typeof switchDeskTab === "function") switchDeskTab("logs");
-      if (typeof showToast === "function") showToast("预检返回异常，已切换至日志视图", "err");
+      if (typeof showToast === "function") showToast(`预检返回异常 (exit_code=${res.exit_code})，已切换至日志视图`, "err");
     }
   } catch (err) {
-    banner.className = "status-banner show err";
-    banner.textContent = `预检失败: ${err.message}`;
     if (typeof showToast === "function") showToast(`预检失败: ${err.message}`, "err");
   } finally {
     btn.disabled = false;
@@ -632,7 +634,6 @@ $("btnCheckDemo").addEventListener("click", async () => {
 });
 
 async function handleSinglePodAction(podId, action, btnEl = null) {
-  const banner = $("demoActionBanner");
   if (action === "close") {
     const ovPod = ((state.lastOverview && state.lastOverview.pods) || []).find((x) => x.pod_id === podId) || {};
     const cfgPod = ((state.podsData && state.podsData.config && state.podsData.config.pods) || []).find((x) => x.pod_id === podId) || {};
@@ -656,18 +657,12 @@ async function handleSinglePodAction(podId, action, btnEl = null) {
       const outcome = await openClosePodModal(podInfo, async () => {
         try {
           const res = await apiFetch(`/api/pods/${encodeURIComponent(podId)}/close`, { method: "POST" });
-          if (banner) {
-            const warnText = res && Array.isArray(res.warnings) && res.warnings.length ? ` ${res.warnings.join(" ")}` : "";
-            banner.className = "status-banner show ok";
-            banner.textContent = ((res && res.message) || `独立仓 ${podId} 已完成平仓与结算。`) + warnText;
-          }
+          const warnText = res && Array.isArray(res.warnings) && res.warnings.length ? ` ${res.warnings.join(" ")}` : "";
+          if (typeof showToast === "function") showToast(((res && res.message) || `独立仓 ${podId} 已完成平仓`) + warnText, "ok");
           await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods(), refreshDeskFills()]);
           return res || { ok: true };
         } catch (err) {
-          if (banner) {
-            banner.className = "status-banner show err";
-            banner.textContent = `${podId} 平仓失败: ${err.message}`;
-          }
+          if (typeof showToast === "function") showToast(`${podId} 平仓失败: ${err.message}`, "err");
           throw err;
         }
       });
@@ -680,20 +675,17 @@ async function handleSinglePodAction(podId, action, btnEl = null) {
   if (btnEl) btnEl.disabled = true;
   try {
     const res = await apiFetch(`/api/pods/${encodeURIComponent(podId)}/${action}`, { method: "POST" });
-    if (banner) {
-      banner.className = "status-banner show ok";
-      banner.textContent = action === "start"
-        ? `独立仓 ${podId} 已独立启动，正在加载历史 K 线并恢复账本...`
-        : `已发送停止信号给独立仓 ${podId}。`;
+    if (typeof showToast === "function") {
+      showToast(
+        action === "start" ? `独立仓 ${podId} 已独立启动，正在恢复账本与预热...` : `已停止独立仓 ${podId}`,
+        action === "start" ? "ok" : "info"
+      );
     }
     await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods(), refreshDeskFills()]);
     return res || { ok: true };
   } catch (err) {
-    if (banner) {
-      banner.className = "status-banner show err";
-      const actName = action === "start" ? "启动" : "停止";
-      banner.textContent = `${podId} ${actName}失败: ${err.message}`;
-    }
+    const actName = action === "start" ? "启动" : "停止";
+    if (typeof showToast === "function") showToast(`${podId} ${actName}失败: ${err.message}`, "err");
     throw err;
   } finally {
     if (btnEl) btnEl.disabled = false;
@@ -754,22 +746,13 @@ if ($("btnLoadMoreFills")) {
 if ($("btnBackfillFills")) {
   $("btnBackfillFills").addEventListener("click", async () => {
     const btn = $("btnBackfillFills");
-    const banner = $("demoActionBanner");
     btn.disabled = true;
     btn.textContent = "同步中...";
     try {
       const res = await apiFetch("/api/desk/fills/backfill", { method: "POST" });
       await Promise.all([refreshDeskFills(), refreshDeskOverview()]);
-      if (banner) {
-        banner.className = "status-banner show ok";
-        banner.textContent = `历史成交同步完成：新增 ${res.inserted || 0} 笔，已去重跳过 ${res.skipped || 0} 笔。`;
-      }
-      if (typeof showToast === "function") showToast(`已同步历史成交：新增 ${res.inserted || 0} 笔`, "ok");
+      if (typeof showToast === "function") showToast(`历史成交同步完成：新增 ${res.inserted || 0} 笔，跳过 ${res.skipped || 0} 笔`, "ok");
     } catch (err) {
-      if (banner) {
-        banner.className = "status-banner show err";
-        banner.textContent = `历史成交同步失败: ${err.message}`;
-      }
       if (typeof showToast === "function") showToast(`同步失败: ${err.message}`, "err");
     } finally {
       btn.disabled = false;
@@ -794,31 +777,21 @@ if ($("btnDrawerFilterTable")) {
 }
 
 $("btnStartDemo").addEventListener("click", async () => {
-  const banner = $("demoActionBanner");
   try {
     await apiFetch("/api/pods/start-all", { method: "POST" });
-    banner.className = "status-banner show ok";
-    banner.textContent = "已启动全部勾选的独立仓，正在加载历史K线并恢复独立账本...";
-    if (typeof showToast === "function") showToast("已启动全部启用独立仓", "ok");
+    if (typeof showToast === "function") showToast("已启动全部启用独立仓，正在恢复账本与预热...", "ok");
     await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods()]);
   } catch (err) {
-    banner.className = "status-banner show err";
-    banner.textContent = `全部启动失败: ${err.message}`;
     if (typeof showToast === "function") showToast(`全部启动失败: ${err.message}`, "err");
   }
 });
 
 $("btnStopDemo").addEventListener("click", async () => {
-  const banner = $("demoActionBanner");
   try {
     await apiFetch("/api/pods/stop-all", { method: "POST" });
-    banner.className = "status-banner show ok";
-    banner.textContent = "已停止全部运行中的独立仓。";
     if (typeof showToast === "function") showToast("已停止全部运行中的独立仓", "info");
     await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods()]);
   } catch (err) {
-    banner.className = "status-banner show err";
-    banner.textContent = `全部停止失败: ${err.message}`;
     if (typeof showToast === "function") showToast(`全部停止失败: ${err.message}`, "err");
   }
 });
