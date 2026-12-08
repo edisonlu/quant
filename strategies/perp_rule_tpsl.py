@@ -17,6 +17,9 @@ from strategies.base import BasePodStrategyConfig
 from strategies.base import floor_order_qty
 
 
+_HTF_TO_SECONDS = {"1H": 3600, "4H": 14400, "1D": 86400}
+
+
 def _compute_ema_series(values: list[float], period: int) -> list[float]:
     if not values or period <= 1:
         return list(values)
@@ -37,18 +40,136 @@ def _compute_ema_series(values: list[float], period: int) -> list[float]:
     return out
 
 
-def _compute_wilder_atr(bars: list[tuple[float, float, float, float]], period: int) -> float | None:
+def _compute_ema_adjust_false(values: list[float], period: int) -> list[float]:
+    """Compute EMA matching pandas ewm(span=period, adjust=False).mean()."""
+    if not values or period <= 1:
+        return list(values)
+    alpha = 2.0 / (period + 1.0)
+    ema = values[0]
+    out = [ema]
+    for v in values[1:]:
+        ema = alpha * v + (1.0 - alpha) * ema
+        out.append(ema)
+    return out
+
+
+def _compute_wilder_atr(bars: list[tuple[float, ...]], period: int) -> float | None:
     if len(bars) < period + 1 or period <= 0:
         return None
     trs: list[float] = []
     for i in range(1, len(bars)):
-        _, h, l, _ = bars[i]
-        prev_c = bars[i - 1][3]
+        _, h, l, _ = bars[i][-4], bars[i][-3], bars[i][-2], bars[i][-1]
+        prev_c = bars[i - 1][-1]
         trs.append(max(h - l, abs(h - prev_c), abs(l - prev_c)))
     atr = sum(trs[:period]) / period
     for tr in trs[period:]:
         atr = ((atr * (period - 1)) + tr) / period
     return atr
+
+
+def _compute_wilder_atr_series(bars: list[tuple[float, ...]], period: int) -> list[float]:
+    """Compute full ATR series matching pandas tr.ewm(alpha=1/period, adjust=False).mean()."""
+    if not bars:
+        return []
+    alpha = 1.0 / max(1, period)
+    tr0 = max(0.0, bars[0][-3] - bars[0][-2])
+    atr = tr0
+    out = [atr]
+    for i in range(1, len(bars)):
+        h = bars[i][-3]
+        l = bars[i][-2]
+        prev_c = bars[i - 1][-1]
+        tr = max(h - l, abs(h - prev_c), abs(l - prev_c))
+        atr = alpha * tr + (1.0 - alpha) * atr
+        out.append(atr)
+    return out
+
+
+def _resample_closed_htf_bars(
+    bars: list[tuple[int, float, float, float, float]],
+    htf_tf: str,
+    bar_period_ns: int,
+    ts_is_open: bool,
+    cutoff_close_ns: int | None = None,
+) -> list[tuple[int, float, float, float, float]]:
+    """Aggregate bars into strictly closed higher-timeframe bars (no look-ahead)."""
+    if not bars:
+        return []
+    htf_sec = _HTF_TO_SECONDS.get(htf_tf.upper(), 86400)
+    htf_ns = htf_sec * 1_000_000_000
+    if htf_ns <= bar_period_ns:
+        return list(bars)
+
+    now_close_ns = (
+        cutoff_close_ns
+        if cutoff_close_ns is not None
+        else ((bars[-1][0] + bar_period_ns) if ts_is_open else bars[-1][0])
+    )
+    buckets: dict[int, list[float]] = {}
+    for ts_ns, o, h, l, c in bars:
+        bar_open_ns = ts_ns if ts_is_open else (ts_ns - bar_period_ns)
+        bar_close_ns = (ts_ns + bar_period_ns) if ts_is_open else ts_ns
+        if bar_close_ns > now_close_ns:
+            continue
+        b_idx = bar_open_ns // htf_ns
+        agg = buckets.get(b_idx)
+        if agg is None:
+            buckets[b_idx] = [o, h, l, c]
+        else:
+            if h > agg[1]:
+                agg[1] = h
+            if l < agg[2]:
+                agg[2] = l
+            agg[3] = c
+
+    out: list[tuple[int, float, float, float, float]] = []
+    for b_idx in sorted(buckets):
+        bucket_close_ns = (b_idx + 1) * htf_ns
+        if bucket_close_ns <= now_close_ns:
+            o, h, l, c = buckets[b_idx]
+            ts_out = (b_idx * htf_ns) if ts_is_open else bucket_close_ns
+            out.append((ts_out, o, h, l, c))
+    return out
+
+
+def _compute_neural_score_series(
+    bars: list[tuple[float, ...]],
+    short_len: int,
+    long_len: int,
+    signal_len: int,
+    w_cross: float,
+    w_trend: float,
+    w_accel: float,
+) -> list[float]:
+    """Compute smoothed neural momentum score series matching NeuralMomentumV2."""
+    if not bars:
+        return []
+    closes = [b[-1] for b in bars]
+    ema_s = _compute_ema_adjust_false(closes, short_len)
+    ema_l = _compute_ema_adjust_false(closes, long_len)
+    atr14 = _compute_wilder_atr_series(bars, 14)
+
+    raw_scores: list[float] = []
+    for i in range(len(bars)):
+        diff_i = ema_s[i] - ema_l[i]
+        prev_diff = (ema_s[i - 1] - ema_l[i - 1]) if i > 0 else diff_i
+        accel_i = (diff_i - prev_diff) if i > 0 else 0.0
+
+        cross_up = (i > 0) and (ema_s[i] > ema_l[i]) and (ema_s[i - 1] <= ema_l[i - 1])
+        cross_down = (i > 0) and (ema_s[i] < ema_l[i]) and (ema_s[i - 1] >= ema_l[i - 1])
+        if cross_up:
+            s_cross = w_cross
+        elif cross_down:
+            s_cross = -w_cross
+        else:
+            s_cross = (w_cross * 0.5) if diff_i > 0.0 else (-w_cross * 0.5)
+
+        norm_diff = max(-1.0, min(1.0, diff_i / (atr14[i] + 1e-10)))
+        s_trend = norm_diff * w_trend
+        s_accel = w_accel if accel_i > 0.0 else (-w_accel if accel_i < 0.0 else 0.0)
+        raw_scores.append(s_cross + s_trend + s_accel)
+
+    return _compute_ema_adjust_false(raw_scores, signal_len)
 
 
 def _compute_wilder_rsi(closes: list[float], period: int) -> float | None:
@@ -120,6 +241,7 @@ class PerpRuleTPSL(BasePodStrategy):
         self._trail_atr_mult: float = float(self._def.get("trail_atr_mult", 2.5))
         self._atr_period: int = max(2, int(self._def.get("atr_period", 14)))
         self._reverse_on_signal: bool = bool(self._def.get("reverse_on_signal", False))
+        self._exit_on_regime_flip: bool = bool(self._def.get("exit_on_regime_flip", False))
         self._cooldown_bars: int = max(0, int(self._def.get("cooldown_bars", 1)))
         self._max_hold_bars: int = max(0, int(self._def.get("max_hold_bars", 0)))
         self._sizing_mode: str = str(self._def.get("sizing_mode", "risk_pct"))
@@ -128,10 +250,11 @@ class PerpRuleTPSL(BasePodStrategy):
         self._max_leverage: float = float(
             config.max_leverage if config.max_leverage > 0 else self._def.get("max_leverage", 1.5)
         )
+        self._bar_period_ns_val: int = max(1, int(config.bar_type.spec.timedelta.total_seconds())) * 1_000_000_000
 
         self._min_bars_needed = self._compute_min_bars_needed()
-        self._history: deque[tuple[float, float, float, float]] = deque(
-            maxlen=max(480, self._min_bars_needed + 150)
+        self._history: deque[tuple[int, float, float, float, float]] = deque(
+            maxlen=max(600, self._min_bars_needed + 200)
         )
 
         self._pos_dir: int = 0
@@ -149,12 +272,25 @@ class PerpRuleTPSL(BasePodStrategy):
 
     def _compute_min_bars_needed(self) -> int:
         need = self._atr_period + 2
+        exec_sec = max(1, int(self._bar_period_ns_val // 1_000_000_000))
         for c in self._conditions:
             ct = c.get("type")
             if ct == "ema_cross":
                 need = max(need, int(c.get("slow_period", 26)) + 5)
             elif ct in ("price_ema", "rsi", "bollinger", "donchian", "er_filter"):
                 need = max(need, int(c.get("period", 20)) + 5)
+            elif ct == "htf_ema_regime":
+                htf_sec = _HTF_TO_SECONDS.get(str(c.get("htf_tf", "1D")).upper(), 86400)
+                ratio = max(1, math.ceil(htf_sec / exec_sec))
+                need = max(need, (int(c.get("slow_period", 30)) + 2) * ratio)
+            elif ct == "neural_momentum":
+                long_len = int(c.get("long_len", 25))
+                sig_len = int(c.get("signal_len", 9))
+                need = max(need, long_len + sig_len + 5)
+                if bool(c.get("use_mtf", True)):
+                    htf_sec = _HTF_TO_SECONDS.get(str(c.get("htf_tf", "1D")).upper(), 86400)
+                    ratio = max(1, math.ceil(htf_sec / exec_sec))
+                    need = max(need, (max(long_len, 15) + 2) * ratio)
         return need
 
     def on_start(self) -> None:
@@ -190,7 +326,9 @@ class PerpRuleTPSL(BasePodStrategy):
         self._history.clear()
         for bar in closed_bars:
             if not bar.is_single_price():
-                self._history.append((float(bar.open), float(bar.high), float(bar.low), float(bar.close)))
+                self._history.append(
+                    (int(bar.ts_event), float(bar.open), float(bar.high), float(bar.low), float(bar.close))
+                )
 
         # Recover fallback SL if process restarted while holding a position.
         if self._pos_dir != 0 and self._entry_price and self._stop_price is None:
@@ -288,11 +426,11 @@ class PerpRuleTPSL(BasePodStrategy):
         lev = max(1.0, float(self.config.leverage))
         return entry_px * (1.0 + pos_dir * ((target / 100.0) / lev))
 
-    def _eval_condition(self, cond: dict[str, Any], bars: list[tuple[float, float, float, float]]) -> str:
+    def _eval_condition(self, cond: dict[str, Any], bars: list[tuple[int, float, float, float, float]]) -> str:
         """Evaluate one condition: returns 'LONG', 'SHORT', 'PASS', 'FAIL', or 'NONE'."""
-        closes = [b[3] for b in bars]
-        highs = [b[1] for b in bars]
-        lows = [b[2] for b in bars]
+        closes = [b[-1] for b in bars]
+        highs = [b[-3] for b in bars]
+        lows = [b[-2] for b in bars]
         ct = cond.get("type")
 
         if ct == "ema_cross":
@@ -376,9 +514,100 @@ class PerpRuleTPSL(BasePodStrategy):
                 return "PASS" if er_val >= th else "FAIL"
             return "PASS" if er_val <= th else "FAIL"
 
+        if ct == "htf_ema_regime":
+            htf_tf = str(cond.get("htf_tf", "1D")).upper()
+            fast_p = int(cond.get("fast_period", 10))
+            slow_p = int(cond.get("slow_period", 30))
+            htf_bars = _resample_closed_htf_bars(
+                bars,
+                htf_tf=htf_tf,
+                bar_period_ns=self._bar_period_ns_val,
+                ts_is_open=bool(self.config.request_historical_bars),
+            )
+            if len(htf_bars) < slow_p + 1:
+                return "NONE"
+            htf_closes = [b[-1] for b in htf_bars]
+            ef = _compute_ema_adjust_false(htf_closes, fast_p)[-1]
+            es = _compute_ema_adjust_false(htf_closes, slow_p)[-1]
+            if ef > es:
+                return "LONG"
+            if ef < es:
+                return "SHORT"
+            return "NONE"
+
+        if ct == "neural_momentum":
+            short_len = int(cond.get("short_len", 10))
+            long_len = int(cond.get("long_len", 25))
+            signal_len = int(cond.get("signal_len", 9))
+            w_cross = float(cond.get("w_cross", 12.0))
+            w_trend = float(cond.get("w_trend", 10.0))
+            w_accel = float(cond.get("w_accel", 4.0))
+            deadband = float(cond.get("deadband", 1.0))
+            use_mtf = bool(cond.get("use_mtf", True))
+            htf_tf = str(cond.get("htf_tf", "1D")).upper()
+            entry_mode = str(cond.get("entry_mode", "pullback_resume")).lower()
+
+            if len(bars) < max(long_len, 15) + 2:
+                return "NONE"
+
+            curr_scores = _compute_neural_score_series(
+                bars, short_len, long_len, signal_len, w_cross, w_trend, w_accel
+            )
+            if use_mtf:
+                ts_is_open = bool(self.config.request_historical_bars)
+                htf_curr = _resample_closed_htf_bars(
+                    bars, htf_tf=htf_tf, bar_period_ns=self._bar_period_ns_val, ts_is_open=ts_is_open
+                )
+                htf_prev = _resample_closed_htf_bars(
+                    bars[:-1], htf_tf=htf_tf, bar_period_ns=self._bar_period_ns_val, ts_is_open=ts_is_open
+                )
+                if len(htf_prev) < max(long_len, 15) + 1:
+                    return "NONE"
+                htf_scores_curr = _compute_neural_score_series(
+                    htf_curr, short_len, long_len, signal_len, w_cross, w_trend, w_accel
+                )
+                if len(htf_curr) == len(htf_prev) and htf_curr[-1][0] == htf_prev[-1][0]:
+                    htf_score_curr = htf_scores_curr[-1]
+                    htf_score_prev = htf_scores_curr[-1]
+                else:
+                    htf_score_curr = htf_scores_curr[-1]
+                    htf_score_prev = _compute_neural_score_series(
+                        htf_prev, short_len, long_len, signal_len, w_cross, w_trend, w_accel
+                    )[-1]
+                final_curr = 0.4 * curr_scores[-1] + 0.6 * htf_score_curr
+                final_prev = 0.4 * curr_scores[-2] + 0.6 * htf_score_prev
+            else:
+                final_curr = curr_scores[-1]
+                final_prev = curr_scores[-2]
+
+            raw_long = (final_curr > deadband) and (final_prev <= deadband)
+            raw_short = (final_curr < -deadband) and (final_prev >= -deadband)
+            if entry_mode == "pullback_resume":
+                pb_long = (curr_scores[-1] > deadband) and (curr_scores[-2] <= deadband) and (final_curr > 0.0)
+                pb_short = (curr_scores[-1] < -deadband) and (curr_scores[-2] >= -deadband) and (final_curr < 0.0)
+                trig_long = raw_long or pb_long
+                trig_short = raw_short or pb_short
+            else:
+                trig_long = raw_long
+                trig_short = raw_short
+
+            if trig_long:
+                return "LONG"
+            if trig_short:
+                return "SHORT"
+            return "NONE"
+
         return "NONE"
 
-    def _evaluate_signal(self, bars: list[tuple[float, float, float, float]]) -> int:
+    def _check_regime_flip_exit(self, bars: list[tuple[int, float, float, float, float]], pos_dir: int) -> bool:
+        for cond in self._conditions:
+            if cond.get("type") == "htf_ema_regime":
+                res = self._eval_condition(cond, bars)
+                if (pos_dir == 1 and res == "SHORT") or (pos_dir == -1 and res == "LONG"):
+                    return True
+        return False
+
+    def _evaluate_signal(self, bars: list[tuple[int, float, float, float, float]]) -> int:
         if not self._conditions:
             return 0
         dir_votes: list[int] = []
@@ -462,10 +691,10 @@ class PerpRuleTPSL(BasePodStrategy):
         high = float(bar.high)
         low = float(bar.low)
         close = float(bar.close)
-        self._history.append((o_px, high, low, close))
+        self._history.append((int(bar.ts_event), o_px, high, low, close))
 
         bars_list = list(self._history)
-        closes = [b[3] for b in bars_list]
+        closes = [b[-1] for b in bars_list]
         atr_val = _compute_wilder_atr(bars_list, self._atr_period) or (close * 0.015)
 
         if self.check_pod_daily_loss_limit(bar, close):
@@ -583,6 +812,13 @@ class PerpRuleTPSL(BasePodStrategy):
                     self.close_pod_position(close)
                     closed_all = True
                     action = "TIME_STOP"
+
+                # 5.5 Check Macro HTF Regime Flip Exit
+                if not closed_all and self._exit_on_regime_flip and self._check_regime_flip_exit(bars_list, pos_dir):
+                    self._last_fill_reason = "宏观趋势反转平仓"
+                    self.close_pod_position(close)
+                    closed_all = True
+                    action = "REGIME_FLIP_CLOSE"
 
                 # 6. Check Reverse Signal
                 if not closed_all and self._reverse_on_signal and len(bars_list) >= self._min_bars_needed:

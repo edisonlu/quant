@@ -12,7 +12,29 @@ function defaultCondParams(ctype) {
   if (ctype === "rsi") return { type: "rsi", period: 14, oversold: 30, overbought: 70 };
   if (ctype === "bollinger") return { type: "bollinger", period: 20, std_mult: 2.0, mode: "reversion" };
   if (ctype === "donchian") return { type: "donchian", period: 20 };
+  if (ctype === "htf_ema_regime") return { type: "htf_ema_regime", htf_tf: "1D", fast_period: 10, slow_period: 30 };
+  if (ctype === "neural_momentum") {
+    return {
+      type: "neural_momentum",
+      short_len: 10,
+      long_len: 25,
+      signal_len: 9,
+      w_cross: 12,
+      w_trend: 10,
+      w_accel: 4,
+      deadband: 1.0,
+      use_mtf: true,
+      htf_tf: "1D",
+      entry_mode: "pullback_resume",
+    };
+  }
   return { type: "er_filter", period: 14, threshold: 0.28, mode: "trend" };
+}
+
+function numVal(el, fallback) {
+  if (!el || el.value === "") return fallback;
+  const n = Number(el.value);
+  return Number.isFinite(n) ? n : fallback;
 }
 
 function renderConditionRows() {
@@ -59,6 +81,45 @@ function renderConditionRows() {
           <span class="muted" style="font-size:11.5px;">突破周期</span>
           <input type="number" class="sb-c-p1" min="5" max="200" value="${c.period ?? 20}" style="width:80px;" />
         `;
+      } else if (c.type === "htf_ema_regime") {
+        const htf = c.htf_tf || "1D";
+        paramsHtml = `
+          <span class="muted" style="font-size:11.5px;">高周期</span>
+          <select class="sb-c-htf">
+            <option value="1H" ${htf === "1H" ? "selected" : ""}>1H</option>
+            <option value="4H" ${htf === "4H" ? "selected" : ""}>4H</option>
+            <option value="1D" ${htf === "1D" ? "selected" : ""}>1D</option>
+          </select>
+          <span class="muted" style="font-size:11.5px;">快线</span>
+          <input type="number" class="sb-c-p1" min="2" max="100" value="${c.fast_period ?? 10}" style="width:68px;" />
+          <span class="muted" style="font-size:11.5px;">慢线</span>
+          <input type="number" class="sb-c-p2" min="5" max="300" value="${c.slow_period ?? 30}" style="width:68px;" />
+        `;
+      } else if (c.type === "neural_momentum") {
+        const htf = c.htf_tf || "1D";
+        const mode = c.entry_mode || "pullback_resume";
+        const useMtf = c.use_mtf !== false;
+        paramsHtml = `
+          <div class="nm-param-grid">
+            <label class="nm-mini-field"><span>快线 EMA</span><input type="number" class="sb-c-p1" min="2" max="100" value="${c.short_len ?? 10}" /></label>
+            <label class="nm-mini-field"><span>慢线 EMA</span><input type="number" class="sb-c-p2" min="5" max="300" value="${c.long_len ?? 25}" /></label>
+            <label class="nm-mini-field"><span>得分平滑</span><input type="number" class="sb-c-p3" min="2" max="100" value="${c.signal_len ?? 9}" /></label>
+            <label class="nm-mini-field"><span>死区阈值</span><input type="number" class="sb-c-p4" step="0.5" min="0" max="50" value="${c.deadband ?? 1.0}" /></label>
+            <label class="nm-mini-field"><span>跨界权重</span><input type="number" class="sb-c-w1" step="1" min="0" max="100" value="${c.w_cross ?? 12}" /></label>
+            <label class="nm-mini-field"><span>趋势权重</span><input type="number" class="sb-c-w2" step="1" min="0" max="100" value="${c.w_trend ?? 10}" /></label>
+            <label class="nm-mini-field"><span>加速权重</span><input type="number" class="sb-c-w3" step="1" min="0" max="100" value="${c.w_accel ?? 4}" /></label>
+            <label class="nm-mini-field nm-mini-wide"><span>入场模式</span><select class="sb-c-mode">
+              <option value="pullback_resume" ${mode === "pullback_resume" ? "selected" : ""}>顺势回调再入</option>
+              <option value="cross" ${mode === "cross" ? "selected" : ""}>过0轴交叉</option>
+            </select></label>
+            <label class="nm-mini-field"><span>MTF 周期</span><select class="sb-c-htf">
+              <option value="1H" ${htf === "1H" ? "selected" : ""}>1H</option>
+              <option value="4H" ${htf === "4H" ? "selected" : ""}>4H</option>
+              <option value="1D" ${htf === "1D" ? "selected" : ""}>1D</option>
+            </select></label>
+            <label class="check-item nm-mini-check"><input type="checkbox" class="sb-c-mtf" ${useMtf ? "checked" : ""} /> 启用 MTF</label>
+          </div>
+        `;
       } else {
         paramsHtml = `
           <span class="muted" style="font-size:11.5px;">周期</span>
@@ -76,6 +137,8 @@ function renderConditionRows() {
           <span class="badge" style="padding:2px 6px;">${idx === 0 ? "主条件" : "且 / AND"}</span>
           <select class="sb-c-type">
             <option value="ema_cross" ${c.type === "ema_cross" ? "selected" : ""}>双均线交叉 (EMA)</option>
+            <option value="neural_momentum" ${c.type === "neural_momentum" ? "selected" : ""}>神经动量评分 (MTF)</option>
+            <option value="htf_ema_regime" ${c.type === "htf_ema_regime" ? "selected" : ""}>高周期宏观均线过滤</option>
             <option value="price_ema" ${c.type === "price_ema" ? "selected" : ""}>均线趋势过滤 (收盘vsEMA)</option>
             <option value="rsi" ${c.type === "rsi" ? "selected" : ""}>RSI 超买超卖</option>
             <option value="bollinger" ${c.type === "bollinger" ? "selected" : ""}>布林带</option>
@@ -96,16 +159,39 @@ function syncConditionsFromDom() {
   const rows = Array.from(document.querySelectorAll("#sbCondList .rule-row"));
   state.sbConditions = rows.map((row) => {
     const type = row.querySelector(".sb-c-type").value;
-    const p1 = Number(row.querySelector(".sb-c-p1")?.value);
-    const p2 = Number(row.querySelector(".sb-c-p2")?.value);
-    const p3 = Number(row.querySelector(".sb-c-p3")?.value);
+    const p1 = numVal(row.querySelector(".sb-c-p1"), NaN);
+    const p2 = numVal(row.querySelector(".sb-c-p2"), NaN);
+    const p3 = numVal(row.querySelector(".sb-c-p3"), NaN);
     const mode = row.querySelector(".sb-c-mode")?.value;
-    if (type === "ema_cross") return { type, fast_period: p1 || 12, slow_period: p2 || 26 };
-    if (type === "price_ema") return { type, period: p1 || 200 };
-    if (type === "rsi") return { type, period: p1 || 14, oversold: p2 || 30, overbought: p3 || 70 };
-    if (type === "bollinger") return { type, period: p1 || 20, std_mult: p2 || 2.0, mode: mode || "reversion" };
-    if (type === "donchian") return { type, period: p1 || 20 };
-    return { type: "er_filter", period: p1 || 14, threshold: p2 || 0.28, mode: mode || "trend" };
+    if (type === "ema_cross") return { type, fast_period: Number.isFinite(p1) ? p1 : 12, slow_period: Number.isFinite(p2) ? p2 : 26 };
+    if (type === "price_ema") return { type, period: Number.isFinite(p1) ? p1 : 200 };
+    if (type === "rsi") return { type, period: Number.isFinite(p1) ? p1 : 14, oversold: Number.isFinite(p2) ? p2 : 30, overbought: Number.isFinite(p3) ? p3 : 70 };
+    if (type === "bollinger") return { type, period: Number.isFinite(p1) ? p1 : 20, std_mult: Number.isFinite(p2) ? p2 : 2.0, mode: mode || "reversion" };
+    if (type === "donchian") return { type, period: Number.isFinite(p1) ? p1 : 20 };
+    if (type === "htf_ema_regime") {
+      return {
+        type,
+        htf_tf: row.querySelector(".sb-c-htf")?.value || "1D",
+        fast_period: Number.isFinite(p1) ? p1 : 10,
+        slow_period: Number.isFinite(p2) ? p2 : 30,
+      };
+    }
+    if (type === "neural_momentum") {
+      return {
+        type,
+        short_len: Number.isFinite(p1) ? p1 : 10,
+        long_len: Number.isFinite(p2) ? p2 : 25,
+        signal_len: Number.isFinite(p3) ? p3 : 9,
+        deadband: numVal(row.querySelector(".sb-c-p4"), 1.0),
+        w_cross: numVal(row.querySelector(".sb-c-w1"), 12.0),
+        w_trend: numVal(row.querySelector(".sb-c-w2"), 10.0),
+        w_accel: numVal(row.querySelector(".sb-c-w3"), 4.0),
+        use_mtf: row.querySelector(".sb-c-mtf") ? Boolean(row.querySelector(".sb-c-mtf").checked) : true,
+        htf_tf: row.querySelector(".sb-c-htf")?.value || "1D",
+        entry_mode: mode || "pullback_resume",
+      };
+    }
+    return { type: "er_filter", period: Number.isFinite(p1) ? p1 : 14, threshold: Number.isFinite(p2) ? p2 : 0.28, mode: mode || "trend" };
   });
 }
 
@@ -209,6 +295,7 @@ function resetStrategyBuilder() {
   if ($("sbCooldown")) $("sbCooldown").value = "1";
   if ($("sbMaxHold")) $("sbMaxHold").value = "0";
   if ($("sbReverseSig")) $("sbReverseSig").checked = false;
+  if ($("sbExitRegimeFlip")) $("sbExitRegimeFlip").checked = false;
 
   if ($("sbGridDir")) $("sbGridDir").value = "ema_auto";
   if ($("sbGridStepMode")) $("sbGridStepMode").value = "atr";
@@ -267,6 +354,7 @@ function loadStrategyIntoBuilder(rec) {
     $("sbCooldown").value = d.cooldown_bars ?? 1;
     $("sbMaxHold").value = d.max_hold_bars ?? 0;
     $("sbReverseSig").checked = Boolean(d.reverse_on_signal);
+    if ($("sbExitRegimeFlip")) $("sbExitRegimeFlip").checked = Boolean(d.exit_on_regime_flip);
     state.sbConditions = (d.conditions && d.conditions.length) ? JSON.parse(JSON.stringify(d.conditions)) : [defaultCondParams("ema_cross")];
     state.sbTpTiers = (d.tp_tiers && d.tp_tiers.length) ? JSON.parse(JSON.stringify(d.tp_tiers)) : [{ target: 2.0, close_pct: 100 }];
     renderConditionRows();
@@ -310,6 +398,7 @@ function collectStrategyBuilderPayload() {
       trail_atr_mult: Number($("sbTrailMult").value),
       atr_period: Number($("sbAtrPeriod").value),
       reverse_on_signal: $("sbReverseSig").checked,
+      exit_on_regime_flip: Boolean($("sbExitRegimeFlip")?.checked),
       cooldown_bars: Number($("sbCooldown").value),
       max_hold_bars: Number($("sbMaxHold").value),
       sizing_mode: $("sbSizingMode").value,
@@ -537,6 +626,62 @@ if ($("sbTpTierList")) {
 });
 
 if ($("btnSbNew")) $("btnSbNew").addEventListener("click", resetStrategyBuilder);
+
+function applyWorkshopPreset(presetKey) {
+  resetStrategyBuilder();
+  const isV2d = presetKey === "v2d";
+  if ($("sbName")) $("sbName").value = isV2d ? "神经动量 V2d 进取" : "神经动量 V2c 稳健";
+  if ($("sbDesc")) {
+    $("sbDesc").value = isV2d
+      ? "4H 神经动量(MTF 1D) + 1D 宏观均线过滤 + 顺势回调再入 + 4×ATR 吊灯移动止损 (2% 风险)"
+      : "4H 神经动量(MTF 1D) + 1D 宏观均线过滤 + 过0轴交叉 + 3.5×ATR 吊灯移动止损 (1.5% 风险)";
+  }
+  if ($("sbTimeframe")) $("sbTimeframe").value = "4H";
+  if ($("sbDirection")) $("sbDirection").value = "both";
+  if ($("sbAtrPeriod")) $("sbAtrPeriod").value = "14";
+  state.sbConditions = [
+    {
+      type: "neural_momentum",
+      short_len: 10,
+      long_len: 25,
+      signal_len: 9,
+      w_cross: 12,
+      w_trend: 10,
+      w_accel: 4,
+      deadband: 1.0,
+      use_mtf: true,
+      htf_tf: "1D",
+      entry_mode: isV2d ? "pullback_resume" : "cross",
+    },
+    {
+      type: "htf_ema_regime",
+      htf_tf: "1D",
+      fast_period: 10,
+      slow_period: 30,
+    },
+  ];
+  if ($("sbSlMode")) $("sbSlMode").value = "atr";
+  if ($("sbSlValue")) $("sbSlValue").value = "2.5";
+  if ($("sbTpMode")) $("sbTpMode").value = "atr_trail";
+  if ($("sbTrailMult")) $("sbTrailMult").value = isV2d ? "4.0" : "3.5";
+  if ($("sbBreakevenTp1")) $("sbBreakevenTp1").checked = false;
+  if ($("sbTrailAfterTp1")) $("sbTrailAfterTp1").checked = false;
+  if ($("sbSizingMode")) $("sbSizingMode").value = "risk_pct";
+  if ($("sbRiskPct")) $("sbRiskPct").value = isV2d ? "0.02" : "0.015";
+  if ($("sbMaxLev")) $("sbMaxLev").value = isV2d ? "1.0" : "0.8";
+  if ($("sbCooldown")) $("sbCooldown").value = "0";
+  if ($("sbMaxHold")) $("sbMaxHold").value = "0";
+  if ($("sbReverseSig")) $("sbReverseSig").checked = false;
+  if ($("sbExitRegimeFlip")) $("sbExitRegimeFlip").checked = true;
+  renderConditionRows();
+  renderTpTierRows();
+  syncStrategyBuilderVisibility();
+  setSbBanner("ok", `已载入「${isV2d ? "神经动量 V2d 进取" : "神经动量 V2c 稳健"}」模板，可直接试跑回测或保存。`);
+  if (typeof showToast === "function") showToast(`已载入「${isV2d ? "神经动量 V2d 进取" : "神经动量 V2c 稳健"}」模板`, "info");
+}
+
+if ($("btnSbPresetV2d")) $("btnSbPresetV2d").addEventListener("click", () => applyWorkshopPreset("v2d"));
+if ($("btnSbPresetV2c")) $("btnSbPresetV2c").addEventListener("click", () => applyWorkshopPreset("v2c"));
 if ($("btnRefreshCustomStrats")) {
   $("btnRefreshCustomStrats").addEventListener("click", () => {
     loadCustomStrategies().catch((err) => setSbBanner("err", err.message));
@@ -635,8 +780,10 @@ if ($("btnSbSave")) {
         syncStrategyBuilderVisibility();
       }
       setSbBanner("ok", `策略「${payload.name}」已保存！现在可在「独立仓管理」中选用它开仓。`);
+      if (typeof showToast === "function") showToast(`策略「${payload.name}」已保存`, "ok");
     } catch (err) {
       setSbBanner("err", `保存失败: ${err.message}`);
+      if (typeof showToast === "function") showToast(`保存失败: ${err.message}`, "err");
     } finally {
       btn.disabled = Boolean(state.sbEditingLocked);
     }
@@ -676,8 +823,10 @@ if ($("btnSbBacktest")) {
       const dlCnt = (res.downloaded_files && res.downloaded_files.length) || 0;
       const dlHint = dlCnt > 0 ? `（已自动下载 ${dlCnt} 份行情数据）` : "";
       setSbBanner("ok", `回测完成${dlHint} · ${res.summary || ""}`);
+      if (typeof showToast === "function") showToast("策略回测预览完成", "ok");
     } catch (err) {
       setSbBanner("err", `试跑失败: ${err.message}`);
+      if (typeof showToast === "function") showToast(`试跑失败: ${err.message}`, "err");
     } finally {
       btn.disabled = false;
       btn.textContent = "试跑历史回测";

@@ -17,8 +17,17 @@ from fills_db import DEFAULT_FILLS_DB_PATH
 from pods_store import VALID_TIMEFRAMES
 
 _TF_ALIASES = {"5MIN": "5M", "15MIN": "15M"}
+_VALID_HTF_TFS = ("1H", "4H", "1D")
 VALID_ENGINE_TYPES = ("custom_tpsl", "custom_grid")
-_DIRECTIONAL_CONDS = ("ema_cross", "price_ema", "rsi", "bollinger", "donchian")
+_DIRECTIONAL_CONDS = (
+    "ema_cross",
+    "price_ema",
+    "rsi",
+    "bollinger",
+    "donchian",
+    "htf_ema_regime",
+    "neural_momentum",
+)
 _ALL_COND_TYPES = _DIRECTIONAL_CONDS + ("er_filter",)
 
 
@@ -87,6 +96,74 @@ def _normalize_tpsl_condition(raw: dict[str, Any]) -> dict[str, Any]:
         if not (5 <= period <= 200):
             raise ValueError("唐奇安突破周期需在 5~200 之间")
         return {"type": "donchian", "period": period}
+
+    if ctype == "htf_ema_regime":
+        htf_tf = normalize_strategy_timeframe(str(raw.get("htf_tf", "1D")))
+        if htf_tf not in _VALID_HTF_TFS:
+            raise ValueError(f"高周期宏观趋势过滤仅支持 {', '.join(_VALID_HTF_TFS)}")
+        fast_period = int(raw.get("fast_period", 10))
+        slow_period = int(raw.get("slow_period", 30))
+        if not (2 <= fast_period <= 100):
+            raise ValueError("高周期均线快线周期需在 2~100 之间")
+        if not (5 <= slow_period <= 300):
+            raise ValueError("高周期均线慢线周期需在 5~300 之间")
+        if fast_period >= slow_period:
+            raise ValueError("高周期均线快线周期必须严格小于慢线周期")
+        return {
+            "type": "htf_ema_regime",
+            "htf_tf": htf_tf,
+            "fast_period": fast_period,
+            "slow_period": slow_period,
+        }
+
+    if ctype == "neural_momentum":
+        short_len = int(raw.get("short_len", 10))
+        long_len = int(raw.get("long_len", 25))
+        signal_len = int(raw.get("signal_len", 9))
+        if not (2 <= short_len <= 100):
+            raise ValueError("神经动量快线周期需在 2~100 之间")
+        if not (5 <= long_len <= 300):
+            raise ValueError("神经动量慢线周期需在 5~300 之间")
+        if short_len >= long_len:
+            raise ValueError("神经动量快线周期必须严格小于慢线周期")
+        if not (2 <= signal_len <= 100):
+            raise ValueError("神经动量平滑周期需在 2~100 之间")
+
+        w_cross = float(raw.get("w_cross", 12.0))
+        w_trend = float(raw.get("w_trend", 10.0))
+        w_accel = float(raw.get("w_accel", 4.0))
+        for label, w_val in (("跨界权重", w_cross), ("趋势权重", w_trend), ("加速权重", w_accel)):
+            if not (0.0 <= w_val <= 100.0):
+                raise ValueError(f"神经动量{label}需在 0~100 之间")
+        if (w_cross + w_trend + w_accel) <= 0.0:
+            raise ValueError("神经动量至少需要一个权重大于 0")
+
+        deadband = float(raw.get("deadband", 1.0))
+        if not (0.0 <= deadband <= 50.0):
+            raise ValueError("神经动量死区阈值需在 0~50 之间")
+
+        use_mtf = bool(raw.get("use_mtf", True))
+        htf_tf = normalize_strategy_timeframe(str(raw.get("htf_tf", "1D")))
+        if htf_tf not in _VALID_HTF_TFS:
+            raise ValueError(f"神经动量高周期仅支持 {', '.join(_VALID_HTF_TFS)}")
+
+        entry_mode = str(raw.get("entry_mode", "pullback_resume")).strip().lower()
+        if entry_mode not in ("cross", "pullback_resume"):
+            raise ValueError("神经动量入场模式必须为 cross 或 pullback_resume")
+
+        return {
+            "type": "neural_momentum",
+            "short_len": short_len,
+            "long_len": long_len,
+            "signal_len": signal_len,
+            "w_cross": round(w_cross, 3),
+            "w_trend": round(w_trend, 3),
+            "w_accel": round(w_accel, 3),
+            "deadband": round(deadband, 3),
+            "use_mtf": use_mtf,
+            "htf_tf": htf_tf,
+            "entry_mode": entry_mode,
+        }
 
     # er_filter
     period = int(raw.get("period", 14))
@@ -173,6 +250,7 @@ def normalize_definition(engine_type: str, raw: dict[str, Any]) -> dict[str, Any
             raise ValueError("ATR 周期需在 5~100 之间")
 
         reverse_on_signal = bool(raw.get("reverse_on_signal", False))
+        exit_on_regime_flip = bool(raw.get("exit_on_regime_flip", False))
         cooldown_bars = int(raw.get("cooldown_bars", 1))
         if not (0 <= cooldown_bars <= 100):
             raise ValueError("冷却 K 线数需在 0~100 之间")
@@ -205,6 +283,7 @@ def normalize_definition(engine_type: str, raw: dict[str, Any]) -> dict[str, Any
             "trail_atr_mult": round(trail_atr_mult, 3),
             "atr_period": atr_period,
             "reverse_on_signal": reverse_on_signal,
+            "exit_on_regime_flip": exit_on_regime_flip,
             "cooldown_bars": cooldown_bars,
             "max_hold_bars": max_hold_bars,
             "sizing_mode": sizing_mode,
@@ -317,6 +396,16 @@ def summarize_definition(engine_type: str, definition: dict[str, Any]) -> str:
             cond_parts.append(f"布林({c.get('period')},{c.get('std_mult')}σ){m_txt}")
         elif ct == "donchian":
             cond_parts.append(f"唐奇安({c.get('period')})")
+        elif ct == "htf_ema_regime":
+            cond_parts.append(
+                f"高周期{c.get('htf_tf', '1D')} EMA({c.get('fast_period')}/{c.get('slow_period')})宏观过滤"
+            )
+        elif ct == "neural_momentum":
+            mode_txt = "回调再入" if c.get("entry_mode") == "pullback_resume" else "过0轴"
+            mtf_txt = f"+{c.get('htf_tf', '1D')}MTF" if c.get("use_mtf", True) else ""
+            cond_parts.append(
+                f"神经动量({c.get('short_len')}/{c.get('long_len')}/{c.get('signal_len')}, {mode_txt}{mtf_txt})"
+            )
         elif ct == "er_filter":
             m_txt = "趋势" if c.get("mode") == "trend" else "震荡"
             cond_parts.append(f"ER({c.get('period')}) {m_txt}≥{c.get('threshold')}" if c.get("mode") == "trend" else f"ER({c.get('period')})≤{c.get('threshold')}")
@@ -343,7 +432,10 @@ def summarize_definition(engine_type: str, definition: dict[str, Any]) -> str:
         if definition.get("breakeven_after_tp1") and len(tiers) > 1:
             tp_txt += "(TP1移保本)"
 
-    return f"{d_txt} · {cond_txt} · {sl_txt} · {tp_txt}"
+    summary = f"{d_txt} · {cond_txt} · {sl_txt} · {tp_txt}"
+    if definition.get("exit_on_regime_flip"):
+        summary += " · 宏观反转平仓"
+    return summary
 
 
 @dataclass

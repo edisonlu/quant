@@ -11,8 +11,7 @@ function startPollingLoop() {
         if (state.deskTickCount % 2 === 0) {
           await refreshDeskFills();
         }
-        const drawer = $("rawLogDrawer");
-        if (st && st.running && drawer && drawer.open) {
+        if (state.deskTab === "logs" && st && st.running) {
           await refreshLogs();
         }
       }
@@ -33,6 +32,9 @@ async function startWorkbench() {
   renderPortfolioView();
   renderSensitivityView();
   renderCompareView();
+  const initialRoute = parseRouteFromHash();
+  switchDeskTab(state.deskTab);
+  switchView(initialRoute.view, { researchTab: initialRoute.researchTab });
   state.workbenchStarted = true;
   startPollingLoop();
 
@@ -75,12 +77,9 @@ async function completeAuthEntry(user) {
       refreshDeskOverview(),
       refreshDeskFills(),
     ]);
-    if (state.activeView === "strategies") {
-      await loadCustomStrategies().catch(() => {});
-    }
-    if (user && user.role === "admin" && state.activeView === "settings") {
-      await loadAdminUsers().catch(() => {});
-    }
+    const r = parseRouteFromHash();
+    switchDeskTab(state.deskTab);
+    switchView(r.view, { researchTab: r.researchTab });
     startPollingLoop();
   }
 }

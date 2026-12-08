@@ -4,9 +4,51 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Quant Lab · OKX 量化交易工作台</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230F172A'/%3E%3Cpath d='M12 44 L26 30 L36 37 L52 18' fill='none' stroke='%2310B981' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='52' cy='18' r='5' fill='%233B82F6'/%3E%3C/svg%3E" />
-  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=3" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23111317'/%3E%3Cpath d='M12 44 L26 30 L36 37 L52 18' fill='none' stroke='%2322C58B' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='52' cy='18' r='5' fill='%234F8BFF'/%3E%3C/svg%3E" />
+  <script>
+    (function () {
+      var d = document.documentElement;
+      try {
+        var pref = localStorage.getItem("quant_lab_theme") || "system";
+        var sysDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+        var eff = (pref === "light" || pref === "dark") ? pref : (sysDark ? "dark" : "light");
+        d.dataset.theme = eff;
+        d.style.colorScheme = eff;
+      } catch (e) {
+        d.dataset.theme = "dark";
+      }
+      try {
+        if (localStorage.getItem("quant_lab_sidebar_collapsed") === "1") {
+          d.dataset.sidebar = "collapsed";
+        }
+      } catch (e) {}
+      try {
+        var rawHash = (window.location.hash || "").replace(/^#\/?/, "").trim().toLowerCase();
+        if (!rawHash) rawHash = (sessionStorage.getItem("quant_lab_last_view") || "demo").replace(/^\/?/, "").toLowerCase();
+        var seg = rawHash.split("/")[0];
+        var map = {
+          demo: "demo", desk: "demo",
+          pods: "pods",
+          strategies: "strategies",
+          research: "research", portfolio: "research", sensitivity: "research", compare: "research",
+          settings: "settings"
+        };
+        d.dataset.bootView = map[seg] || "demo";
+      } catch (e) {
+        d.dataset.bootView = "demo";
+      }
+    })();
+  </script>
+  <style>
+    html:not(.app-hydrated) .view { display: none !important; }
+    html:not(.app-hydrated)[data-boot-view="demo"] #view-demo,
+    html:not(.app-hydrated)[data-boot-view="pods"] #view-pods,
+    html:not(.app-hydrated)[data-boot-view="strategies"] #view-strategies,
+    html:not(.app-hydrated)[data-boot-view="research"] #view-research,
+    html:not(.app-hydrated)[data-boot-view="settings"] #view-settings { display: block !important; }
+  </style>
+  <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
+  <link rel="stylesheet" href="/static/css/app.css?v=6" />
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -59,20 +101,50 @@
     <aside class="sidebar" id="sidebar">
       <div class="brand">
         <div class="brand-row">
-          <div class="brand-title">Quant Lab</div>
+          <div class="brand-lockup">
+            <span class="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 17l5-5 4 3 8-9" />
+                <circle cx="20" cy="6" r="1.5" fill="currentColor" stroke="none" />
+              </svg>
+            </span>
+            <span class="brand-title">Quant Lab</span>
+          </div>
+          <button class="sidebar-collapse-btn" id="btnSidebarCollapse" type="button" title="收起/展开侧栏" aria-label="收起或展开侧栏">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <path d="M9 3v18" />
+              <path d="m16 15-3-3 3-3" />
+            </svg>
+          </button>
           <button class="icon-btn" id="btnMenuClose" type="button" aria-label="关闭菜单">✕</button>
         </div>
-        <div class="brand-sub">NautilusTrader 1.231 · OKX</div>
       </div>
-      <nav class="nav-list">
-        <button class="nav-btn active" data-view="demo">模拟盘控制台</button>
-        <button class="nav-btn" data-view="pods">独立仓管理 (Multi-Pod)</button>
-        <button class="nav-btn" data-view="strategies">策略工坊 (新增策略)</button>
-        <button class="nav-btn" data-view="portfolio">多币种组合回测</button>
-        <button class="nav-btn" data-view="sensitivity">参数敏感性检验</button>
-        <button class="nav-btn" data-view="compare">策略 A vs B 对比</button>
-        <button class="nav-btn" data-view="settings">系统与密钥设置</button>
+
+      <nav class="nav-list" aria-label="主导航">
+        <div class="nav-group-label">执行</div>
+        <button class="nav-btn active" data-view="demo" title="交易总台">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+          <span class="nav-label">交易总台</span>
+        </button>
+
+        <div class="nav-group-label">策略与仓位</div>
+        <button class="nav-btn" data-view="pods" title="独立仓管理">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L3 7l9 5 9-5-9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg>
+          <span class="nav-label">独立仓管理</span>
+        </button>
+        <button class="nav-btn" data-view="strategies" title="策略工坊">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="7.5 4.21 12 6.81 16.5 4.21"/><polyline points="7.5 19.79 7.5 14.6 3 12"/><polyline points="21 12 16.5 14.6 16.5 19.79"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+          <span class="nav-label">策略工坊</span>
+        </button>
+
+        <div class="nav-group-label">研究</div>
+        <button class="nav-btn" data-view="research" title="历史研究归档">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 15 4-4 4 3 5-6"/></svg>
+          <span class="nav-label">历史研究归档</span>
+        </button>
       </nav>
+
       <div class="drawer-mobile-meta">
         <div>
           <label style="display:block; margin-bottom:6px;">界面主题</label>
@@ -82,85 +154,95 @@
             <button class="seg-btn" type="button" data-theme-pref="dark">暗色</button>
           </div>
         </div>
-        <span class="badge badge-demo" style="justify-content:center;">OKX 模拟盘模式 (DEMO)</span>
+        <span class="badge badge-demo" style="justify-content:center;">OKX 模拟盘</span>
       </div>
+
       <div class="sidebar-foot">
-        <div id="sidebarUserBox" style="display:none; margin-bottom:6px;">
-          <span>账号 </span><strong id="sidebarUserLabel">-</strong>
-          <span class="user-pill" id="sidebarRoleBadge" style="margin-left:4px;">用户</span>
+        <button class="nav-btn" data-view="settings" title="系统设置">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span class="nav-label">系统设置</span>
+        </button>
+        <div class="sidebar-user-row" id="sidebarUserBox" style="display:none;">
+          <span class="user-avatar" id="sidebarUserAvatar">Q</span>
+          <div class="sidebar-user-meta">
+            <strong id="sidebarUserLabel">-</strong>
+            <span class="user-pill" id="sidebarRoleBadge">用户</span>
+          </div>
+          <button class="btn-icon-ghost" id="btnLogout" type="button" title="退出登录" aria-label="退出登录">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          </button>
         </div>
-        <div>多用户隔离 · 密钥与独立仓按账号生效</div>
-        <div style="margin-top:4px;">服务地址 <span class="tabular" id="sidebarHostLabel">127.0.0.1:8001</span></div>
-        <button class="btn btn-sm auth-logout-btn" id="btnLogout" type="button">退出登录</button>
       </div>
     </aside>
 
     <header class="topbar">
       <div class="topbar-left">
         <button class="icon-btn" id="btnMenuToggle" type="button" aria-label="打开导航菜单">☰</button>
-        <div class="topbar-title" id="topbarTitle">模拟盘控制台</div>
+        <div class="topbar-title" id="topbarTitle">交易总台</div>
+        <span class="badge badge-demo desktop-only-badge">OKX 模拟盘</span>
       </div>
       <div class="topbar-badges">
-        <div class="seg-group desktop-only-badge" id="themeSeg" title="切换界面主题">
-          <button class="seg-btn active" data-theme-pref="system" style="padding:4px 9px; font-size:11.5px;">跟随系统</button>
-          <button class="seg-btn" data-theme-pref="light" style="padding:4px 9px; font-size:11.5px;">亮色</button>
-          <button class="seg-btn" data-theme-pref="dark" style="padding:4px 9px; font-size:11.5px;">暗色</button>
-        </div>
-        <span class="badge badge-demo desktop-only-badge">OKX 模拟盘模式 (DEMO)</span>
-        <span class="badge" id="credBadge" style="cursor:pointer;" title="点击前往系统与密钥设置">密钥未配置</span>
+        <span class="badge" id="credBadge" style="cursor:pointer;" title="点击前往系统设置">密钥未配置</span>
         <span class="badge" id="nodeBadge">
           <span class="dot" id="nodeDot"></span>
           <span id="nodeStateText">未启动</span>
         </span>
+        <button class="theme-cycle-btn" id="themeToggleBtn" type="button" title="切换主题（当前：跟随系统）" aria-label="切换界面主题">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+        </button>
       </div>
     </header>
 
     <main class="main">
       <!-- View 1: Trading Desk -->
       <section class="view active" id="view-demo">
-        <div class="desk-cmdbar">
-          <div class="desk-cmd-left">
-            <div class="countdown-pill">
-              <span>下次收线判定</span>
-              <b id="deskCountdown">--:--:--</b>
+        <div class="desk-hero-bar">
+          <div class="desk-hero-kpis">
+            <div class="hero-kpi-cell">
+              <div class="kpi-label">独立仓总权益</div>
+              <div class="kpi-val" id="deskKpiEquity">--</div>
+              <div class="muted tabular hero-kpi-sub" id="deskKpiInitial">原始本金 --</div>
+            </div>
+            <div class="hero-kpi-cell">
+              <div class="kpi-label">累计净盈亏</div>
+              <div class="kpi-val" id="deskKpiPnl">--</div>
+              <div class="muted tabular hero-kpi-sub" id="deskKpiUnrealized">当前浮盈 --</div>
+            </div>
+            <div class="hero-kpi-cell">
+              <div class="kpi-label">活跃持仓 / 运行仓位</div>
+              <div class="kpi-val" id="deskKpiPos">0 / 0</div>
+              <div class="muted hero-kpi-sub">逐仓隔离进程</div>
+            </div>
+            <div class="hero-kpi-cell">
+              <div class="kpi-label">OKX 模拟盘可用</div>
+              <div class="kpi-val" id="deskKpiOkxUsdt">--</div>
+              <div class="muted hero-kpi-sub">按独立本金下单</div>
             </div>
           </div>
-          <div class="btn-row desk-cmd-actions" style="margin-top:0;">
-            <button class="btn" id="btnCheckDemo">连通性预检</button>
-            <button class="btn btn-profit" id="btnStartDemo">全部启动</button>
-            <button class="btn btn-danger" id="btnStopDemo" disabled>全部停止</button>
+          <div class="desk-hero-actions">
+            <div class="countdown-pill">
+              <span>下次收线</span>
+              <b id="deskCountdown">--:--:--</b>
+            </div>
+            <div class="btn-row desk-cmd-actions" style="margin-top:0;">
+              <button class="btn btn-sm" id="btnCheckDemo">连通性预检</button>
+              <button class="btn btn-profit btn-sm" id="btnStartDemo">全部启动</button>
+              <button class="btn btn-danger btn-sm" id="btnStopDemo" disabled>全部停止</button>
+            </div>
           </div>
         </div>
 
         <div class="status-banner" id="demoActionBanner" style="margin-bottom: 12px;"></div>
 
-        <div class="kpi-strip">
-          <div class="kpi-card">
-            <div class="kpi-label">独立仓总权益</div>
-            <div class="kpi-val" id="deskKpiEquity">--</div>
-            <div class="muted tabular" style="font-size:11.5px; margin-top:2px;" id="deskKpiInitial">原始本金 --</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">累计净盈亏</div>
-            <div class="kpi-val" id="deskKpiPnl">--</div>
-            <div class="muted tabular" style="font-size:11.5px; margin-top:2px;" id="deskKpiUnrealized">当前浮盈 --</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">活跃持仓 / 运行仓位</div>
-            <div class="kpi-val" id="deskKpiPos">0 / 0</div>
-            <div class="muted" style="font-size:11.5px; margin-top:2px;">各仓独立进程与逐仓隔离</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">OKX 模拟盘可用 USDT</div>
-            <div class="kpi-val" id="deskKpiOkxUsdt">--</div>
-            <div class="muted" style="font-size:11.5px; margin-top:2px;">策略仅按独立仓本金下单</div>
-          </div>
-        </div>
+        <details class="raw-drawer" id="demoPodsWarn" style="display:none; margin-bottom:12px;">
+          <summary id="demoPodsWarnSummary" style="color:var(--warn);">运行提示（点击展开说明）</summary>
+          <div id="demoPodsWarnBody" style="padding:10px 14px; font-size:12.5px; line-height:1.6; color:var(--warn);"></div>
+        </details>
 
         <div class="panel">
           <div class="panel-header">
-            <span class="panel-title">独立仓实时持仓与执行台（Pod Blotter）</span>
-            <span class="muted" style="font-size:12px;" id="deskLastSync">每 3 秒自动刷新行情与账本</span>
+            <span class="panel-title">实时持仓与执行台</span>
+            <span class="muted tabular" style="font-size:12px;" id="deskLastSync">每 3 秒自动刷新</span>
           </div>
           <div class="table-wrap" id="deskPositionsTableWrap">
             <table>
@@ -175,7 +257,7 @@
                   <th>本仓权益 (收益率)</th>
                   <th>最近收线判定</th>
                   <th>成交 / 胜率</th>
-                  <th>状态 / 独立控制</th>
+                  <th>状态 / 控制</th>
                 </tr>
               </thead>
               <tbody id="deskPositionsBody">
@@ -188,101 +270,114 @@
           </div>
         </div>
 
-        <div class="panel" id="deskFillsPanel" style="margin-top:16px;">
-          <div class="panel-header">
-            <span class="panel-title">成交明细（Trade Blotter）</span>
-            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-              <button class="btn btn-sm" id="btnBackfillFills" title="从控制台历史日志回填尚未入库的成交记录">同步历史</button>
-              <button class="btn btn-sm" id="btnRefreshFills">刷新</button>
-            </div>
+        <div class="panel desk-tabs-panel" style="margin-top:14px;">
+          <div class="tab-bar" role="tablist" aria-label="交易台辅助面板">
+            <button class="tab-btn active" type="button" data-desk-tab="fills">成交明细</button>
+            <button class="tab-btn" type="button" data-desk-tab="events">信号事件时间线</button>
+            <button class="tab-btn" type="button" data-desk-tab="tickers">24H 行情水位</button>
+            <button class="tab-btn" type="button" data-desk-tab="logs">原始引擎日志</button>
           </div>
-          <div class="fill-filter-bar">
-            <div class="filter-pills" id="fillsPodTabs">
-              <button class="filter-pill active" data-fill-pod="">全部仓</button>
-            </div>
-            <div class="filter-pills" id="fillsCatTabs">
-              <button class="filter-pill active" data-fill-cat="all">全部动作</button>
-              <button class="filter-pill" data-fill-cat="close">平仓与止盈</button>
-              <button class="filter-pill" data-fill-cat="open">开仓与加仓</button>
-            </div>
-          </div>
-          <div class="fill-kpi-strip" id="fillsSummaryStrip">
-            <span class="muted">正在加载成交统计...</span>
-          </div>
-          <div class="table-wrap" id="deskFillsTableWrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>时间 (北京时间)</th>
-                  <th>独立仓</th>
-                  <th>动作 / 原因</th>
-                  <th class="num">成交价 × 数量 (成交额)</th>
-                  <th class="num">单笔净盈亏</th>
-                  <th class="num">手续费</th>
-                  <th class="num">持仓变化</th>
-                  <th class="num">成交后权益</th>
-                </tr>
-              </thead>
-              <tbody id="deskFillsBody">
-                <tr><td colspan="8" class="muted" style="text-align:center; padding:18px;">正在加载成交明细...</td></tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="fill-mobile-cards" id="deskFillsMobile">
-            <div class="muted" style="text-align:center; padding:14px;">正在加载成交明细...</div>
-          </div>
-          <div id="fillsLoadMoreWrap" style="display:none; padding:10px 14px; text-align:center; border-top:1px solid var(--border);">
-            <button class="btn btn-sm" id="btnLoadMoreFills">加载更多历史成交</button>
-          </div>
-        </div>
 
-        <div class="desk-split">
-          <div class="panel">
-            <div class="panel-header">
-              <span class="panel-title">关键交易事件与信号时间线</span>
-              <span class="muted" style="font-size:12px;">已自动过滤心跳杂讯</span>
+          <div class="sub-pane active" id="desk-pane-fills">
+            <div id="deskFillsPanel">
+              <div class="panel-header" style="margin-bottom:8px;">
+                <span class="muted" style="font-size:12px;">最近成交与净盈亏账本</span>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <button class="btn btn-sm" id="btnBackfillFills" title="从控制台历史日志回填尚未入库的成交记录">同步历史</button>
+                  <button class="btn btn-sm" id="btnRefreshFills">刷新</button>
+                </div>
+              </div>
+              <div class="fill-filter-bar">
+                <div class="filter-pills" id="fillsPodTabs">
+                  <button class="filter-pill active" data-fill-pod="">全部仓</button>
+                </div>
+                <div class="filter-pills" id="fillsCatTabs">
+                  <button class="filter-pill active" data-fill-cat="all">全部动作</button>
+                  <button class="filter-pill" data-fill-cat="close">平仓与止盈</button>
+                  <button class="filter-pill" data-fill-cat="open">开仓与加仓</button>
+                </div>
+              </div>
+              <div class="fill-kpi-strip" id="fillsSummaryStrip">
+                <span class="muted">正在加载成交统计...</span>
+              </div>
+              <div class="table-wrap" id="deskFillsTableWrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>时间 (北京时间)</th>
+                      <th>独立仓</th>
+                      <th>动作 / 原因</th>
+                      <th class="num">成交价 × 数量 (成交额)</th>
+                      <th class="num">单笔净盈亏</th>
+                      <th class="num">手续费</th>
+                      <th class="num">持仓变化</th>
+                      <th class="num">成交后权益</th>
+                    </tr>
+                  </thead>
+                  <tbody id="deskFillsBody">
+                    <tr><td colspan="8" class="muted" style="text-align:center; padding:18px;">正在加载成交明细...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="fill-mobile-cards" id="deskFillsMobile">
+                <div class="muted" style="text-align:center; padding:14px;">正在加载成交明细...</div>
+              </div>
+              <div id="fillsLoadMoreWrap" style="display:none; padding:10px 14px; text-align:center; border-top:1px solid var(--border);">
+                <button class="btn btn-sm" id="btnLoadMoreFills">加载更多历史成交</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="sub-pane" id="desk-pane-events">
+            <div class="panel-header" style="margin-bottom:8px;">
+              <span class="muted" style="font-size:12px;">已自动过滤心跳杂讯 · 实时显示预热、收线判定与成交</span>
             </div>
             <div class="event-list" id="deskEventsList">
               <div class="muted" style="padding:12px 4px;">暂无关键事件，启动独立仓模拟盘后将实时显示预热、K线收线判定与成交记录。</div>
             </div>
           </div>
 
-          <div class="panel">
-            <div class="panel-header">
-              <span class="panel-title">监控标的实时水位（24H 区间）</span>
-              <span class="muted" style="font-size:12px;">OKX 永续合约</span>
+          <div class="sub-pane" id="desk-pane-tickers">
+            <div class="panel-header" style="margin-bottom:8px;">
+              <span class="muted" style="font-size:12px;">OKX 永续合约实时 24H 价格区间</span>
             </div>
             <div class="ticker-stack" id="deskTickersBox">
               <div class="muted" style="padding:12px 4px;">正在获取实时行情...</div>
             </div>
           </div>
-        </div>
 
-        <details class="raw-drawer" id="demoPodsWarn" style="display:none; margin-top:12px;">
-          <summary id="demoPodsWarnSummary" style="color:var(--warn);">运行提示（点击展开说明）</summary>
-          <div id="demoPodsWarnBody" style="padding:10px 14px; font-size:12.5px; line-height:1.6; color:var(--warn);"></div>
-        </details>
-
-        <details class="raw-drawer" id="rawLogDrawer">
-          <summary>原始引擎日志与预检输出（调试用，默认收起）</summary>
-          <div class="raw-log-controls">
-            <div class="raw-log-select-wrap">
-              <label for="logPodSelect" style="margin:0; white-space:nowrap;">查看仓位日志:</label>
-              <select id="logPodSelect" class="log-pod-select">
-                <option value="">全部仓位</option>
-              </select>
-            </div>
-            <div style="display:flex; gap:8px;">
-              <button class="btn" id="btnRefreshLogs" style="padding:4px 10px; font-size:12px;">刷新日志</button>
-              <button class="btn" id="btnClearLogBox" style="padding:4px 10px; font-size:12px;">清空视图</button>
-            </div>
+          <div class="sub-pane" id="desk-pane-logs">
+            <details class="raw-drawer" id="rawLogDrawer" open style="border:none; background:transparent;">
+              <summary style="display:none;">原始引擎日志与预检输出</summary>
+              <div class="raw-log-controls" style="border-top:none; padding:0 0 10px;">
+                <div class="raw-log-select-wrap">
+                  <label for="logPodSelect" style="margin:0; white-space:nowrap;">查看仓位日志:</label>
+                  <select id="logPodSelect" class="log-pod-select">
+                    <option value="">全部仓位</option>
+                  </select>
+                </div>
+                <div style="display:flex; gap:8px;">
+                  <button class="btn btn-sm" id="btnRefreshLogs">刷新日志</button>
+                  <button class="btn btn-sm" id="btnClearLogBox">清空视图</button>
+                </div>
+              </div>
+              <div class="terminal" id="logTerminal">等待操作...</div>
+            </details>
           </div>
-          <div class="terminal" id="logTerminal">等待操作...</div>
-        </details>
+        </div>
       </section>
 
-      <!-- View 2: Multi-coin Portfolio Backtest -->
-      <section class="view" id="view-portfolio">
+      <!-- View 2: Research Archive (Consolidated Portfolio / Sensitivity / Compare) -->
+      <section class="view" id="view-research">
+        <div class="panel research-nav-panel" style="margin-bottom:14px; padding:0 16px;">
+          <div class="tab-bar" role="tablist" aria-label="历史研究归档模块" style="border-bottom:none;">
+            <button class="tab-btn active" type="button" data-research-tab="portfolio">多币种组合回测</button>
+            <button class="tab-btn" type="button" data-research-tab="sensitivity">参数敏感性检验</button>
+            <button class="tab-btn" type="button" data-research-tab="compare">策略 A vs B 对比</button>
+          </div>
+        </div>
+
+        <div class="sub-pane active" id="research-pane-portfolio">
         <div class="toolbar">
           <div class="field toolbar-wide">
             <label>历史样本周期</label>
@@ -401,10 +496,9 @@
             </div>
           </div>
         </div>
-      </section>
+        </div>
 
-      <!-- View 3: Parameter Sensitivity -->
-      <section class="view" id="view-sensitivity">
+        <div class="sub-pane" id="research-pane-sensitivity">
         <div class="kpi-strip" id="sensKpiStrip"></div>
 
         <div class="panel" style="margin-bottom: 16px;">
@@ -446,10 +540,9 @@
             </table>
           </div>
         </div>
-      </section>
+        </div>
 
-      <!-- View 4: Strategy A vs B -->
-      <section class="view" id="view-compare">
+        <div class="sub-pane" id="research-pane-compare">
         <div class="panel" style="margin-bottom: 16px;">
           <div class="panel-header">
             <span class="panel-title">策略 A（永续趋势）vs 策略 B（期现 / 跨所资金费率套利）全量对比</span>
@@ -488,6 +581,7 @@
             <div>• <strong>策略 B1（单所期现套利）</strong>：回撤极低（<span class="tabular">-0.07% ~ -0.24%</span>），但 1,000U 在 2024 仅赚 <span class="tabular">+56U</span>、2026 熊市仅 <span class="tabular">+10.12U</span>，小资金绝对收益偏低。</div>
             <div>• <strong>策略 B2（币安↔OKX 跨所费率差）</strong>：2026 重叠期双所 BTC 费率 3 期均值最大仅 <span class="tabular">0.00715%</span>，远低于 4 条腿 Maker <span class="tabular">0.08%</span> / Taker <span class="tabular">0.24%</span> 往返成本，因此实测 0 开仓。</div>
           </div>
+        </div>
         </div>
       </section>
       <!-- View 5: Multi-Pod Isolated Portfolio -->
@@ -622,7 +716,11 @@
           <div class="panel" id="stratBuilderPanel">
             <div class="panel-header">
               <span class="panel-title" id="sbHeaderTitle">新建自定义策略</span>
-              <button class="btn btn-sm" id="btnSbNew" type="button">清空新建</button>
+              <div class="sb-header-actions">
+                <button class="btn btn-sm" id="btnSbPresetV2d" type="button">模板：神经动量 V2d 进取</button>
+                <button class="btn btn-sm" id="btnSbPresetV2c" type="button">模板：神经动量 V2c 稳健</button>
+                <button class="btn btn-sm" id="btnSbNew" type="button">清空新建</button>
+              </div>
             </div>
 
             <div class="field" style="margin-bottom:10px;">
@@ -759,8 +857,11 @@
                     <label for="sbMaxHold">最大持仓 K 线数 (0=不限)</label>
                     <input type="number" id="sbMaxHold" min="0" max="500" value="0" />
                   </div>
-                  <div class="field" style="justify-content:flex-end;">
-                    <label class="check-item"><input type="checkbox" id="sbReverseSig" /> 反向信号直接平仓</label>
+                  <div class="field full" style="justify-content:flex-end;">
+                    <div class="checks">
+                      <label class="check-item"><input type="checkbox" id="sbReverseSig" /> 反向信号直接平仓</label>
+                      <label class="check-item"><input type="checkbox" id="sbExitRegimeFlip" /> 高周期宏观趋势反转平仓</label>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1009,15 +1110,15 @@
   <nav class="mobile-tabbar" id="mobileTabbar" aria-label="移动端主导航">
     <button class="mobile-tab-btn active" type="button" data-view="demo">
       <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
-      <span>控制台</span>
+      <span>总台</span>
     </button>
     <button class="mobile-tab-btn" type="button" data-view="pods">
       <svg viewBox="0 0 24 24"><path d="M12 2L3 7l9 5 9-5-9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg>
       <span>独立仓</span>
     </button>
-    <button class="mobile-tab-btn" type="button" data-view="portfolio">
-      <svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 15l4-4 4 3 5-6"/></svg>
-      <span>回测</span>
+    <button class="mobile-tab-btn" type="button" data-view="strategies">
+      <svg viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="7.5 4.21 12 6.81 16.5 4.21"/><polyline points="7.5 19.79 7.5 14.6 3 12"/><polyline points="21 12 16.5 14.6 16.5 19.79"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+      <span>工坊</span>
     </button>
     <button class="mobile-tab-btn" type="button" id="btnMobileMore" data-drawer-trigger="1">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
@@ -1068,12 +1169,14 @@
     </div>
   </div>
 
-  <script src="/static/js/core.js?v=3"></script>
-  <script src="/static/js/settings.js?v=3"></script>
-  <script src="/static/js/desk.js?v=4"></script>
-  <script src="/static/js/backtest.js?v=3"></script>
-  <script src="/static/js/pods.js?v=4"></script>
-  <script src="/static/js/workshop.js?v=3"></script>
-  <script src="/static/js/app.js?v=3"></script>
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <script src="/static/js/core.js?v=5"></script>
+  <script src="/static/js/settings.js?v=5"></script>
+  <script src="/static/js/desk.js?v=5"></script>
+  <script src="/static/js/backtest.js?v=5"></script>
+  <script src="/static/js/pods.js?v=5"></script>
+  <script src="/static/js/workshop.js?v=6"></script>
+  <script src="/static/js/app.js?v=5"></script>
 </body>
 </html>

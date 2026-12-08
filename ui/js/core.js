@@ -1,5 +1,7 @@
 const state = {
   activeView: "demo",
+  deskTab: sessionStorage.getItem("quant_lab_desk_tab") || "fills",
+  researchTab: "portfolio",
   themePref: localStorage.getItem("quant_lab_theme") || "system",
   btPeriod: "2024",
   podsPeriod: "2024",
@@ -54,38 +56,60 @@ function getChartTheme() {
   return isLight
     ? {
         tooltipBg: "#FFFFFF",
-        tooltipBorder: "#DCE4EE",
-        tooltipText: "#0F172A",
-        axisLabel: "#52637A",
-        axisLine: "#CBD5E1",
-        splitLine: "#E2E8F0",
-        totalLine: "#0F172A",
+        tooltipBorder: "#CFD6E0",
+        tooltipText: "#111827",
+        axisLabel: "#667085",
+        axisLine: "#CFD6E0",
+        splitLine: "#E4E7EC",
+        totalLine: "#111827",
       }
     : {
-        tooltipBg: "#11171E",
-        tooltipBorder: "#243040",
-        tooltipText: "#E6EDF3",
-        axisLabel: "#8B9BB0",
-        axisLine: "#243040",
-        splitLine: "#1E2937",
-        totalLine: "#E6EDF3",
+        tooltipBg: "#171A20",
+        tooltipBorder: "#353C4A",
+        tooltipText: "#ECEFF4",
+        axisLabel: "#8A94A6",
+        axisLine: "#262B35",
+        splitLine: "#1E232D",
+        totalLine: "#ECEFF4",
       };
 }
+
+const _THEME_ICONS = {
+  system: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>',
+  light: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>',
+  dark: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>',
+};
+const _THEME_LABELS = { system: "跟随系统", light: "亮色", dark: "暗色" };
 
 function applyTheme(pref, rerenderCharts = false) {
   state.themePref = pref;
   try { localStorage.setItem("quant_lab_theme", pref); } catch (_) {}
   const eff = resolveEffectiveTheme(pref);
   document.documentElement.dataset.theme = eff;
+  document.documentElement.style.colorScheme = eff;
   document.querySelectorAll("[data-theme-pref]").forEach((b) => {
     b.classList.toggle("active", b.dataset.themePref === pref);
   });
+  const toggleBtn = $("themeToggleBtn");
+  if (toggleBtn) {
+    toggleBtn.innerHTML = _THEME_ICONS[pref] || _THEME_ICONS.system;
+    toggleBtn.title = `切换主题（当前：${_THEME_LABELS[pref] || "跟随系统"}）`;
+  }
   if (rerenderCharts) {
     renderPortfolioView();
     renderSensitivityView();
     renderPodsBacktestChartAndTable();
     renderPreviewBacktestChart();
   }
+}
+
+if ($("themeToggleBtn")) {
+  $("themeToggleBtn").addEventListener("click", () => {
+    const order = ["system", "light", "dark"];
+    const next = order[(order.indexOf(state.themePref) + 1) % order.length];
+    applyTheme(next, true);
+    showToast(`界面主题已切换为「${_THEME_LABELS[next]}」`, "info", 1800);
+  });
 }
 
 document.querySelectorAll("[data-theme-pref]").forEach((btn) => {
@@ -101,13 +125,11 @@ if (_sysDarkQuery) {
 applyTheme(state.themePref, false);
 
 const VIEW_TITLES = {
-  demo: "模拟盘控制台",
-  pods: "独立仓管理 (Multi-Pod)",
-  strategies: "策略工坊 (新增策略)",
-  portfolio: "多币种组合回测",
-  sensitivity: "参数敏感性检验",
-  compare: "策略 A vs B 对比",
-  settings: "系统与密钥设置",
+  demo: "交易总台",
+  pods: "独立仓管理",
+  strategies: "策略工坊",
+  research: "历史研究归档",
+  settings: "系统设置",
 };
 
 function $(id) { return document.getElementById(id); }
@@ -154,18 +176,39 @@ function setAuthMode(mode) {
   }, 40);
 }
 
+function showToast(message, type = "info", duration = 3200) {
+  const stack = $("toastStack");
+  if (!stack || !message) return;
+  const item = document.createElement("div");
+  item.className = `toast-item ${type}`;
+  item.textContent = String(message);
+  stack.appendChild(item);
+  while (stack.children.length > 4) {
+    stack.removeChild(stack.firstChild);
+  }
+  setTimeout(() => {
+    item.classList.add("leaving");
+    setTimeout(() => {
+      if (item.parentNode) item.parentNode.removeChild(item);
+    }, 180);
+  }, Math.max(1200, duration));
+}
+
 function updateCurrentUserUI(user) {
   state.currentUser = user || null;
   const box = $("sidebarUserBox");
   const lbl = $("sidebarUserLabel");
+  const av = $("sidebarUserAvatar");
   const badge = $("sidebarRoleBadge");
   const secMeta = $("accountSecurityMeta");
   const admPanel = $("adminUsersPanel");
   if (user) {
-    if (box) box.style.display = "block";
-    if (lbl) lbl.textContent = user.display_name && user.display_name !== user.username
+    if (box) box.style.display = "flex";
+    const disp = user.display_name && user.display_name !== user.username
       ? `${user.display_name} (${user.username})`
       : user.username;
+    if (lbl) lbl.textContent = disp;
+    if (av) av.textContent = String((user.display_name || user.username || "Q").trim()[0] || "Q").toUpperCase();
     const isAdmin = user.role === "admin";
     if (badge) {
       badge.className = `user-pill ${isAdmin ? "admin" : ""}`;
@@ -275,8 +318,11 @@ async function apiFetch(url, options = {}) {
   return data;
 }
 
-// Navigation & Mobile Drawer
-const _MORE_DRAWER_VIEWS = new Set(["strategies", "sensitivity", "compare", "settings"]);
+// Navigation, Hash Routing & Mobile Drawer
+const _MORE_DRAWER_VIEWS = new Set(["research", "settings"]);
+const _VALID_VIEWS = new Set(["demo", "pods", "strategies", "research", "settings"]);
+const _VALID_RESEARCH_TABS = new Set(["portfolio", "sensitivity", "compare"]);
+const _VALID_DESK_TABS = new Set(["fills", "events", "tickers", "logs"]);
 
 function openDrawer() {
   document.body.classList.add("drawer-open");
@@ -286,32 +332,115 @@ function closeDrawer() {
   document.body.classList.remove("drawer-open");
 }
 
-function switchView(view) {
+function parseRouteFromHash() {
+  let raw = (window.location.hash || "").replace(/^#\/?/, "").trim().toLowerCase();
+  if (!raw) {
+    try {
+      raw = (sessionStorage.getItem("quant_lab_last_view") || "demo").replace(/^\/?/, "").toLowerCase();
+    } catch (_) {
+      raw = "demo";
+    }
+  }
+  const parts = raw.split("/").filter(Boolean);
+  const seg = parts[0] || "demo";
+  const sub = parts[1] || "";
+  if (seg === "desk" || seg === "demo") return { view: "demo", researchTab: null };
+  if (seg === "portfolio" || seg === "sensitivity" || seg === "compare") {
+    return { view: "research", researchTab: seg };
+  }
+  if (seg === "research") {
+    return { view: "research", researchTab: _VALID_RESEARCH_TABS.has(sub) ? sub : "portfolio" };
+  }
+  if (_VALID_VIEWS.has(seg)) return { view: seg, researchTab: null };
+  return { view: "demo", researchTab: null };
+}
+
+function syncRouteUrl(view, researchTab) {
+  const routePath = view === "research" ? `/research/${researchTab || state.researchTab || "portfolio"}` : `/${view}`;
+  try { sessionStorage.setItem("quant_lab_last_view", routePath); } catch (_) {}
+  const targetHash = `#${routePath}`;
+  if (window.location.hash !== targetHash) {
+    try { history.replaceState(null, "", targetHash); } catch (_) { window.location.hash = targetHash; }
+  }
+}
+
+function switchDeskTab(tab) {
+  const clean = _VALID_DESK_TABS.has(tab) ? tab : "fills";
+  state.deskTab = clean;
+  try { sessionStorage.setItem("quant_lab_desk_tab", clean); } catch (_) {}
+  document.querySelectorAll("[data-desk-tab]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.deskTab === clean);
+  });
+  _VALID_DESK_TABS.forEach((t) => {
+    const pane = $(`desk-pane-${t}`);
+    if (pane) pane.classList.toggle("active", t === clean);
+  });
+  if (clean === "logs" && typeof refreshLogs === "function") {
+    refreshLogs().catch(() => {});
+  }
+}
+
+function switchResearchTab(tab, opts = {}) {
+  const clean = _VALID_RESEARCH_TABS.has(tab) ? tab : "portfolio";
+  state.researchTab = clean;
+  document.querySelectorAll("[data-research-tab]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.researchTab === clean);
+  });
+  _VALID_RESEARCH_TABS.forEach((t) => {
+    const pane = $(`research-pane-${t}`);
+    if (pane) pane.classList.toggle("active", t === clean);
+  });
+  if (state.activeView === "research" && !opts.fromHash) {
+    syncRouteUrl("research", clean);
+  }
+  setTimeout(() => {
+    Object.values(state.charts).forEach((ch) => ch && ch.resize());
+  }, 40);
+}
+
+function switchView(view, opts = {}) {
   if (!view) return;
-  state.activeView = view;
-  document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
-  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${view}`));
+  let targetView = view;
+  let resTab = opts.researchTab || null;
+  if (_VALID_RESEARCH_TABS.has(view)) {
+    targetView = "research";
+    resTab = view;
+  }
+  if (!_VALID_VIEWS.has(targetView)) targetView = "demo";
+
+  state.activeView = targetView;
+  document.documentElement.classList.add("app-hydrated");
+  document.documentElement.dataset.bootView = targetView;
+
+  document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === targetView));
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${targetView}`));
   document.querySelectorAll(".mobile-tab-btn").forEach((b) => {
     if (b.dataset.view) {
-      b.classList.toggle("active", b.dataset.view === view);
+      b.classList.toggle("active", b.dataset.view === targetView);
     } else if (b.dataset.drawerTrigger) {
-      b.classList.toggle("active", _MORE_DRAWER_VIEWS.has(view));
+      b.classList.toggle("active", _MORE_DRAWER_VIEWS.has(targetView));
     }
   });
-  $("topbarTitle").textContent = VIEW_TITLES[view] || view;
+  if ($("topbarTitle")) $("topbarTitle").textContent = VIEW_TITLES[targetView] || targetView;
   closeDrawer();
   if (window.innerWidth <= 1024) {
     window.scrollTo({ top: 0, behavior: "auto" });
   }
-  if (view === "pods") {
+  if (targetView === "research") {
+    switchResearchTab(resTab || state.researchTab || "portfolio", { fromHash: true });
+  }
+  if (!opts.fromHash) {
+    syncRouteUrl(targetView, resTab || state.researchTab);
+  }
+  if (targetView === "pods") {
     if (state.podsData) renderPodsView();
     else renderPodsBacktestChartAndTable();
   }
-  if (view === "strategies") {
+  if (targetView === "strategies" && state.workbenchStarted) {
     loadCustomStrategies().catch(() => {});
     setTimeout(() => renderPreviewBacktestChart(), 50);
   }
-  if (view === "settings" && state.currentUser && state.currentUser.role === "admin") {
+  if (targetView === "settings" && state.workbenchStarted && state.currentUser && state.currentUser.role === "admin") {
     loadAdminUsers().catch(() => {});
   }
   setTimeout(() => {
@@ -325,6 +454,31 @@ document.querySelectorAll(".nav-btn").forEach((btn) => {
 document.querySelectorAll(".mobile-tab-btn[data-view]").forEach((btn) => {
   btn.addEventListener("click", () => switchView(btn.dataset.view));
 });
+document.querySelectorAll("[data-desk-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => switchDeskTab(btn.dataset.deskTab));
+});
+document.querySelectorAll("[data-research-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => switchResearchTab(btn.dataset.researchTab));
+});
+window.addEventListener("hashchange", () => {
+  const r = parseRouteFromHash();
+  switchView(r.view, { researchTab: r.researchTab, fromHash: true });
+});
+if ($("btnSidebarCollapse")) {
+  $("btnSidebarCollapse").addEventListener("click", () => {
+    const collapsed = document.documentElement.dataset.sidebar === "collapsed";
+    if (collapsed) {
+      delete document.documentElement.dataset.sidebar;
+      try { localStorage.setItem("quant_lab_sidebar_collapsed", "0"); } catch (_) {}
+    } else {
+      document.documentElement.dataset.sidebar = "collapsed";
+      try { localStorage.setItem("quant_lab_sidebar_collapsed", "1"); } catch (_) {}
+    }
+    setTimeout(() => {
+      Object.values(state.charts).forEach((ch) => ch && ch.resize());
+    }, 220);
+  });
+}
 if ($("btnMobileMore")) {
   $("btnMobileMore").addEventListener("click", () => {
     if (document.body.classList.contains("drawer-open")) closeDrawer();

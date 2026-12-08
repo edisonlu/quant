@@ -172,7 +172,7 @@ async function refreshDeskOverview() {
         ? ` <span class="${clsSigned(p.change_24h_pct)}" style="font-size:11px;">(${fmtNum(p.change_24h_pct, 2, true)}%)</span>`
         : "";
       const tkDir = tickMap[p.coin];
-      const pxCls = tkDir === "up" ? "pos" : (tkDir === "down" ? "neg" : "");
+      const pxCls = tkDir === "up" ? "pos tick-up" : (tkDir === "down" ? "neg tick-down" : "");
       const tickArrow = tkDir === "up" ? "▲ " : (tkDir === "down" ? "▼ " : "");
       const markStr = p.mark_price !== null ? fmtNum(p.mark_price, p.coin === "BTC" ? 1 : 2) : "-";
       const entryStr = p.entry_price !== null ? fmtNum(p.entry_price, p.coin === "BTC" ? 1 : 2) : "-";
@@ -614,16 +614,18 @@ $("btnCheckDemo").addEventListener("click", async () => {
     banner.className = `status-banner show ${res.exit_code === 0 ? "ok" : "err"}`;
     if (res.exit_code === 0) {
       banner.textContent = "独立仓连通性预检通过（exit_code=0）。";
+      if (typeof showToast === "function") showToast("独立仓连通性预检通过", "ok");
     } else {
       const lines = (res.output || "").split(/\r?\n/).filter((l) => l.trim());
       const tail = lines.length ? lines[lines.length - 1] : "未知错误";
       banner.textContent = `预检返回异常 (exit_code=${res.exit_code}): ${tail}`;
-      const drawer = $("rawLogDrawer");
-      if (drawer) drawer.open = true;
+      if (typeof switchDeskTab === "function") switchDeskTab("logs");
+      if (typeof showToast === "function") showToast("预检返回异常，已切换至日志视图", "err");
     }
   } catch (err) {
     banner.className = "status-banner show err";
     banner.textContent = `预检失败: ${err.message}`;
+    if (typeof showToast === "function") showToast(`预检失败: ${err.message}`, "err");
   } finally {
     btn.disabled = false;
   }
@@ -762,11 +764,13 @@ if ($("btnBackfillFills")) {
         banner.className = "status-banner show ok";
         banner.textContent = `历史成交同步完成：新增 ${res.inserted || 0} 笔，已去重跳过 ${res.skipped || 0} 笔。`;
       }
+      if (typeof showToast === "function") showToast(`已同步历史成交：新增 ${res.inserted || 0} 笔`, "ok");
     } catch (err) {
       if (banner) {
         banner.className = "status-banner show err";
         banner.textContent = `历史成交同步失败: ${err.message}`;
       }
+      if (typeof showToast === "function") showToast(`同步失败: ${err.message}`, "err");
     } finally {
       btn.disabled = false;
       btn.textContent = "同步历史";
@@ -781,6 +785,7 @@ if ($("btnDrawerFilterTable")) {
     closePodFillsDrawer();
     if (pid) {
       state.fillsFilter.podId = pid;
+      if (typeof switchDeskTab === "function") switchDeskTab("fills");
       refreshDeskFills().catch(() => {});
       const panel = $("deskFillsPanel");
       if (panel) panel.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -794,10 +799,12 @@ $("btnStartDemo").addEventListener("click", async () => {
     await apiFetch("/api/pods/start-all", { method: "POST" });
     banner.className = "status-banner show ok";
     banner.textContent = "已启动全部勾选的独立仓，正在加载历史K线并恢复独立账本...";
+    if (typeof showToast === "function") showToast("已启动全部启用独立仓", "ok");
     await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods()]);
   } catch (err) {
     banner.className = "status-banner show err";
     banner.textContent = `全部启动失败: ${err.message}`;
+    if (typeof showToast === "function") showToast(`全部启动失败: ${err.message}`, "err");
   }
 });
 
@@ -807,10 +814,12 @@ $("btnStopDemo").addEventListener("click", async () => {
     await apiFetch("/api/pods/stop-all", { method: "POST" });
     banner.className = "status-banner show ok";
     banner.textContent = "已停止全部运行中的独立仓。";
+    if (typeof showToast === "function") showToast("已停止全部运行中的独立仓", "info");
     await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods()]);
   } catch (err) {
     banner.className = "status-banner show err";
     banner.textContent = `全部停止失败: ${err.message}`;
+    if (typeof showToast === "function") showToast(`全部停止失败: ${err.message}`, "err");
   }
 });
 
