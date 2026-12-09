@@ -215,6 +215,160 @@ def _compute_er(closes: list[float], period: int) -> float | None:
     return min(1.0, max(0.0, net / path))
 
 
+def _compute_smma_series(values: list[float], period: int) -> list[float]:
+    """Pine Script SMMA / RMA: ewm(alpha=1/period, adjust=False)."""
+    if not values:
+        return []
+    alpha = 1.0 / float(max(1, period))
+    one_minus = 1.0 - alpha
+    out = [values[0]]
+    cur = values[0]
+    for v in values[1:]:
+        cur = alpha * v + one_minus * cur
+        out.append(cur)
+    return out
+
+
+def _eval_fractal_alligator_signal(
+    bars: list[tuple[int, float, float, float, float]],
+    volumes: list[float],
+    cond: dict[str, Any],
+) -> str:
+    """Evaluate non-repainting AFDSA flat-top fractal breakout + Alligator + volumeLevel."""
+    n_bars = len(bars)
+    if n_bars < 15 or len(volumes) < n_bars:
+        return "NONE"
+
+    strict = str(cond.get("strict_fractal", "high")).lower()
+    trigger = str(cond.get("fractal_trigger", "close")).lower()
+    require_mouth = bool(cond.get("require_mouth_open", False))
+    min_vol_level = float(cond.get("min_vol_level", 40.0))
+    vol_lookback = max(20, int(cond.get("vol_lookback", 141)))
+
+    if min_vol_level > 0.0 and n_bars < vol_lookback:
+        return "NONE"
+
+    highs = [b[2] for b in bars]
+    lows = [b[3] for b in bars]
+    closes = [b[4] for b in bars]
+    hl2 = [(h + l) * 0.5 for h, l in zip(highs, lows)]
+
+    jaw_raw = _compute_smma_series(hl2, 13)
+    teeth_raw = _compute_smma_series(hl2, 8)
+    lips_raw = _compute_smma_series(hl2, 5)
+    jaw_s: list[float | None] = [jaw_raw[i - 8] if i >= 8 else None for i in range(n_bars)]
+    teeth_s: list[float | None] = [teeth_raw[i - 5] if i >= 5 else None for i in range(n_bars)]
+    lips_s: list[float | None] = [lips_raw[i - 3] if i >= 3 else None for i in range(n_bars)]
+
+    valid_up = [False] * n_bars
+    valid_dn = [False] * n_bars
+    for k in range(4, n_bars):
+        c_idx = k - 2
+        h_n = highs[c_idx]
+        if highs[k - 1] < h_n and highs[k] < h_n:
+            up_flat = False
+            for eq_cnt in range(5):
+                if k >= 4 + eq_cnt:
+                    if (
+                        all(highs[k - j] <= h_n for j in range(3, 3 + eq_cnt))
+                        and highs[k - 3 - eq_cnt] < h_n
+                        and highs[k - 4 - eq_cnt] < h_n
+                    ):
+                        up_flat = True
+                        break
+            if up_flat:
+                if strict == "high":
+                    l_v, t_v, j_v = lips_s[c_idx], teeth_s[c_idx], jaw_s[c_idx]
+                    if l_v is not None and t_v is not None and j_v is not None and h_n > l_v and h_n > t_v and h_n > j_v:
+                        valid_up[k] = True
+                elif strict == "medium":
+                    t_v = teeth_s[c_idx]
+                    if t_v is not None and h_n > t_v:
+                        valid_up[k] = True
+                else:
+                    valid_up[k] = True
+
+        l_n = lows[c_idx]
+        if lows[k - 1] > l_n and lows[k] > l_n:
+            dn_flat = False
+            for eq_cnt in range(5):
+                if k >= 4 + eq_cnt:
+                    if (
+                        all(lows[k - j] >= l_n for j in range(3, 3 + eq_cnt))
+                        and lows[k - 3 - eq_cnt] > l_n
+                        and lows[k - 4 - eq_cnt] > l_n
+                    ):
+                        dn_flat = True
+                        break
+            if dn_flat:
+                if strict == "high":
+                    l_v, t_v, j_v = lips_s[c_idx], teeth_s[c_idx], jaw_s[c_idx]
+                    if l_v is not None and t_v is not None and j_v is not None and l_n < l_v and l_n < t_v and l_n < j_v:
+                        valid_dn[k] = True
+                elif strict == "medium":
+                    t_v = teeth_s[c_idx]
+                    if t_v is not None and l_n < t_v:
+                        valid_dn[k] = True
+                else:
+                    valid_dn[k] = True
+
+    last_up = 0.0
+    last_dn = 0.0
+    trig_long = False
+    trig_short = False
+    use_hl = trigger == "high_low"
+    for idx in range(1, n_bars):
+        k = idx - 1
+        if k >= 4:
+            if valid_up[k]:
+                last_up = highs[k - 2]
+            if valid_dn[k]:
+                last_dn = lows[k - 2]
+
+        px_hi_prev = highs[idx - 1] if use_hl else closes[idx - 1]
+        px_hi_curr = highs[idx] if use_hl else closes[idx]
+        px_lo_prev = lows[idx - 1] if use_hl else closes[idx - 1]
+        px_lo_curr = lows[idx] if use_hl else closes[idx]
+
+        if last_up > 0.0 and px_hi_prev <= last_up < px_hi_curr:
+            if idx == n_bars - 1:
+                trig_long = True
+            last_up = 0.0
+
+        if last_dn > 0.0 and px_lo_prev >= last_dn > px_lo_curr:
+            if idx == n_bars - 1:
+                trig_short = True
+            last_dn = 0.0
+
+    if not trig_long and not trig_short:
+        return "NONE"
+
+    if require_mouth:
+        l_now, t_now, j_now = lips_s[-1], teeth_s[-1], jaw_s[-1]
+        c_now = closes[-1]
+        if l_now is None or t_now is None or j_now is None:
+            return "NONE"
+        if trig_long and not (l_now > t_now > j_now and c_now > l_now):
+            trig_long = False
+        if trig_short and not (l_now < t_now < j_now and c_now < l_now):
+            trig_short = False
+        if not trig_long and not trig_short:
+            return "NONE"
+
+    if min_vol_level > 0.0:
+        med_vol = sum(volumes[-vol_lookback:]) / float(vol_lookback)
+        cur_vol = volumes[-1]
+        vol_level = (100.0 - med_vol * 100.0 / cur_vol) if (med_vol > 0.0 and cur_vol > med_vol) else 0.0
+        if vol_level < min_vol_level:
+            return "NONE"
+
+    if trig_long:
+        return "LONG"
+    if trig_short:
+        return "SHORT"
+    return "NONE"
+
+
 class PerpRuleTPSLConfig(BasePodStrategyConfig, kw_only=True, frozen=True):
     """Configuration for :class:`PerpRuleTPSL`."""
 
@@ -253,9 +407,11 @@ class PerpRuleTPSL(BasePodStrategy):
         self._bar_period_ns_val: int = max(1, int(config.bar_type.spec.timedelta.total_seconds())) * 1_000_000_000
 
         self._min_bars_needed = self._compute_min_bars_needed()
+        hist_maxlen = max(600, self._min_bars_needed + 200)
         self._history: deque[tuple[int, float, float, float, float]] = deque(
-            maxlen=max(600, self._min_bars_needed + 200)
+            maxlen=hist_maxlen
         )
+        self._vol_history: deque[float] = deque(maxlen=hist_maxlen)
 
         self._pos_dir: int = 0
         self._entry_price: float | None = None
@@ -291,6 +447,10 @@ class PerpRuleTPSL(BasePodStrategy):
                     htf_sec = _HTF_TO_SECONDS.get(str(c.get("htf_tf", "1D")).upper(), 86400)
                     ratio = max(1, math.ceil(htf_sec / exec_sec))
                     need = max(need, (max(long_len, 15) + 2) * ratio)
+            elif ct == "fractal_alligator":
+                vol_lb = max(20, int(c.get("vol_lookback", 141)))
+                min_vl = float(c.get("min_vol_level", 40.0))
+                need = max(need, vol_lb if min_vl > 0.0 else 40)
         return need
 
     def on_start(self) -> None:
@@ -324,11 +484,13 @@ class PerpRuleTPSL(BasePodStrategy):
     def _on_historical_bars_loaded(self, _request_id: object) -> None:
         closed_bars = self._closed_cached_bars()
         self._history.clear()
+        self._vol_history.clear()
         for bar in closed_bars:
             if not bar.is_single_price():
                 self._history.append(
                     (int(bar.ts_event), float(bar.open), float(bar.high), float(bar.low), float(bar.close))
                 )
+                self._vol_history.append(float(bar.volume))
 
         # Recover fallback SL if process restarted while holding a position.
         if self._pos_dir != 0 and self._entry_price and self._stop_price is None:
@@ -597,6 +759,9 @@ class PerpRuleTPSL(BasePodStrategy):
                 return "SHORT"
             return "NONE"
 
+        if ct == "fractal_alligator":
+            return _eval_fractal_alligator_signal(bars, list(self._vol_history), cond)
+
         return "NONE"
 
     def _check_regime_flip_exit(self, bars: list[tuple[int, float, float, float, float]], pos_dir: int) -> bool:
@@ -692,6 +857,7 @@ class PerpRuleTPSL(BasePodStrategy):
         low = float(bar.low)
         close = float(bar.close)
         self._history.append((int(bar.ts_event), o_px, high, low, close))
+        self._vol_history.append(float(bar.volume))
 
         bars_list = list(self._history)
         closes = [b[-1] for b in bars_list]

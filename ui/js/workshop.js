@@ -28,6 +28,16 @@ function defaultCondParams(ctype) {
       entry_mode: "pullback_resume",
     };
   }
+  if (ctype === "fractal_alligator") {
+    return {
+      type: "fractal_alligator",
+      strict_fractal: "high",
+      fractal_trigger: "close",
+      require_mouth_open: false,
+      min_vol_level: 40,
+      vol_lookback: 141,
+    };
+  }
   return { type: "er_filter", period: 14, threshold: 0.28, mode: "trend" };
 }
 
@@ -120,6 +130,26 @@ function renderConditionRows() {
             <label class="check-item nm-mini-check"><input type="checkbox" class="sb-c-mtf" ${useMtf ? "checked" : ""} /> 启用 MTF</label>
           </div>
         `;
+      } else if (c.type === "fractal_alligator") {
+        const strict = c.strict_fractal || "high";
+        const trig = c.fractal_trigger || "close";
+        const reqMouth = Boolean(c.require_mouth_open);
+        paramsHtml = `
+          <div class="nm-param-grid">
+            <label class="nm-mini-field"><span>碎形严格度</span><select class="sb-c-fa-strict">
+              <option value="high" ${strict === "high" ? "selected" : ""}>高过滤 (突破三线)</option>
+              <option value="medium" ${strict === "medium" ? "selected" : ""}>中过滤 (过齿线)</option>
+              <option value="no" ${strict === "no" ? "selected" : ""}>无过滤 (全分型)</option>
+            </select></label>
+            <label class="nm-mini-field"><span>突破触发方式</span><select class="sb-c-fa-trig">
+              <option value="close" ${trig === "close" ? "selected" : ""}>收盘突破</option>
+              <option value="high_low" ${trig === "high_low" ? "selected" : ""}>影线穿透</option>
+            </select></label>
+            <label class="nm-mini-field"><span>放量阈值 (0=关)</span><input type="number" class="sb-c-p1" step="5" min="0" max="99" value="${c.min_vol_level ?? 40}" /></label>
+            <label class="nm-mini-field"><span>均量窗口</span><input type="number" class="sb-c-p2" min="20" max="500" value="${c.vol_lookback ?? 141}" /></label>
+            <label class="check-item nm-mini-check"><input type="checkbox" class="sb-c-fa-mouth" ${reqMouth ? "checked" : ""} /> 要求鳄鱼张口</label>
+          </div>
+        `;
       } else {
         paramsHtml = `
           <span class="muted" style="font-size:11.5px;">周期</span>
@@ -137,6 +167,7 @@ function renderConditionRows() {
           <span class="badge" style="padding:2px 6px;">${idx === 0 ? "主条件" : "且 / AND"}</span>
           <select class="sb-c-type">
             <option value="ema_cross" ${c.type === "ema_cross" ? "selected" : ""}>双均线交叉 (EMA)</option>
+            <option value="fractal_alligator" ${c.type === "fractal_alligator" ? "selected" : ""}>鳄鱼碎形突破 + 放量</option>
             <option value="neural_momentum" ${c.type === "neural_momentum" ? "selected" : ""}>神经动量评分 (MTF)</option>
             <option value="htf_ema_regime" ${c.type === "htf_ema_regime" ? "selected" : ""}>高周期宏观均线过滤</option>
             <option value="price_ema" ${c.type === "price_ema" ? "selected" : ""}>均线趋势过滤 (收盘vsEMA)</option>
@@ -189,6 +220,16 @@ function syncConditionsFromDom() {
         use_mtf: row.querySelector(".sb-c-mtf") ? Boolean(row.querySelector(".sb-c-mtf").checked) : true,
         htf_tf: row.querySelector(".sb-c-htf")?.value || "1D",
         entry_mode: mode || "pullback_resume",
+      };
+    }
+    if (type === "fractal_alligator") {
+      return {
+        type,
+        strict_fractal: row.querySelector(".sb-c-fa-strict")?.value || "high",
+        fractal_trigger: row.querySelector(".sb-c-fa-trig")?.value || "close",
+        require_mouth_open: row.querySelector(".sb-c-fa-mouth") ? Boolean(row.querySelector(".sb-c-fa-mouth").checked) : false,
+        min_vol_level: Number.isFinite(p1) ? p1 : 40,
+        vol_lookback: Number.isFinite(p2) ? p2 : 141,
       };
     }
     return { type: "er_filter", period: Number.isFinite(p1) ? p1 : 14, threshold: Number.isFinite(p2) ? p2 : 0.28, mode: mode || "trend" };
@@ -653,9 +694,102 @@ if ($("sbTpTierList")) {
 });
 
 const WORKSHOP_PRESETS = [
+  { id: "afdsa_p2_bal", label: "鳄鱼碎形 P2 均衡（4H · 高过滤放量40）" },
+  { id: "afdsa_p2_agg", label: "鳄鱼碎形 P2 进取（4H · 高过滤放量40 2%风险）" },
   { id: "v2d", label: "神经动量 V2d 进取（4H · 回调再入 + 1D 过滤）" },
   { id: "v2c", label: "神经动量 V2c 稳健（4H · 过轴交叉 + 1D 过滤）" },
 ];
+
+const WORKSHOP_PRESET_DEFS = {
+  afdsa_p2_bal: {
+    name: "鳄鱼碎形 P2 均衡",
+    desc: "4H 高过滤鳄鱼碎形突破 + 放量阈值40 + 2.5×ATR初始止损 + 3.5×ATR吊灯移动止损 (1.5% 风险)",
+    timeframe: "4H",
+    conditions: [
+      {
+        type: "fractal_alligator",
+        strict_fractal: "high",
+        fractal_trigger: "close",
+        require_mouth_open: false,
+        min_vol_level: 40,
+        vol_lookback: 141,
+      },
+    ],
+    trailMult: "3.5",
+    riskPct: "0.015",
+    maxLev: "1.0",
+    exitRegimeFlip: false,
+  },
+  afdsa_p2_agg: {
+    name: "鳄鱼碎形 P2 进取",
+    desc: "4H 高过滤鳄鱼碎形突破 + 放量阈值40 + 2.5×ATR初始止损 + 4×ATR吊灯移动止损 (2% 风险 / 1.5x杠杆)",
+    timeframe: "4H",
+    conditions: [
+      {
+        type: "fractal_alligator",
+        strict_fractal: "high",
+        fractal_trigger: "close",
+        require_mouth_open: false,
+        min_vol_level: 40,
+        vol_lookback: 141,
+      },
+    ],
+    trailMult: "4.0",
+    riskPct: "0.02",
+    maxLev: "1.5",
+    exitRegimeFlip: false,
+  },
+  v2d: {
+    name: "神经动量 V2d 进取",
+    desc: "4H 神经动量(MTF 1D) + 1D 宏观均线过滤 + 顺势回调再入 + 4×ATR 吊灯移动止损 (2% 风险)",
+    timeframe: "4H",
+    conditions: [
+      {
+        type: "neural_momentum",
+        short_len: 10,
+        long_len: 25,
+        signal_len: 9,
+        w_cross: 12,
+        w_trend: 10,
+        w_accel: 4,
+        deadband: 1.0,
+        use_mtf: true,
+        htf_tf: "1D",
+        entry_mode: "pullback_resume",
+      },
+      { type: "htf_ema_regime", htf_tf: "1D", fast_period: 10, slow_period: 30 },
+    ],
+    trailMult: "4.0",
+    riskPct: "0.02",
+    maxLev: "1.0",
+    exitRegimeFlip: true,
+  },
+  v2c: {
+    name: "神经动量 V2c 稳健",
+    desc: "4H 神经动量(MTF 1D) + 1D 宏观均线过滤 + 过0轴交叉 + 3.5×ATR 吊灯移动止损 (1.5% 风险)",
+    timeframe: "4H",
+    conditions: [
+      {
+        type: "neural_momentum",
+        short_len: 10,
+        long_len: 25,
+        signal_len: 9,
+        w_cross: 12,
+        w_trend: 10,
+        w_accel: 4,
+        deadband: 1.0,
+        use_mtf: true,
+        htf_tf: "1D",
+        entry_mode: "cross",
+      },
+      { type: "htf_ema_regime", htf_tf: "1D", fast_period: 10, slow_period: 30 },
+    ],
+    trailMult: "3.5",
+    riskPct: "0.015",
+    maxLev: "0.8",
+    exitRegimeFlip: true,
+  },
+};
 
 function switchWorkshopTab(tab) {
   const clean = tab === "editor" ? "editor" : "library";
@@ -691,58 +825,34 @@ if ($("btnSbBackToLib")) {
 if ($("btnSbNew")) $("btnSbNew").addEventListener("click", resetStrategyBuilder);
 
 function applyWorkshopPreset(presetKey) {
-  if (!presetKey) return;
+  const p = WORKSHOP_PRESET_DEFS[presetKey];
+  if (!p) return;
   resetStrategyBuilder();
-  const isV2d = presetKey === "v2d";
-  if ($("sbName")) $("sbName").value = isV2d ? "神经动量 V2d 进取" : "神经动量 V2c 稳健";
-  if ($("sbDesc")) {
-    $("sbDesc").value = isV2d
-      ? "4H 神经动量(MTF 1D) + 1D 宏观均线过滤 + 顺势回调再入 + 4×ATR 吊灯移动止损 (2% 风险)"
-      : "4H 神经动量(MTF 1D) + 1D 宏观均线过滤 + 过0轴交叉 + 3.5×ATR 吊灯移动止损 (1.5% 风险)";
-  }
-  if ($("sbTimeframe")) $("sbTimeframe").value = "4H";
+  if ($("sbName")) $("sbName").value = p.name;
+  if ($("sbDesc")) $("sbDesc").value = p.desc;
+  if ($("sbTimeframe")) $("sbTimeframe").value = p.timeframe;
   if ($("sbDirection")) $("sbDirection").value = "both";
   if ($("sbAtrPeriod")) $("sbAtrPeriod").value = "14";
-  state.sbConditions = [
-    {
-      type: "neural_momentum",
-      short_len: 10,
-      long_len: 25,
-      signal_len: 9,
-      w_cross: 12,
-      w_trend: 10,
-      w_accel: 4,
-      deadband: 1.0,
-      use_mtf: true,
-      htf_tf: "1D",
-      entry_mode: isV2d ? "pullback_resume" : "cross",
-    },
-    {
-      type: "htf_ema_regime",
-      htf_tf: "1D",
-      fast_period: 10,
-      slow_period: 30,
-    },
-  ];
+  state.sbConditions = p.conditions.map((c) => Object.assign({}, c));
   if ($("sbSlMode")) $("sbSlMode").value = "atr";
   if ($("sbSlValue")) $("sbSlValue").value = "2.5";
   if ($("sbTpMode")) $("sbTpMode").value = "atr_trail";
-  if ($("sbTrailMult")) $("sbTrailMult").value = isV2d ? "4.0" : "3.5";
+  if ($("sbTrailMult")) $("sbTrailMult").value = p.trailMult;
   if ($("sbBreakevenTp1")) $("sbBreakevenTp1").checked = false;
   if ($("sbTrailAfterTp1")) $("sbTrailAfterTp1").checked = false;
   if ($("sbSizingMode")) $("sbSizingMode").value = "risk_pct";
-  if ($("sbRiskPct")) $("sbRiskPct").value = isV2d ? "0.02" : "0.015";
-  if ($("sbMaxLev")) $("sbMaxLev").value = isV2d ? "1.0" : "0.8";
+  if ($("sbRiskPct")) $("sbRiskPct").value = p.riskPct;
+  if ($("sbMaxLev")) $("sbMaxLev").value = p.maxLev;
   if ($("sbCooldown")) $("sbCooldown").value = "0";
   if ($("sbMaxHold")) $("sbMaxHold").value = "0";
   if ($("sbReverseSig")) $("sbReverseSig").checked = false;
-  if ($("sbExitRegimeFlip")) $("sbExitRegimeFlip").checked = true;
+  if ($("sbExitRegimeFlip")) $("sbExitRegimeFlip").checked = Boolean(p.exitRegimeFlip);
   renderConditionRows();
   renderTpTierRows();
   syncStrategyBuilderVisibility();
   if ($("sbPresetSelect")) $("sbPresetSelect").value = presetKey;
-  setSbBanner("ok", `已载入「${isV2d ? "神经动量 V2d 进取" : "神经动量 V2c 稳健"}」模板，可直接试跑回测或保存。`);
-  if (typeof showToast === "function") showToast(`已载入「${isV2d ? "神经动量 V2d 进取" : "神经动量 V2c 稳健"}」模板`, "info");
+  setSbBanner("ok", `已载入「${p.name}」模板，可直接试跑回测或保存。`);
+  if (typeof showToast === "function") showToast(`已载入「${p.name}」模板`, "info");
 }
 
 if ($("sbPresetSelect")) {

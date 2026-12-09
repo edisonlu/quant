@@ -27,6 +27,7 @@ _DIRECTIONAL_CONDS = (
     "donchian",
     "htf_ema_regime",
     "neural_momentum",
+    "fractal_alligator",
 )
 _ALL_COND_TYPES = _DIRECTIONAL_CONDS + ("er_filter",)
 
@@ -163,6 +164,34 @@ def _normalize_tpsl_condition(raw: dict[str, Any]) -> dict[str, Any]:
             "use_mtf": use_mtf,
             "htf_tf": htf_tf,
             "entry_mode": entry_mode,
+        }
+
+    if ctype == "fractal_alligator":
+        strict_fractal = str(raw.get("strict_fractal", "high")).strip().lower()
+        if strict_fractal not in ("no", "medium", "high"):
+            raise ValueError("鳄鱼碎形严格度必须为 no、medium 或 high")
+
+        fractal_trigger = str(raw.get("fractal_trigger", "close")).strip().lower()
+        if fractal_trigger not in ("close", "high_low"):
+            raise ValueError("鳄鱼碎形触发方式必须为 close 或 high_low")
+
+        require_mouth_open = bool(raw.get("require_mouth_open", False))
+
+        min_vol_level = float(raw.get("min_vol_level", 40.0))
+        if not (0.0 <= min_vol_level <= 99.0):
+            raise ValueError("鳄鱼碎形放量阈值需在 0~99 之间")
+
+        vol_lookback = int(raw.get("vol_lookback", 141))
+        if not (20 <= vol_lookback <= 500):
+            raise ValueError("鳄鱼碎形量能均值窗口需在 20~500 之间")
+
+        return {
+            "type": "fractal_alligator",
+            "strict_fractal": strict_fractal,
+            "fractal_trigger": fractal_trigger,
+            "require_mouth_open": require_mouth_open,
+            "min_vol_level": round(min_vol_level, 2),
+            "vol_lookback": vol_lookback,
         }
 
     # er_filter
@@ -406,6 +435,14 @@ def summarize_definition(engine_type: str, definition: dict[str, Any]) -> str:
             cond_parts.append(
                 f"神经动量({c.get('short_len')}/{c.get('long_len')}/{c.get('signal_len')}, {mode_txt}{mtf_txt})"
             )
+        elif ct == "fractal_alligator":
+            strict_map = {"high": "高过滤", "medium": "中过滤", "no": "无过滤"}
+            s_txt = strict_map.get(str(c.get("strict_fractal", "high")).lower(), "高过滤")
+            trig_txt = "影线" if c.get("fractal_trigger") == "high_low" else "收盘"
+            mouth_txt = "+张口" if c.get("require_mouth_open") else ""
+            mvl = float(c.get("min_vol_level", 40.0) or 0.0)
+            vol_txt = f"+放量≥{mvl:g}" if mvl > 0 else ""
+            cond_parts.append(f"鳄鱼碎形({s_txt}/{trig_txt}{mouth_txt}{vol_txt})")
         elif ct == "er_filter":
             m_txt = "趋势" if c.get("mode") == "trend" else "震荡"
             cond_parts.append(f"ER({c.get('period')}) {m_txt}≥{c.get('threshold')}" if c.get("mode") == "trend" else f"ER({c.get('period')})≤{c.get('threshold')}")

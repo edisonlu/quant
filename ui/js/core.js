@@ -988,6 +988,19 @@ function _translateCustomCondition(c) {
     const mtfTxt = c.use_mtf !== false ? `并融合 ${_sgChip(c.htf_tf || "1D")} 高周期得分（严格无重绘）` : "仅看当前周期";
     return `<b>神经动量综合评分</b>：把均线交叉（权重 ${_sgChip(c.w_cross)}）、趋势强弱（权重 ${_sgChip(c.w_trend)}）、价格加速（权重 ${_sgChip(c.w_accel)}）按 ${_sgChip(c.short_len + "/" + c.long_len)} EMA 加权平滑，${mtfTxt}，${modeTxt}。`;
   }
+  if (ct === "fractal_alligator") {
+    const strictMap = {
+      high: "碎形顶点必须同时突破鳄鱼唇线、齿线和颚线三线之上/之下",
+      medium: "碎形顶点须位于鳄鱼齿线之外",
+      no: "不限制鳄鱼线位置",
+    };
+    const sDesc = strictMap[c.strict_fractal || "high"] || strictMap.high;
+    const trigDesc = c.fractal_trigger === "high_low" ? "盘中高低点穿透即触发" : "K线收盘确认突破后触发";
+    const mouthDesc = c.require_mouth_open ? "、且要求鳄鱼三线同向开口" : "";
+    const mvl = Number(c.min_vol_level ?? 40);
+    const volDesc = mvl > 0 ? `、并搭配近 ${_sgChip((c.vol_lookback ?? 141) + "根")} 均量 ${_sgChip("放量阈值 ≥ " + mvl)}` : "";
+    return `<b>鳄鱼碎形突破</b>：先等 5 根 K 线确认高/低碎形（${sDesc}），每个有效碎形<b>只消费一次</b>避免反复假突破，在${trigDesc}${mouthDesc}${volDesc}时入场。`;
+  }
   return `条件：${escHtml(ct)}`;
 }
 
@@ -1140,12 +1153,15 @@ function buildStrategyGuideData(strategyId, podCtx = null) {
       : `按止损距离自动算仓位：每笔交易若被打止损，最多亏掉本仓本金的 ${_sgChip((Number(d.risk_per_trade ?? 0.012) * 100).toFixed(1) + "%")}；同时实际开仓名义价值最高不超过本金的 ${_sgChip(maxLev + "倍")}（即便逐仓杠杆设得更高，也受此上限保护）。`;
 
     const isNeural = conds.some((c) => c.type === "neural_momentum");
+    const isFractal = conds.some((c) => c.type === "fractal_alligator");
     const isReversion = conds.some((c) => c.type === "rsi" || (c.type === "bollinger" && c.mode !== "breakout"));
-    const tips = isNeural
-      ? "这是顺大势的波段趋势策略：正常胜率在 30%~45%，靠吃住大单边波段盈利。建议搭配 5% 日亏损熔断（0.05），遇到几笔小止损不要轻易手动关停。"
-      : (isReversion
-          ? "这是偏抄底摸顶的回归型策略：震荡市胜率高，但遇到单边暴走容易连续扛单/止损，务必保留硬止损并控制名义杠杆上限。"
-          : "实盘前建议先在策略工坊用「试跑历史回测」分别测试牛市（2024）和熊市（2026），确认两个周期都能扛住回撤后再开启实盘/模拟盘。");
+    const tips = isFractal
+      ? "这是基于「比尔·威廉姆斯鳄鱼线 + 高过滤碎形」的波段突破策略：牛熊双向捕捉趋势启动，每个碎形只突破进场一次、并用放量阈值过滤横盘毛刺；正常胜率在 35%~45%，靠 3.5~4×ATR 移动止盈吃住大波段，建议配合 5% 日亏损熔断。"
+      : (isNeural
+        ? "这是顺大势的波段趋势策略：正常胜率在 30%~45%，靠吃住大单边波段盈利。建议搭配 5% 日亏损熔断（0.05），遇到几笔小止损不要轻易手动关停。"
+        : (isReversion
+            ? "这是偏抄底摸顶的回归型策略：震荡市胜率高，但遇到单边暴走容易连续扛单/止损，务必保留硬止损并控制名义杠杆上限。"
+            : "实盘前建议先在策略工坊用「试跑历史回测」分别测试牛市（2024）和熊市（2026），确认两个周期都能扛住回撤后再开启实盘/模拟盘。"));
 
     return {
       title: spec.name.replace(/^\[[^\]]+\]\s*/, ""),

@@ -302,6 +302,9 @@ def _estimate_custom_min_bars(defn: dict[str, Any], exec_tf: str = "1H") -> int:
                 htf_min = _TF_TO_MINUTES.get(str(c.get("htf_tf", "1D")).upper(), 1440)
                 ratio = max(1, math.ceil(htf_min / exec_min))
                 need = max(need, (long_len + 10) * ratio)
+        elif ct == "fractal_alligator":
+            vol_lb = max(20, int(c.get("vol_lookback", 141)))
+            need = max(need, vol_lb + 40)
     return need
 
 
