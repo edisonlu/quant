@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="theme-color" id="metaThemeColor" content="#0C0F14" />
   <title>Quant Lab · OKX 量化交易工作台</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23111317'/%3E%3Cpath d='M12 44 L26 30 L36 37 L52 18' fill='none' stroke='%2322C58B' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='52' cy='18' r='5' fill='%234F8BFF'/%3E%3C/svg%3E" />
   <script>
@@ -13,9 +15,14 @@
         var sysDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
         var eff = (pref === "light" || pref === "dark") ? pref : (sysDark ? "dark" : "light");
         d.dataset.theme = eff;
+        d.classList.toggle("theme-light", eff === "light");
+        d.classList.toggle("theme-dark", eff !== "light");
         d.style.colorScheme = eff;
+        var mt = document.getElementById("metaThemeColor");
+        if (mt) mt.setAttribute("content", eff === "light" ? "#EDF0F5" : "#0C0F14");
       } catch (e) {
         d.dataset.theme = "dark";
+        d.classList.add("theme-dark");
       }
       try {
         if (localStorage.getItem("quant_lab_sidebar_collapsed") === "1") {
@@ -48,7 +55,7 @@
     html:not(.app-hydrated)[data-boot-view="settings"] #view-settings { display: block !important; }
   </style>
   <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=11" />
+  <link rel="stylesheet" href="/static/css/app.css?v=12" />
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -1220,7 +1227,7 @@
 
   <div class="toast-stack" id="toastStack" aria-live="polite"></div>
 
-  <script src="/static/js/core.js?v=10"></script>
+  <script src="/static/js/core.js?v=11"></script>
   <script src="/static/js/settings.js?v=5"></script>
   <script src="/static/js/desk.js?v=10"></script>
   <script src="/static/js/backtest.js?v=5"></script>

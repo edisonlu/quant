@@ -1,8 +1,12 @@
+function _safeStorageGet(storage, key, fallback = "") {
+  try { return storage.getItem(key) || fallback; } catch (_) { return fallback; }
+}
+
 const state = {
   activeView: "desk",
-  deskTab: sessionStorage.getItem("quant_lab_desk_tab") || "fills",
+  deskTab: _safeStorageGet(sessionStorage, "quant_lab_desk_tab", "fills"),
   researchTab: "portfolio",
-  themePref: localStorage.getItem("quant_lab_theme") || "system",
+  themePref: _safeStorageGet(localStorage, "quant_lab_theme", "system"),
   btPeriod: "2024",
   podsPeriod: "2024",
   sensTrail: 2.5,
@@ -86,38 +90,62 @@ const _THEME_ICONS = {
 const _THEME_LABELS = { system: "跟随系统", light: "亮色", dark: "暗色" };
 
 function applyTheme(pref, rerenderCharts = false) {
-  state.themePref = pref;
-  try { localStorage.setItem("quant_lab_theme", pref); } catch (_) {}
-  const eff = resolveEffectiveTheme(pref);
-  document.documentElement.dataset.theme = eff;
-  document.documentElement.style.colorScheme = eff;
+  const cleanPref = (pref === "light" || pref === "dark" || pref === "system") ? pref : "system";
+  state.themePref = cleanPref;
+  try { localStorage.setItem("quant_lab_theme", cleanPref); } catch (_) {}
+  const eff = resolveEffectiveTheme(cleanPref);
+  const root = document.documentElement;
+  root.setAttribute("data-theme", eff);
+  root.classList.toggle("theme-light", eff === "light");
+  root.classList.toggle("theme-dark", eff !== "light");
+  root.style.colorScheme = eff;
+  if (document.body) document.body.setAttribute("data-theme", eff);
+  const metaTheme = $("metaThemeColor");
+  if (metaTheme) metaTheme.setAttribute("content", eff === "light" ? "#EDF0F5" : "#0C0F14");
+  void root.offsetHeight;
+
   document.querySelectorAll("[data-theme-pref]").forEach((b) => {
-    b.classList.toggle("active", b.dataset.themePref === pref);
+    b.classList.toggle("active", b.dataset.themePref === cleanPref);
   });
   const toggleBtn = $("themeToggleBtn");
   if (toggleBtn) {
-    toggleBtn.innerHTML = _THEME_ICONS[pref] || _THEME_ICONS.system;
-    toggleBtn.title = `切换主题（当前：${_THEME_LABELS[pref] || "跟随系统"}）`;
+    toggleBtn.innerHTML = eff === "light" ? _THEME_ICONS.light : _THEME_ICONS.dark;
+    toggleBtn.title = eff === "light" ? "当前亮色模式，点击切换暗色" : "当前暗色模式，点击切换亮色";
   }
   if (rerenderCharts) {
-    renderPortfolioView();
-    renderSensitivityView();
-    renderPodsBacktestChartAndTable();
-    renderPreviewBacktestChart();
+    [
+      typeof renderPortfolioView === "function" ? renderPortfolioView : null,
+      typeof renderSensitivityView === "function" ? renderSensitivityView : null,
+      typeof renderPodsBacktestChartAndTable === "function" ? renderPodsBacktestChartAndTable : null,
+      typeof renderPreviewBacktestChart === "function" ? renderPreviewBacktestChart : null,
+    ].forEach((fn) => {
+      if (fn) {
+        try { fn(); } catch (_) {}
+      }
+    });
   }
 }
 
 if ($("themeToggleBtn")) {
-  $("themeToggleBtn").addEventListener("click", () => {
-    const order = ["system", "light", "dark"];
-    const next = order[(order.indexOf(state.themePref) + 1) % order.length];
+  $("themeToggleBtn").addEventListener("click", (ev) => {
+    ev.preventDefault();
+    const curEff = resolveEffectiveTheme(state.themePref);
+    const next = curEff === "light" ? "dark" : "light";
     applyTheme(next, true);
     showToast(`界面主题已切换为「${_THEME_LABELS[next]}」`, "info", 1800);
   });
 }
 
 document.querySelectorAll("[data-theme-pref]").forEach((btn) => {
-  btn.addEventListener("click", () => applyTheme(btn.dataset.themePref, true));
+  btn.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    const pref = btn.dataset.themePref || "system";
+    applyTheme(pref, true);
+    const msg = pref === "system"
+      ? `界面主题已设为「跟随系统（当前${_THEME_LABELS[resolveEffectiveTheme("system")]}）」`
+      : `界面主题已切换为「${_THEME_LABELS[pref]}」`;
+    showToast(msg, "info", 1800);
+  });
 });
 if (_sysDarkQuery) {
   const _onSysTheme = () => {
