@@ -40,7 +40,7 @@ async def auth_middleware(request: Request, call_next):
 def serve_index() -> FileResponse:
     if not st.UI_PATH.exists():
         raise HTTPException(status_code=404, detail="UI index.html not found")
-    return FileResponse(st.UI_PATH, headers={"Cache-Control": "no-cache"})
+    return FileResponse(st.UI_PATH, headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"})
 
 
 app.mount("/static", StaticFiles(directory=str(st.ROOT_DIR / "ui")), name="static")
