@@ -35,7 +35,7 @@ function defaultCondParams(ctype) {
       fractal_trigger: "close",
       require_mouth_open: false,
       min_vol_level: 40,
-      vol_lookback: 141,
+      vol_lookback: 50,
     };
   }
   return { type: "er_filter", period: 14, threshold: 0.28, mode: "trend" };
@@ -135,7 +135,7 @@ function renderConditionRows() {
         const trig = c.fractal_trigger || "close";
         const reqMouth = Boolean(c.require_mouth_open);
         paramsHtml = `
-          <div class="nm-param-grid">
+          <div class="nm-param-grid fa-param-grid">
             <label class="nm-mini-field"><span>碎形严格度</span><select class="sb-c-fa-strict">
               <option value="high" ${strict === "high" ? "selected" : ""}>高过滤 (突破三线)</option>
               <option value="medium" ${strict === "medium" ? "selected" : ""}>中过滤 (过齿线)</option>
@@ -146,7 +146,7 @@ function renderConditionRows() {
               <option value="high_low" ${trig === "high_low" ? "selected" : ""}>影线穿透</option>
             </select></label>
             <label class="nm-mini-field"><span>放量阈值 (0=关)</span><input type="number" class="sb-c-p1" step="5" min="0" max="99" value="${c.min_vol_level ?? 40}" /></label>
-            <label class="nm-mini-field"><span>均量窗口</span><input type="number" class="sb-c-p2" min="20" max="500" value="${c.vol_lookback ?? 141}" /></label>
+            <label class="nm-mini-field"><span>均量窗口</span><input type="number" class="sb-c-p2" min="20" max="500" value="${c.vol_lookback ?? 50}" /></label>
             <label class="check-item nm-mini-check"><input type="checkbox" class="sb-c-fa-mouth" ${reqMouth ? "checked" : ""} /> 要求鳄鱼张口</label>
           </div>
         `;
@@ -694,16 +694,16 @@ if ($("sbTpTierList")) {
 });
 
 const WORKSHOP_PRESETS = [
-  { id: "afdsa_p2_bal", label: "鳄鱼碎形 P2 均衡（4H · 高过滤放量40）" },
-  { id: "afdsa_p2_agg", label: "鳄鱼碎形 P2 进取（4H · 高过滤放量40 2%风险）" },
+  { id: "afdsa_p2_bal", label: "鳄鱼碎形 P2 旗舰（BTC/ETH · 均量50 4H）" },
+  { id: "afdsa_p2_agg", label: "鳄鱼碎形 P2 全币稳健（6/6全正 · 均量100 4H）" },
   { id: "v2d", label: "神经动量 V2d 进取（4H · 回调再入 + 1D 过滤）" },
   { id: "v2c", label: "神经动量 V2c 稳健（4H · 过轴交叉 + 1D 过滤）" },
 ];
 
 const WORKSHOP_PRESET_DEFS = {
   afdsa_p2_bal: {
-    name: "鳄鱼碎形 P2 均衡",
-    desc: "4H 高过滤鳄鱼碎形突破 + 放量阈值40 + 2.5×ATR初始止损 + 3.5×ATR吊灯移动止损 (1.5% 风险)",
+    name: "鳄鱼碎形 P2 旗舰",
+    desc: "4H 高过滤鳄鱼碎形突破 + 放量阈值40(均量50) + 2.5×ATR初始止损 + 3.5×ATR移动止盈 (BTC/ETH 旗舰 1.5% 风险)",
     timeframe: "4H",
     conditions: [
       {
@@ -712,7 +712,7 @@ const WORKSHOP_PRESET_DEFS = {
         fractal_trigger: "close",
         require_mouth_open: false,
         min_vol_level: 40,
-        vol_lookback: 141,
+        vol_lookback: 50,
       },
     ],
     trailMult: "3.5",
@@ -721,8 +721,8 @@ const WORKSHOP_PRESET_DEFS = {
     exitRegimeFlip: false,
   },
   afdsa_p2_agg: {
-    name: "鳄鱼碎形 P2 进取",
-    desc: "4H 高过滤鳄鱼碎形突破 + 放量阈值40 + 2.5×ATR初始止损 + 4×ATR吊灯移动止损 (2% 风险 / 1.5x杠杆)",
+    name: "鳄鱼碎形 P2 全币稳健",
+    desc: "4H 高过滤鳄鱼碎形突破 + 放量阈值40(均量100) + 2.5×ATR初始止损 + 3.5×ATR移动止盈 (BTC/ETH/SOL全正 1.5% 风险)",
     timeframe: "4H",
     conditions: [
       {
@@ -731,12 +731,12 @@ const WORKSHOP_PRESET_DEFS = {
         fractal_trigger: "close",
         require_mouth_open: false,
         min_vol_level: 40,
-        vol_lookback: 141,
+        vol_lookback: 100,
       },
     ],
-    trailMult: "4.0",
-    riskPct: "0.02",
-    maxLev: "1.5",
+    trailMult: "3.5",
+    riskPct: "0.015",
+    maxLev: "1.0",
     exitRegimeFlip: false,
   },
   v2d: {
