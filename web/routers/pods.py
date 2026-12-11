@@ -715,6 +715,38 @@ def _close_pod_sync(ws: TenantWorkspace, pod_id: str) -> dict[str, Any]:
     }
 
 
+def _close_all_pods_sync(ws: TenantWorkspace) -> dict[str, Any]:
+    """Market-close every pod holding an open ledger qty on OKX Demo, then stop all running pods."""
+    cfg = load_pods_config(ws.pods_path, create_if_missing=True)
+    closed_pods: list[str] = []
+    warnings: list[str] = []
+    for p in cfg.pods:
+        if st.pod_open_position_qty(ws, p.pod_id) > 1e-9:
+            res = _close_pod_sync(ws, p.pod_id)
+            closed_pods.append(p.pod_id)
+            warnings.extend(res.get("warnings") or [])
+
+    mgr = st.get_proc_mgr(ws)
+    st_before = mgr.status()
+    running_before = int(st_before.get("running_count", 0))
+    mgr.stop_all()
+    return {
+        "ok": True,
+        "closed_pods": closed_pods,
+        "stopped_count": running_before,
+        "warnings": warnings,
+        "message": f"已完成全平并停止（平仓 {len(closed_pods)} 个、停止 {running_before} 个运行进程）。",
+        "snapshot": st.pods_snapshot(ws),
+    }
+
+
+@router.post("/api/pods/close-all")
+async def api_pods_close_all(
+    user: UserRecord = Depends(st.current_user),
+) -> dict[str, Any]:
+    return await asyncio.to_thread(_close_all_pods_sync, st.tenant_ws(user))
+
+
 @router.post("/api/pods/{pod_id}/close")
 async def api_pod_close(
     pod_id: str,

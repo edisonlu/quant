@@ -4,15 +4,21 @@ async function refreshDemoStatus() {
   const dot = $("nodeDot");
   const txt = $("nodeStateText");
   const btnStop = $("btnStopDemo");
+  const btnCloseAll = $("btnCloseAllDemo");
   const btnPodsStop = $("btnPodsStop");
   const runningCount = Number(st.running_count || (st.running ? 1 : 0));
   if (runningCount > 0) {
     dot.classList.add("running");
-    txt.textContent = `${runningCount} 仓运行中`;
+    txt.textContent = `${runningCount} 币运行中`;
   } else {
     dot.classList.remove("running");
     txt.textContent = "未启动";
   }
+  const hasOpenPos = Boolean(
+    state.lastOverview && Array.isArray(state.lastOverview.pods)
+    && state.lastOverview.pods.some((p) => Math.abs(Number(p.virtual_qty || 0)) > 1e-9)
+  );
+  if (btnCloseAll) btnCloseAll.disabled = (runningCount === 0 && !hasOpenPos);
   if (state.podsData && state.podsData.config) {
     state.podsData.proc_status = st;
     syncGlobalPodButtons();
@@ -316,15 +322,23 @@ async function refreshDeskOverview() {
   state.prevPrices = nextPrices;
   const startDemoBtn = $("btnStartDemo");
   const stopDemoBtn = $("btnStopDemo");
+  const closeAllBtn = $("btnCloseAllDemo");
+  const runningCnt = allPods.filter((p) => p.running).length;
+  const hasOpenPosAny = allPods.some((p) => Math.abs(Number(p.virtual_qty || 0)) > 1e-9);
   if (startDemoBtn) {
     const startableCnt = pods.filter((p) => p.enabled && !p.running).length;
     startDemoBtn.disabled = startableCnt === 0;
-    startDemoBtn.title = startableCnt === 0 ? "没有待启动的已启用独立仓" : "";
+    startDemoBtn.title = startableCnt === 0 ? "没有待启动的激活方案" : "";
   }
   if (stopDemoBtn) {
-    const runningCnt = pods.filter((p) => p.running).length;
     stopDemoBtn.disabled = runningCnt === 0;
-    stopDemoBtn.title = runningCnt === 0 ? "当前没有运行中的独立仓" : "";
+    stopDemoBtn.title = runningCnt === 0 ? "当前没有运行中的币种策略" : "";
+  }
+  if (closeAllBtn) {
+    closeAllBtn.disabled = (runningCnt === 0 && !hasOpenPosAny);
+    closeAllBtn.title = (runningCnt === 0 && !hasOpenPosAny)
+      ? "当前没有持仓或运行中的币种策略"
+      : "市价平掉所有未平持仓并停止全部运行中的币种策略";
   }
 
   state.lastEvents = ov.events || [];
@@ -995,6 +1009,33 @@ $("btnStopDemo").addEventListener("click", async () => {
     if (typeof showToast === "function") showToast(`全部停止失败: ${err.message}`, "err");
   }
 });
+
+if ($("btnCloseAllDemo")) {
+  $("btnCloseAllDemo").addEventListener("click", async () => {
+    const ok = typeof openConfirmModal === "function"
+      ? await openConfirmModal({
+          title: "一键全平并停止",
+          badge: "市价全平 + 全部停止",
+          badgeTone: "danger",
+          message: "确认向 OKX 市价平掉所有未平持仓并停止全部运行中的币种策略？",
+          detail: "系统将逐个撤销未成交网格挂单、市价平仓结算账本，并停止所有正在运行的交易进程。",
+          confirmText: "确认全平并停止",
+          tone: "danger",
+        })
+      : window.confirm("确认向 OKX 市价平掉所有未平持仓并停止全部运行中的策略？");
+    if (!ok) return;
+    const btn = $("btnCloseAllDemo");
+    btn.disabled = true;
+    try {
+      const res = await apiFetch("/api/pods/close-all", { method: "POST" });
+      if (res && res.snapshot) state.podsData = res.snapshot;
+      if (typeof showToast === "function") showToast((res && res.message) || "已完成全平并停止", "ok");
+      await Promise.all([refreshDemoStatus(), refreshDeskOverview(), refreshDeskFills(), loadPods()]);
+    } catch (err) {
+      if (typeof showToast === "function") showToast(`全平并停止失败: ${err.message}`, "err");
+    }
+  });
+}
 
 if ($("btnRefreshLogs")) $("btnRefreshLogs").addEventListener("click", refreshLogs);
 if ($("btnClearLogBox")) {

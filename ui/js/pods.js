@@ -681,6 +681,44 @@ function renderPodsView(opts = {}) {
   const totalNetPnl = totalLiveEq - totalCap;
   const totalRetPct = totalCap > 0 ? (totalNetPnl / totalCap) * 100 : 0;
 
+  if ($("podsKpiCapital")) $("podsKpiCapital").textContent = `${fmtNum(totalCap)} U`;
+  if ($("podsKpiLedger")) $("podsKpiLedger").textContent = `${fmtNum(totalLiveEq)} U`;
+  const pnlKpiEl = $("podsKpiMode");
+  if (pnlKpiEl) {
+    pnlKpiEl.className = `kpi-val ${clsSigned(totalNetPnl)}`;
+    pnlKpiEl.textContent = `${fmtNum(totalNetPnl, 2, true)} U (${fmtNum(totalRetPct, 2, true)}%)`;
+  }
+
+  const warnBox = $("podsWarnBox");
+  const warnSum = $("podsWarnSummary");
+  const warnBody = $("podsWarnBody");
+  const warns = pd.warnings || [];
+  if (warnBox && warnSum && warnBody) {
+    if (warns.length) {
+      warnBox.style.display = "block";
+      const wKey = warns.join("\n");
+      if (warnBox.dataset.warnKey !== wKey) {
+        warnBox.dataset.warnKey = wKey;
+        warnSum.textContent = `运行提示（${warns.length} 条，点击展开说明）`;
+        warnBody.innerHTML = warns.map((w) => `<div>⚠ ${escHtml(w)}</div>`).join("");
+      }
+    } else {
+      warnBox.style.display = "none";
+      warnBox.dataset.warnKey = "";
+      warnBody.innerHTML = "";
+    }
+  }
+
+  const stratOpts = (selectedId) =>
+    (state.strategies || [])
+      .map((s) => `<option value="${s.strategy_id}" ${s.strategy_id === selectedId ? "selected" : ""}>${s.name}</option>`)
+      .join("");
+  const stratShortName = (sid) => {
+    const found = (state.strategies || []).find((s) => s.strategy_id === sid);
+    if (!found) return sid || "-";
+    return String(found.name || sid).replace(/\s*\(.*?\)\s*/g, "").trim();
+  };
+
   const coinOrder = [];
   const coinGroups = {};
   pods.forEach((pod) => {

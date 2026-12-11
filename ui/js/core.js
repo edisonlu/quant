@@ -876,7 +876,7 @@ function openClosePodModal(podInfo = {}, onConfirm) {
   const badge = `${sideLabel}${podInfo.leverage ? ` · ${podInfo.leverage}x` : ""}`;
   const badgeTone = isLong ? "long" : "short";
   const coin = String(podInfo.coin || "").toUpperCase();
-  const subtitle = `${podInfo.name || podInfo.pod_id || "独立仓"}${coin ? ` · ${coin}-USDT-SWAP` : ""}`;
+  const subtitle = `${podInfo.name || podInfo.pod_id || "币种方案"}${coin ? ` · ${coin}-USDT-SWAP` : ""}`;
   const digits = coin === "BTC" ? 1 : 2;
 
   let qtyStr = "-";
@@ -896,7 +896,7 @@ function openClosePodModal(podInfo = {}, onConfirm) {
   const entryStr = fmtNum(podInfo.entry_price, digits);
   const markStr = fmtNum(podInfo.mark_price, digits);
   const isGrid = String(podInfo.strategy_id || "").includes("grid") || String(podInfo.name || "").includes("网格");
-  const scopeNote = `仅按本仓账本数量向 OKX 市价平仓并停止该仓进程，不影响同币种其他独立仓。${isGrid ? "将同步撤销本仓未成交挂单。" : ""}`;
+  const scopeNote = `将按当前方案持仓数量向 OKX 市价平仓并停止该币种运行进程。${isGrid ? "将同步撤销未成交挂单。" : ""}`;
 
   const bodyHtml = `
     <div class="ql-close-hero">
