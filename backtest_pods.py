@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -19,13 +20,15 @@ from nautilus_trader.backtest.engine import BacktestEngine
 from nautilus_trader.backtest.models import FillModel
 from nautilus_trader.config import LoggingConfig
 from nautilus_trader.model.currencies import USDT
+from nautilus_trader.model.data import Bar
 from nautilus_trader.model.data import BarType
 from nautilus_trader.model.enums import AccountType
 from nautilus_trader.model.enums import OmsType
 from nautilus_trader.model.identifiers import TraderId
 from nautilus_trader.model.identifiers import Venue
 from nautilus_trader.model.objects import Money
-from nautilus_trader.persistence.wranglers import BarDataWrangler
+from nautilus_trader.model.objects import Price
+from nautilus_trader.model.objects import Quantity
 
 from backtest_multitimeframe import resample_timeframe
 from backtest_perp_trend import load_1h_csv
@@ -53,6 +56,34 @@ def _metrics(eq: pd.Series) -> dict[str, float]:
         else 0.0
     )
     return {"ret_pct": ret_pct, "dd_pct": dd_pct, "sharpe": sharpe}
+
+
+def _df_to_nautilus_bars(df_tf: pd.DataFrame, bar_type: BarType, instrument: Any) -> list[Bar]:
+    """Construct Nautilus Bar objects directly from OHLCV DataFrame (pandas 3.x CoW & us-unit safe)."""
+    if df_tf.empty:
+        return []
+    pp = instrument.price_precision
+    sp = instrument.size_precision
+    idx_ns = df_tf.index.as_unit("ns") if hasattr(df_tf.index, "as_unit") else df_tf.index
+    ts_arr = idx_ns.asi8.tolist()
+    o_arr = df_tf["open"].to_numpy(dtype=np.float64, copy=True).tolist()
+    h_arr = df_tf["high"].to_numpy(dtype=np.float64, copy=True).tolist()
+    l_arr = df_tf["low"].to_numpy(dtype=np.float64, copy=True).tolist()
+    c_arr = df_tf["close"].to_numpy(dtype=np.float64, copy=True).tolist()
+    v_arr = df_tf["volume"].to_numpy(dtype=np.float64, copy=True).tolist()
+    return [
+        Bar(
+            bar_type,
+            Price(o, pp),
+            Price(h, pp),
+            Price(l, pp),
+            Price(c, pp),
+            Quantity(v if v >= 0.0 else 0.0, sp),
+            ts,
+            ts,
+        )
+        for ts, o, h, l, c, v in zip(ts_arr, o_arr, h_arr, l_arr, c_arr, v_arr)
+    ]
 
 
 def _load_intraday_data(exchange: str, coin: str, period: str, tf: str) -> pd.DataFrame:
@@ -122,7 +153,7 @@ def run_single_pod_backtest(
         engine.add_instrument(instrument)
 
         bar_type = BarType.from_str(f"{instrument.id}-{bar_spec}")
-        bars = BarDataWrangler(bar_type=bar_type, instrument=instrument).process(df_tf.copy())
+        bars = _df_to_nautilus_bars(df_tf, bar_type, instrument)
         engine.add_data(bars)
 
         coin_1h[coin_u] = df_1h
