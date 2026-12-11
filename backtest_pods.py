@@ -113,16 +113,16 @@ def run_single_pod_backtest(
         if period in ("30d", "90d") and not df_tf.empty:
             days_win = 30 if period == "30d" else 90
             cutoff = df_tf.index[-1] - pd.Timedelta(days=days_win)
-            df_tf = df_tf.loc[df_tf.index >= cutoff]
+            df_tf = df_tf.loc[df_tf.index >= cutoff].copy()
             if not df_tf.empty:
                 df_1h_sub = df_1h.loc[df_1h.index >= (df_tf.index[0] - pd.Timedelta(hours=1))]
                 if not df_1h_sub.empty:
-                    df_1h = df_1h_sub
+                    df_1h = df_1h_sub.copy()
         instrument = make_perp_instrument(exchange, coin_u)
         engine.add_instrument(instrument)
 
         bar_type = BarType.from_str(f"{instrument.id}-{bar_spec}")
-        bars = BarDataWrangler(bar_type=bar_type, instrument=instrument).process(df_tf)
+        bars = BarDataWrangler(bar_type=bar_type, instrument=instrument).process(df_tf.copy())
         engine.add_data(bars)
 
         coin_1h[coin_u] = df_1h
