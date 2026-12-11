@@ -466,15 +466,25 @@ def ensure_backtest_data(
     periods: list[str] | None = None,
     data_dir: Path = Path("data"),
     proxy_url: str | None = None,
+    timeframes: list[str] | None = None,
 ) -> list[str]:
-    """Ensure required 1h OHLCV & funding CSVs exist for the requested coins/exchange/periods."""
+    """Ensure required OHLCV (1h + optional 5m/15m) & funding CSVs exist for requested params."""
     norm_coins = list(dict.fromkeys(c.strip().upper() for c in coins if c and c.strip()))
     if not norm_coins:
         return []
     ex = exchange.strip().lower()
     if ex not in ("okx", "binance"):
         raise ValueError(f"Unsupported exchange: {exchange}")
-    req_periods = list(dict.fromkeys(str(p).strip() for p in (periods or ["2024", "2026"]) if str(p).strip()))
+    raw_periods = [str(p).strip() for p in (periods or ["2024", "2026"]) if str(p).strip()]
+    req_periods = list(dict.fromkeys("2026" if p in ("30d", "90d") else p for p in raw_periods))
+    tf_alias = {"5MIN": "5M", "15MIN": "15M"}
+    req_tfs = list(
+        dict.fromkeys(
+            tf_alias.get(str(t).strip().upper(), str(t).strip().upper())
+            for t in (timeframes or [])
+            if str(t).strip()
+        )
+    )
 
     tasks: dict[Path, tuple[str, tuple[Any, ...]]] = {}
     for coin in norm_coins:
@@ -505,6 +515,15 @@ def ensure_backtest_data(
                     tasks.setdefault(fp_bin, ("bin_fund", (bin_sym, "2026-01", "2026-11", fp_bin)))
                     tasks.setdefault(fp_okx, ("okx_fund", (okx_sym, fp_okx)))
 
+            for tf in req_tfs:
+                if tf in ("5M", "15M"):
+                    iv = "5m" if tf == "5M" else "15m"
+                    okx_cached = data_dir / f"OKX-{coin}-SWAP-{iv}-{period}.csv"
+                    if ex == "okx" and okx_cached.exists() and okx_cached.stat().st_size > 0:
+                        continue
+                    kp_intra = data_dir / f"{bin_sym}-PERP-{iv}-{period}.csv"
+                    tasks.setdefault(kp_intra, ("bin_kline_iv", (bin_sym, iv, start_ym, end_ym, kp_intra)))
+
     missing = [
         (path, kind, args)
         for path, (kind, args) in tasks.items()
@@ -524,6 +543,9 @@ def ensure_backtest_data(
             if kind == "bin_kline":
                 bin_sym, start_ym, end_ym, out_p = args
                 download_binance_perp_klines(session, bin_sym, "1h", start_ym, end_ym, out_p, raw_dir)
+            elif kind == "bin_kline_iv":
+                bin_sym, iv, start_ym, end_ym, out_p = args
+                download_binance_perp_klines(session, bin_sym, iv, start_ym, end_ym, out_p, raw_dir)
             elif kind == "bin_fund":
                 bin_sym, start_ym, end_ym, out_p = args
                 download_binance_funding(session, bin_sym, start_ym, end_ym, out_p, raw_dir)

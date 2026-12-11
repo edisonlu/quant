@@ -976,6 +976,7 @@ def ensure_backtest_data_locked(
     exchange: str,
     periods: list[str],
     proxy_url: str | None = None,
+    timeframes: list[str] | None = None,
 ) -> list[str]:
     if not coins:
         return []
@@ -987,6 +988,7 @@ def ensure_backtest_data_locked(
             periods=periods,
             data_dir=ROOT_DIR / "data",
             proxy_url=resolved_proxy or None,
+            timeframes=timeframes,
         )
 
 

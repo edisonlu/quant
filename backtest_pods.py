@@ -28,6 +28,7 @@ from nautilus_trader.model.objects import Money
 from nautilus_trader.persistence.wranglers import BarDataWrangler
 
 from backtest_multitimeframe import resample_timeframe
+from backtest_perp_trend import load_1h_csv
 from backtest_perp_trend import make_perp_instrument
 from backtest_portfolio_trend import _load_coin_data
 from backtest_portfolio_trend import _reconstruct_multi_coin_equity
@@ -37,6 +38,7 @@ from pods_store import detect_pod_conflicts
 from pods_store import load_pods_config
 from strategies.registry import StrategySpec
 from strategies.registry import build_pod_strategies
+from strategies.registry import normalize_timeframe
 from strategies.registry import timeframe_to_bar_spec
 
 
@@ -51,6 +53,22 @@ def _metrics(eq: pd.Series) -> dict[str, float]:
         else 0.0
     )
     return {"ret_pct": ret_pct, "dd_pct": dd_pct, "sharpe": sharpe}
+
+
+def _load_intraday_data(exchange: str, coin: str, period: str, tf: str) -> pd.DataFrame:
+    """Load 5m/15m OHLCV CSV (OKX native cache first, fallback to Binance PERP cache)."""
+    coin_u = coin.upper()
+    iv = "5m" if tf == "5M" else "15m"
+    candidates: list[Path] = []
+    if exchange.lower() == "okx":
+        candidates.append(Path(f"data/OKX-{coin_u}-SWAP-{iv}-{period}.csv"))
+    candidates.append(Path(f"data/{coin_u}USDT-PERP-{iv}-{period}.csv"))
+    for path in candidates:
+        if path.exists() and path.stat().st_size > 0:
+            return load_1h_csv(path)
+    raise FileNotFoundError(
+        f"缺少 {coin_u} {tf} ({period}) 历史行情文件：{candidates[0]}"
+    )
 
 
 def run_single_pod_backtest(
@@ -81,17 +99,25 @@ def run_single_pod_backtest(
     coin_1h: dict[str, pd.DataFrame] = {}
     coin_funding: dict[str, pd.DataFrame] = {}
     inst_to_coin: dict[str, str] = {}
-    if pod.timeframe.strip().upper() in ("5M", "5MIN", "15M", "15MIN"):
-        raise ValueError(
-            f"仓位 {pod.pod_id} 周期为 {pod.timeframe}：本地离线回测历史数据为 1H 粒度，"
-            "暂不支持 5M / 15M 离线回测（不影响 OKX 模拟盘 / 实盘运行）。"
-        )
-    bar_spec = timeframe_to_bar_spec(pod.timeframe)
+    norm_tf = normalize_timeframe(pod.timeframe)
+    bar_spec = timeframe_to_bar_spec(norm_tf)
+    base_period = "2026" if period in ("30d", "90d") else period
 
     for coin in pod.coins:
         coin_u = coin.upper()
-        df_1h, df_fund = _load_coin_data(exchange, coin_u, period)
-        df_tf = resample_timeframe(df_1h, pod.timeframe)
+        df_1h, df_fund = _load_coin_data(exchange, coin_u, base_period)
+        if norm_tf in ("5M", "15M"):
+            df_tf = _load_intraday_data(exchange, coin_u, base_period, norm_tf)
+        else:
+            df_tf = resample_timeframe(df_1h, norm_tf)
+        if period in ("30d", "90d") and not df_tf.empty:
+            days_win = 30 if period == "30d" else 90
+            cutoff = df_tf.index[-1] - pd.Timedelta(days=days_win)
+            df_tf = df_tf.loc[df_tf.index >= cutoff]
+            if not df_tf.empty:
+                df_1h_sub = df_1h.loc[df_1h.index >= (df_tf.index[0] - pd.Timedelta(hours=1))]
+                if not df_1h_sub.empty:
+                    df_1h = df_1h_sub
         instrument = make_perp_instrument(exchange, coin_u)
         engine.add_instrument(instrument)
 

@@ -982,8 +982,14 @@ if ($("btnSbBacktest")) {
       return;
     }
     btn.disabled = true;
-    btn.textContent = "检测数据 / 回测中...";
-    setSbBanner("ok", "正在自动检测历史行情并运行策略回测预览...");
+    const isShortTf = base.default_timeframe === "5M" || base.default_timeframe === "15M";
+    btn.textContent = isShortTf ? "准备短周期数据 / 回测中..." : "检测数据 / 回测中...";
+    setSbBanner(
+      "ok",
+      isShortTf
+        ? "正在自动检测/下载短周期历史 K 线并运行回测预览（首次拉取 5M/15M 约需数秒）..."
+        : "正在自动检测历史行情并运行策略回测预览..."
+    );
     try {
       const res = await apiFetch("/api/strategies/custom/backtest", {
         method: "POST",

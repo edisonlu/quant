@@ -56,14 +56,38 @@ def _compute_ema_adjust_false(values: list[float], period: int) -> list[float]:
 def _compute_wilder_atr(bars: list[tuple[float, ...]], period: int) -> float | None:
     if len(bars) < period + 1 or period <= 0:
         return None
-    trs: list[float] = []
-    for i in range(1, len(bars)):
-        _, h, l, _ = bars[i][-4], bars[i][-3], bars[i][-2], bars[i][-1]
-        prev_c = bars[i - 1][-1]
-        trs.append(max(h - l, abs(h - prev_c), abs(l - prev_c)))
-    atr = sum(trs[:period]) / period
-    for tr in trs[period:]:
-        atr = ((atr * (period - 1)) + tr) / period
+    cap = period * 8 + 2
+    if len(bars) > cap:
+        bars = bars[-cap:]
+    tr_sum = 0.0
+    prev_c = bars[0][-1]
+    for i in range(1, period + 1):
+        b = bars[i]
+        h, l, c = b[-3], b[-2], b[-1]
+        d1 = h - l
+        d2 = h - prev_c
+        if d2 < 0.0:
+            d2 = -d2
+        d3 = l - prev_c
+        if d3 < 0.0:
+            d3 = -d3
+        tr_sum += d1 if d1 >= d2 and d1 >= d3 else (d2 if d2 >= d3 else d3)
+        prev_c = c
+    atr = tr_sum / period
+    p_minus_1 = period - 1
+    for i in range(period + 1, len(bars)):
+        b = bars[i]
+        h, l, c = b[-3], b[-2], b[-1]
+        d1 = h - l
+        d2 = h - prev_c
+        if d2 < 0.0:
+            d2 = -d2
+        d3 = l - prev_c
+        if d3 < 0.0:
+            d3 = -d3
+        tr = d1 if d1 >= d2 and d1 >= d3 else (d2 if d2 >= d3 else d3)
+        atr = ((atr * p_minus_1) + tr) / period
+        prev_c = c
     return atr
 
 
@@ -247,6 +271,17 @@ def _eval_fractal_alligator_signal(
 
     if min_vol_level > 0.0 and n_bars < vol_lookback:
         return "NONE"
+    if min_vol_level > 0.0:
+        med_vol = sum(volumes[-vol_lookback:]) / float(vol_lookback)
+        cur_vol = volumes[-1]
+        vol_level = (100.0 - med_vol * 100.0 / cur_vol) if (med_vol > 0.0 and cur_vol > med_vol) else 0.0
+        if vol_level < min_vol_level:
+            return "NONE"
+    win_cap = max(350, vol_lookback + 150)
+    if n_bars > win_cap:
+        bars = bars[-win_cap:]
+        volumes = volumes[-win_cap:]
+        n_bars = len(bars)
 
     highs = [b[2] for b in bars]
     lows = [b[3] for b in bars]
@@ -268,14 +303,13 @@ def _eval_fractal_alligator_signal(
         if highs[k - 1] < h_n and highs[k] < h_n:
             up_flat = False
             for eq_cnt in range(5):
-                if k >= 4 + eq_cnt:
-                    if (
-                        all(highs[k - j] <= h_n for j in range(3, 3 + eq_cnt))
-                        and highs[k - 3 - eq_cnt] < h_n
-                        and highs[k - 4 - eq_cnt] < h_n
-                    ):
-                        up_flat = True
-                        break
+                if k < 4 + eq_cnt:
+                    break
+                if eq_cnt > 0 and highs[k - 2 - eq_cnt] > h_n:
+                    break
+                if highs[k - 3 - eq_cnt] < h_n and highs[k - 4 - eq_cnt] < h_n:
+                    up_flat = True
+                    break
             if up_flat:
                 if strict == "high":
                     l_v, t_v, j_v = lips_s[c_idx], teeth_s[c_idx], jaw_s[c_idx]
@@ -292,14 +326,13 @@ def _eval_fractal_alligator_signal(
         if lows[k - 1] > l_n and lows[k] > l_n:
             dn_flat = False
             for eq_cnt in range(5):
-                if k >= 4 + eq_cnt:
-                    if (
-                        all(lows[k - j] >= l_n for j in range(3, 3 + eq_cnt))
-                        and lows[k - 3 - eq_cnt] > l_n
-                        and lows[k - 4 - eq_cnt] > l_n
-                    ):
-                        dn_flat = True
-                        break
+                if k < 4 + eq_cnt:
+                    break
+                if eq_cnt > 0 and lows[k - 2 - eq_cnt] < l_n:
+                    break
+                if lows[k - 3 - eq_cnt] > l_n and lows[k - 4 - eq_cnt] > l_n:
+                    dn_flat = True
+                    break
             if dn_flat:
                 if strict == "high":
                     l_v, t_v, j_v = lips_s[c_idx], teeth_s[c_idx], jaw_s[c_idx]
@@ -353,13 +386,6 @@ def _eval_fractal_alligator_signal(
         if trig_short and not (l_now < t_now < j_now and c_now < l_now):
             trig_short = False
         if not trig_long and not trig_short:
-            return "NONE"
-
-    if min_vol_level > 0.0:
-        med_vol = sum(volumes[-vol_lookback:]) / float(vol_lookback)
-        cur_vol = volumes[-1]
-        vol_level = (100.0 - med_vol * 100.0 / cur_vol) if (med_vol > 0.0 and cur_vol > med_vol) else 0.0
-        if vol_level < min_vol_level:
             return "NONE"
 
     if trig_long:
@@ -425,6 +451,37 @@ class PerpRuleTPSL(BasePodStrategy):
         self._cooldown_left: int = 0
         self._pending_entry_risk_dist: float = 0.0
         self._last_fill_reason: str = ""
+        self._htf_cache: dict[tuple[str, int], list[tuple[int, float, float, float, float]]] = {}
+
+    def _get_closed_htf_bars(
+        self,
+        bars: list[tuple[int, float, float, float, float]],
+        htf_tf: str,
+    ) -> list[tuple[int, float, float, float, float]]:
+        if not bars:
+            return []
+        htf_tf_u = htf_tf.upper()
+        htf_sec = _HTF_TO_SECONDS.get(htf_tf_u, 86400)
+        htf_ns = htf_sec * 1_000_000_000
+        if htf_ns <= self._bar_period_ns_val:
+            return list(bars)
+        ts_is_open = bool(self.config.request_historical_bars)
+        now_close_ns = (bars[-1][0] + self._bar_period_ns_val) if ts_is_open else bars[-1][0]
+        bucket_key = (htf_tf_u, int(now_close_ns // htf_ns))
+        cached = self._htf_cache.get(bucket_key)
+        if cached is not None:
+            return cached
+        res = _resample_closed_htf_bars(
+            bars,
+            htf_tf=htf_tf_u,
+            bar_period_ns=self._bar_period_ns_val,
+            ts_is_open=ts_is_open,
+            cutoff_close_ns=now_close_ns,
+        )
+        for old_k in [k for k in self._htf_cache if k[0] == htf_tf_u]:
+            del self._htf_cache[old_k]
+        self._htf_cache[bucket_key] = res
+        return res
 
     def _compute_min_bars_needed(self) -> int:
         need = self._atr_period + 2
@@ -485,6 +542,7 @@ class PerpRuleTPSL(BasePodStrategy):
         closed_bars = self._closed_cached_bars()
         self._history.clear()
         self._vol_history.clear()
+        self._htf_cache.clear()
         for bar in closed_bars:
             if not bar.is_single_price():
                 self._history.append(
@@ -680,12 +738,7 @@ class PerpRuleTPSL(BasePodStrategy):
             htf_tf = str(cond.get("htf_tf", "1D")).upper()
             fast_p = int(cond.get("fast_period", 10))
             slow_p = int(cond.get("slow_period", 30))
-            htf_bars = _resample_closed_htf_bars(
-                bars,
-                htf_tf=htf_tf,
-                bar_period_ns=self._bar_period_ns_val,
-                ts_is_open=bool(self.config.request_historical_bars),
-            )
+            htf_bars = self._get_closed_htf_bars(bars, htf_tf)
             if len(htf_bars) < slow_p + 1:
                 return "NONE"
             htf_closes = [b[-1] for b in htf_bars]
@@ -712,17 +765,13 @@ class PerpRuleTPSL(BasePodStrategy):
             if len(bars) < max(long_len, 15) + 2:
                 return "NONE"
 
+            nm_slice = bars[-max(300, (long_len + signal_len) * 8):]
             curr_scores = _compute_neural_score_series(
-                bars, short_len, long_len, signal_len, w_cross, w_trend, w_accel
+                nm_slice, short_len, long_len, signal_len, w_cross, w_trend, w_accel
             )
             if use_mtf:
-                ts_is_open = bool(self.config.request_historical_bars)
-                htf_curr = _resample_closed_htf_bars(
-                    bars, htf_tf=htf_tf, bar_period_ns=self._bar_period_ns_val, ts_is_open=ts_is_open
-                )
-                htf_prev = _resample_closed_htf_bars(
-                    bars[:-1], htf_tf=htf_tf, bar_period_ns=self._bar_period_ns_val, ts_is_open=ts_is_open
-                )
+                htf_curr = self._get_closed_htf_bars(bars, htf_tf)
+                htf_prev = self._get_closed_htf_bars(bars[:-1], htf_tf)
                 if len(htf_prev) < max(long_len, 15) + 1:
                     return "NONE"
                 htf_scores_curr = _compute_neural_score_series(

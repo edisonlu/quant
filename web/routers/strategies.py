@@ -41,7 +41,7 @@ class CustomStrategyBacktestPayload(BaseModel):
     definition: dict[str, Any] = Field(default_factory=dict)
     coin: str = "BTC"
     exchange: Literal["okx", "binance"] = "okx"
-    period: Literal["2024", "2026"] = "2026"
+    period: Literal["2024", "2026", "90d", "30d"] = "2026"
     initial_capital_usdt: float = Field(default=100.0, gt=0.0)
     leverage: int = Field(default=3, ge=1, le=100)
 
@@ -202,6 +202,7 @@ async def api_custom_strategy_backtest(
             payload.exchange,
             [payload.period],
             proxy_url=user_proxy,
+            timeframes=[norm_tf],
         )
         res = run_single_pod_backtest(
             preview_pod,
