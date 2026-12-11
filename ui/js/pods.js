@@ -716,7 +716,11 @@ function renderPodsView(opts = {}) {
   const stratShortName = (sid) => {
     const found = (state.strategies || []).find((s) => s.strategy_id === sid);
     if (!found) return sid || "-";
-    return String(found.name || sid).replace(/\s*\(.*?\)\s*/g, "").trim();
+    return String(found.name || sid)
+      .replace(/\s*\(.*?\)\s*/g, "")
+      .replace(/^\[[^\]]+\]\s*/, "")
+      .replace(/^Strategy\s+[A-Z]\s*[—-]\s*/i, "")
+      .trim();
   };
 
   const coinOrder = [];
@@ -792,22 +796,26 @@ function renderPodsView(opts = {}) {
         ? `<span class="coin-price-meta tabular muted">${fmtNum(tk.last, pxDigits)}${tk.change_24h_pct !== undefined && tk.change_24h_pct !== null ? ` <span class="${clsSigned(tk.change_24h_pct)}">(${fmtNum(tk.change_24h_pct, 2, true)}%)</span>` : ""}</span>`
         : "";
 
+      const activeCount = group.filter((gp) => gp.enabled || Boolean(podsProc[gp.pod_id] && podsProc[gp.pod_id].running)).length;
+      const multiActive = activeCount > 1;
       const runBtnHtml = isRunning
         ? `<button class="btn btn-danger btn-sm pod-card-ctl" data-pod-id="${p.pod_id}" data-pod-action="stop">停止</button>`
-        : (p.enabled
-            ? `<button class="btn btn-profit btn-sm pod-card-ctl" data-pod-id="${p.pod_id}" data-pod-action="start">启动</button>`
-            : `<button class="btn btn-sm pod-activate-btn" type="button" data-pod-id="${p.pod_id}" data-activate-start="0">设为当前</button>
-               <button class="btn btn-profit btn-sm pod-activate-btn" type="button" data-pod-id="${p.pod_id}" data-activate-start="1">切换并启动</button>`);
+        : (multiActive
+            ? `<button class="btn btn-sm pod-activate-btn" type="button" data-pod-id="${p.pod_id}" data-activate-start="0">仅保留此方案</button>
+               <button class="btn btn-profit btn-sm pod-activate-btn" type="button" data-pod-id="${p.pod_id}" data-activate-start="1">仅启动此方案</button>`
+            : (p.enabled
+                ? `<button class="btn btn-profit btn-sm pod-card-ctl" data-pod-id="${p.pod_id}" data-pod-action="start">启动</button>`
+                : `<button class="btn btn-sm pod-activate-btn" type="button" data-pod-id="${p.pod_id}" data-activate-start="0">设为当前</button>
+                   <button class="btn btn-profit btn-sm pod-activate-btn" type="button" data-pod-id="${p.pod_id}" data-activate-start="1">切换并启动</button>`));
       const closeCardBtnHtml = hasOpenPos
         ? `<button class="btn btn-sm pod-card-ctl" data-pod-id="${p.pod_id}" data-pod-name="${escHtml(coinKey + ' ' + p.name)}" data-pod-qty="${vQty.toFixed(4)}" data-pod-action="close" style="background:rgba(245,158,11,.16);color:#fbbf24;border:1px solid rgba(245,158,11,.4);">平仓</button>`
         : "";
 
       const dllVal = Number(p.daily_loss_limit_pct ?? 0);
       const dllTag = dllVal > 0 ? `熔断 ${(dllVal * 100).toFixed(0)}%` : "熔断关";
-      const multiActive = group.filter((gp) => gp.enabled || Boolean(podsProc[gp.pod_id] && podsProc[gp.pod_id].running)).length > 1;
       const profilesBarHtml = `
         <div class="coin-profiles-bar ${multiActive ? "has-warn" : ""}">
-          ${multiActive ? `<div class="coin-profile-warn">⚠ 当前存在 ${group.filter((gp) => gp.enabled || Boolean(podsProc[gp.pod_id] && podsProc[gp.pod_id].running)).length} 个同时激活的方案；点选目标方案并点击「切换并启动」即可自动归并为单活</div>` : ""}
+          ${multiActive ? `<div class="coin-profile-warn">⚠ 当前存在 ${activeCount} 个同时激活的方案（历史多方案并存）；选中目标方案后点击下方「仅保留此方案」或「仅启动此方案」即可归并为单活</div>` : ""}
           <div class="coin-profile-tabs">
             ${group.map((gp) => {
               const gRun = Boolean(podsProc[gp.pod_id] && podsProc[gp.pod_id].running);
