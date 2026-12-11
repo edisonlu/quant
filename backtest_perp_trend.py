@@ -137,16 +137,58 @@ _PERP_SPECS: dict[tuple[str, str], dict] = {
 }
 
 
-def make_perp_instrument(exchange: str, coin: str = "BTC") -> CryptoPerpetual:
+def make_perp_instrument(
+    exchange: str,
+    coin: str = "BTC",
+    sample_price: float | None = None,
+) -> CryptoPerpetual:
     """Create Binance or OKX USDT-M perpetual instrument with VIP0 fees."""
-    key = (exchange.lower(), coin.upper())
-    if key not in _PERP_SPECS:
-        raise ValueError(f"Unsupported exchange/coin: {key}")
+    ex = exchange.lower()
+    coin_u = coin.upper()
+    key = (ex, coin_u)
 
     base = CryptoPerpetual.to_dict(TestInstrumentProvider.btcusdt_perp_binance())
     base["maker_fee"] = "0.000200"
     base["taker_fee"] = "0.000500"
-    base.update(_PERP_SPECS[key])
+    if key in _PERP_SPECS:
+        base.update(_PERP_SPECS[key])
+        return CryptoPerpetual.from_dict(base)
+
+    if ex not in ("okx", "binance"):
+        raise ValueError(f"Unsupported exchange/coin: {key}")
+
+    px = float(sample_price) if (sample_price is not None and sample_price > 0) else 1.0
+    if px >= 1000:
+        pp = 1
+    elif px >= 10:
+        pp = 2
+    elif px >= 1:
+        pp = 4
+    elif px >= 0.01:
+        pp = 5
+    elif px >= 0.0001:
+        pp = 7
+    else:
+        pp = 8
+    inc = f"0.{'0' * (pp - 1)}1"
+    inst_id = f"{coin_u}-USDT-SWAP.OKX" if ex == "okx" else f"{coin_u}USDT-PERP.BINANCE"
+    raw_sym = f"{coin_u}-USDT-SWAP" if ex == "okx" else f"{coin_u}USDT"
+    base.update(
+        {
+            "id": inst_id,
+            "raw_symbol": raw_sym,
+            "base_currency": coin_u,
+            "price_precision": pp,
+            "price_increment": inc,
+            "min_price": inc,
+            "max_price": f"{10_000_000:.{pp}f}",
+            "size_precision": 4,
+            "size_increment": "0.0001",
+            "min_quantity": "0.0001",
+            "max_quantity": "10000000000.0000",
+            "min_notional": "1.00000000 USDT",
+        }
+    )
     return CryptoPerpetual.from_dict(base)
 
 

@@ -971,6 +971,187 @@ if ($("btnSbSave")) {
   });
 }
 
+let _sbCoinComboIdx = -1;
+
+function _sbNormalizeCoin(raw) {
+  if (typeof _normalizeCoinInput === "function") return _normalizeCoinInput(raw);
+  return String(raw || "")
+    .trim()
+    .toUpperCase()
+    .replace(/-USDT(-SWAP)?$/i, "")
+    .trim();
+}
+
+function _getSbBacktestCoins() {
+  const capsList = typeof _getCapInstruments === "function" ? _getCapInstruments() : null;
+  if (Array.isArray(capsList) && capsList.length) return capsList;
+  return [
+    { coin: "BTC", ct_val: 0.01, max_lever: 100 },
+    { coin: "ETH", ct_val: 0.1, max_lever: 100 },
+    { coin: "SOL", ct_val: 1, max_lever: 50 },
+    { coin: "XRP" },
+    { coin: "DOGE" },
+    { coin: "SUI" },
+    { coin: "LINK" },
+    { coin: "AAVE" },
+    { coin: "LTC" },
+    { coin: "BNB" },
+  ];
+}
+
+function renderSbCoinComboMenu(query = "", showAll = false) {
+  const menu = $("sbBtCoinDropdown");
+  if (!menu) return;
+  const q = _sbNormalizeCoin(query);
+  const all = _getSbBacktestCoins();
+  const currentVal = _sbNormalizeCoin($("sbBtCoin") ? $("sbBtCoin").value : "");
+  _sbCoinComboIdx = -1;
+
+  const renderItem = (item, customLabel = "") => {
+    const c = item.coin;
+    const isSel = c === currentVal;
+    const ct = item.ct_val !== undefined ? `面值${item.ct_val}` : "";
+    const ml = item.max_lever ? `最大${item.max_lever}x` : "";
+    const meta = customLabel || [ct, ml].filter(Boolean).join("·");
+    return `
+      <button type="button" class="coin-combo-item ${isSel ? "is-selected" : ""}" role="option" aria-selected="${isSel ? "true" : "false"}" data-sb-coin="${escHtml(c)}">
+        <span class="coin-combo-sym">${escHtml(c)}</span>
+        <span class="coin-combo-meta">${escHtml(meta)}</span>
+      </button>
+    `;
+  };
+
+  let html = "";
+  if (q && !showAll) {
+    const exactMatch = all.some((x) => x.coin === q);
+    if (!exactMatch && /^[A-Z0-9]{1,20}$/.test(q)) {
+      html += renderItem({ coin: q }, "手动使用此币种");
+    }
+    const matches = all
+      .filter((x) => x.coin.includes(q))
+      .sort((a, b) => {
+        const ae = a.coin === q ? 0 : (a.coin.startsWith(q) ? 1 : 2);
+        const be = b.coin === q ? 0 : (b.coin.startsWith(q) ? 1 : 2);
+        if (ae !== be) return ae - be;
+        return a.coin.localeCompare(b.coin);
+      });
+    if (matches.length) {
+      html += `<div class="coin-combo-group">匹配可用合约 (${matches.length})</div>`;
+      html += matches.slice(0, 60).map((item) => renderItem(item)).join("");
+    } else if (!html) {
+      html = `<div class="coin-combo-empty">请输入有效币种代码（如 BTC / DOGE / XRP）</div>`;
+    }
+  } else if (all.length <= 15) {
+    html += `<div class="coin-combo-group">可用 USDT 永续 (${all.length})</div>`;
+    html += all.map((item) => renderItem(item)).join("");
+  } else {
+    const top15 = all.slice(0, 15);
+    const rest = [...all.slice(15)].sort((a, b) => a.coin.localeCompare(b.coin));
+    html += `<div class="coin-combo-group">热门高流动性 (Top 15)</div>`;
+    html += top15.map((item) => renderItem(item)).join("");
+    html += `<div class="coin-combo-group">全部可用 USDT 永续 (${rest.length})</div>`;
+    html += rest.map((item) => renderItem(item)).join("");
+  }
+  menu.innerHTML = html;
+}
+
+function openSbCoinCombo(showAll = false) {
+  const wrap = $("sbBtCoinCombo");
+  const inp = $("sbBtCoin");
+  if (!wrap || !inp || inp.disabled) return;
+  renderSbCoinComboMenu(inp.value, showAll);
+  wrap.classList.add("open");
+  inp.setAttribute("aria-expanded", "true");
+}
+
+function closeSbCoinCombo() {
+  const wrap = $("sbBtCoinCombo");
+  const inp = $("sbBtCoin");
+  _sbCoinComboIdx = -1;
+  if (wrap) wrap.classList.remove("open");
+  if (inp) inp.setAttribute("aria-expanded", "false");
+}
+
+function selectSbCoinComboValue(coin) {
+  const inp = $("sbBtCoin");
+  if (!inp) return;
+  inp.value = _sbNormalizeCoin(coin) || "BTC";
+  closeSbCoinCombo();
+}
+
+if ($("sbBtCoin")) {
+  const sbInp = $("sbBtCoin");
+  sbInp.addEventListener("focus", () => openSbCoinCombo(true));
+  sbInp.addEventListener("input", () => {
+    const raw = sbInp.value.toUpperCase();
+    if (sbInp.value !== raw) sbInp.value = raw;
+    openSbCoinCombo(false);
+  });
+  sbInp.addEventListener("change", () => {
+    sbInp.value = _sbNormalizeCoin(sbInp.value);
+  });
+  sbInp.addEventListener("keydown", (ev) => {
+    const wrap = $("sbBtCoinCombo");
+    const menu = $("sbBtCoinDropdown");
+    const isOpen = Boolean(wrap && wrap.classList.contains("open"));
+    const items = menu ? [...menu.querySelectorAll("[data-sb-coin]")] : [];
+    if (ev.key === "ArrowDown") {
+      ev.preventDefault();
+      if (!isOpen) {
+        openSbCoinCombo(true);
+        return;
+      }
+      if (items.length) {
+        _sbCoinComboIdx = (_sbCoinComboIdx + 1) % items.length;
+        items.forEach((el, idx) => el.classList.toggle("is-focused", idx === _sbCoinComboIdx));
+        items[_sbCoinComboIdx].scrollIntoView({ block: "nearest" });
+      }
+    } else if (ev.key === "ArrowUp") {
+      ev.preventDefault();
+      if (isOpen && items.length) {
+        _sbCoinComboIdx = (_sbCoinComboIdx - 1 + items.length) % items.length;
+        items.forEach((el, idx) => el.classList.toggle("is-focused", idx === _sbCoinComboIdx));
+        items[_sbCoinComboIdx].scrollIntoView({ block: "nearest" });
+      }
+    } else if (ev.key === "Enter") {
+      if (isOpen && _sbCoinComboIdx >= 0 && items[_sbCoinComboIdx]) {
+        ev.preventDefault();
+        selectSbCoinComboValue(items[_sbCoinComboIdx].dataset.sbCoin);
+      } else {
+        closeSbCoinCombo();
+      }
+    } else if (ev.key === "Escape") {
+      closeSbCoinCombo();
+    }
+  });
+}
+if ($("btnSbBtCoinToggle")) {
+  $("btnSbBtCoinToggle").addEventListener("mousedown", (ev) => ev.preventDefault());
+  $("btnSbBtCoinToggle").addEventListener("click", () => {
+    const wrap = $("sbBtCoinCombo");
+    if (wrap && wrap.classList.contains("open")) {
+      closeSbCoinCombo();
+    } else {
+      if ($("sbBtCoin")) $("sbBtCoin").focus();
+      openSbCoinCombo(true);
+    }
+  });
+}
+if ($("sbBtCoinDropdown")) {
+  $("sbBtCoinDropdown").addEventListener("mousedown", (ev) => ev.preventDefault());
+  $("sbBtCoinDropdown").addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-sb-coin]");
+    if (!btn) return;
+    selectSbCoinComboValue(btn.dataset.sbCoin);
+  });
+}
+document.addEventListener("click", (ev) => {
+  const wrap = $("sbBtCoinCombo");
+  if (wrap && wrap.classList.contains("open") && !wrap.contains(ev.target)) {
+    closeSbCoinCombo();
+  }
+});
+
 if ($("btnSbBacktest")) {
   $("btnSbBacktest").addEventListener("click", async () => {
     const btn = $("btnSbBacktest");
@@ -981,6 +1162,13 @@ if ($("btnSbBacktest")) {
       setSbBanner("err", err.message);
       return;
     }
+    const sbCoin = _sbNormalizeCoin($("sbBtCoin") ? $("sbBtCoin").value : "") || "BTC";
+    if (!/^[A-Z0-9]{1,20}$/.test(sbCoin)) {
+      setSbBanner("err", "请输入有效的试跑币种代码（如 BTC / ETH / SOL / DOGE）");
+      return;
+    }
+    if ($("sbBtCoin")) $("sbBtCoin").value = sbCoin;
+    closeSbCoinCombo();
     btn.disabled = true;
     const isShortTf = base.default_timeframe === "5M" || base.default_timeframe === "15M";
     btn.textContent = isShortTf ? "准备短周期数据 / 回测中..." : "检测数据 / 回测中...";
@@ -998,7 +1186,7 @@ if ($("btnSbBacktest")) {
           engine_type: base.engine_type,
           timeframe: base.default_timeframe,
           definition: base.definition,
-          coin: $("sbBtCoin").value || "BTC",
+          coin: sbCoin,
           exchange: "okx",
           period: $("sbBtPeriod").value || "2026",
           initial_capital_usdt: Number($("sbBtCap").value || 100),

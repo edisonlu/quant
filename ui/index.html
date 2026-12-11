@@ -1011,11 +1011,13 @@
               <div class="form-grid">
                 <div class="field">
                   <label for="sbBtCoin">试跑币种</label>
-                  <select id="sbBtCoin">
-                    <option value="BTC" selected>BTC</option>
-                    <option value="ETH">ETH</option>
-                    <option value="SOL">SOL</option>
-                  </select>
+                  <div class="coin-combo" id="sbBtCoinCombo">
+                    <input type="text" id="sbBtCoin" class="coin-combo-input" value="BTC" autocomplete="off" spellcheck="false" placeholder="输入或下拉选择（如 BTC / DOGE / XRP）" aria-autocomplete="list" aria-expanded="false" aria-controls="sbBtCoinDropdown" />
+                    <button type="button" class="coin-combo-toggle" id="btnSbBtCoinToggle" title="展开/收起币种列表" aria-label="展开试跑币种列表" tabindex="-1">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                    </button>
+                    <div class="coin-combo-menu" id="sbBtCoinDropdown" role="listbox"></div>
+                  </div>
                 </div>
                 <div class="field">
                   <label for="sbBtPeriod">回测区间</label>
@@ -1269,7 +1271,7 @@
   <script src="/static/js/desk.js?v=15"></script>
   <script src="/static/js/backtest.js?v=5"></script>
   <script src="/static/js/pods.js?v=20"></script>
-  <script src="/static/js/workshop.js?v=13"></script>
+  <script src="/static/js/workshop.js?v=14"></script>
   <script src="/static/js/app.js?v=8"></script>
 </body>
 </html>

@@ -72,8 +72,13 @@ def _load_coin_data(exchange: str, coin: str, period: str) -> tuple[pd.DataFrame
         else:
             bin_f = load_funding_csv(Path(f"data/{bin_sym}-funding-2026.csv"))
             okx_f = load_funding_csv(Path(f"data/OKX-{coin_u}-SWAP-funding.csv"))
-            cutoff = okx_f.index[0]
-            df_fund = pd.concat([bin_f.loc[bin_f.index < cutoff], okx_f]).sort_index()
+            if not bin_f.empty and not okx_f.empty:
+                cutoff = okx_f.index[0]
+                df_fund = pd.concat([bin_f.loc[bin_f.index < cutoff], okx_f]).sort_index()
+            elif not okx_f.empty:
+                df_fund = okx_f
+            else:
+                df_fund = bin_f
         return df_1h, df_fund
 
     raise ValueError(f"Unsupported exchange: {exchange}")

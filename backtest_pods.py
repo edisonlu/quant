@@ -149,7 +149,10 @@ def run_single_pod_backtest(
                 df_1h_sub = df_1h.loc[df_1h.index >= (df_tf.index[0] - pd.Timedelta(hours=1))]
                 if not df_1h_sub.empty:
                     df_1h = df_1h_sub.copy()
-        instrument = make_perp_instrument(exchange, coin_u)
+        if df_tf.empty:
+            raise ValueError(f"{coin_u} 在所选区间 ({period}) 暂无足够历史 K 线数据，请切换其他回测区间。")
+        sample_px = float(df_tf["close"].median())
+        instrument = make_perp_instrument(exchange, coin_u, sample_price=sample_px)
         engine.add_instrument(instrument)
 
         bar_type = BarType.from_str(f"{instrument.id}-{bar_spec}")

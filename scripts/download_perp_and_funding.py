@@ -238,8 +238,10 @@ def download_okx_klines(
     end_ym: str,
     out_path: Path,
     force: bool = False,
+    bar: str = "1H",
+    max_days: int | None = None,
 ) -> Path:
-    """Download OKX 1H perpetual swap klines via public REST history-candles."""
+    """Download OKX perpetual swap klines via public REST history-candles."""
     if out_path.exists() and not force:
         df_existing = pd.read_csv(out_path)
         if not df_existing.empty:
@@ -249,19 +251,27 @@ def download_okx_klines(
             )
             return out_path
 
+    bar_map = {
+        "1h": ("1H", pd.Timedelta(hours=1), 3_600_000),
+        "15m": ("15m", pd.Timedelta(minutes=15), 900_000),
+        "5m": ("5m", pd.Timedelta(minutes=5), 300_000),
+    }
+    bar_api, bar_delta, bar_ms = bar_map.get(bar.strip().lower(), ("1H", pd.Timedelta(hours=1), 3_600_000))
+
     start_ms, _ = _month_range_ms(start_ym)
     _, end_month_last_ms = _month_range_ms(end_ym)
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-    # Include the last 1h candle whose open_time <= end_month_last_ms.
     target_end_open_ms = min(end_month_last_ms, now_ms)
-    cursor_ms = target_end_open_ms + 3_600_000
+    if max_days is not None and int(max_days) > 0:
+        start_ms = max(start_ms, target_end_open_ms - int(max_days) * 86_400_000)
+    cursor_ms = target_end_open_ms + bar_ms
 
     rows: list[list[str]] = []
-    print(f"[download] OKX {inst_id} 1H klines ({start_ym}..{end_ym})")
+    print(f"[download] OKX {inst_id} {bar_api} klines ({start_ym}..{end_ym})")
     while cursor_ms > start_ms:
         resp = session.get(
             OKX_HISTORY_CANDLES_URL,
-            params={"instId": inst_id, "bar": "1H", "after": str(cursor_ms), "limit": "300"},
+            params={"instId": inst_id, "bar": bar_api, "after": str(cursor_ms), "limit": "300"},
             timeout=30,
         )
         resp.raise_for_status()
@@ -284,12 +294,14 @@ def download_okx_klines(
         time.sleep(0.12)
 
     if not rows:
-        raise ValueError(f"No OKX klines downloaded for {inst_id} {start_ym}..{end_ym}")
+        raise ValueError(
+            f"{inst_id} 在 {start_ym}..{end_ym} 区间无可用历史 K 线，请尝试切换为「2026 年初至今」或「近 90 天 / 近 30 天」。"
+        )
 
     raw_df = pd.DataFrame(rows).iloc[:, :6]
     raw_df.columns = ["open_time", "open", "high", "low", "close", "volume"]
     open_dt = pd.to_datetime(pd.to_numeric(raw_df["open_time"], errors="raise"), unit="ms", utc=True)
-    close_dt = open_dt + pd.Timedelta(hours=1)
+    close_dt = open_dt + bar_delta
 
     out = pd.DataFrame(
         {
@@ -522,7 +534,10 @@ def ensure_backtest_data(
                     if ex == "okx" and okx_cached.exists() and okx_cached.stat().st_size > 0:
                         continue
                     kp_intra = data_dir / f"{bin_sym}-PERP-{iv}-{period}.csv"
-                    tasks.setdefault(kp_intra, ("bin_kline_iv", (bin_sym, iv, start_ym, end_ym, kp_intra)))
+                    tasks.setdefault(
+                        kp_intra,
+                        ("bin_kline_iv", (bin_sym, iv, start_ym, end_ym, kp_intra, okx_sym, okx_cached)),
+                    )
 
     missing = [
         (path, kind, args)
@@ -543,19 +558,48 @@ def ensure_backtest_data(
             if kind == "bin_kline":
                 bin_sym, start_ym, end_ym, out_p = args
                 download_binance_perp_klines(session, bin_sym, "1h", start_ym, end_ym, out_p, raw_dir)
+                downloaded.append(path.name)
             elif kind == "bin_kline_iv":
-                bin_sym, iv, start_ym, end_ym, out_p = args
-                download_binance_perp_klines(session, bin_sym, iv, start_ym, end_ym, out_p, raw_dir)
+                bin_sym, iv, start_ym, end_ym, out_p, okx_sym, okx_intra_p = args
+                try:
+                    download_binance_perp_klines(session, bin_sym, iv, start_ym, end_ym, out_p, raw_dir)
+                    downloaded.append(out_p.name)
+                except (ValueError, requests.RequestException):
+                    if ex != "okx":
+                        raise
+                    max_d = 35 if iv == "5m" else 95
+                    download_okx_klines(
+                        session,
+                        okx_sym,
+                        start_ym,
+                        end_ym,
+                        okx_intra_p,
+                        bar=iv,
+                        max_days=max_d,
+                    )
+                    downloaded.append(okx_intra_p.name)
             elif kind == "bin_fund":
                 bin_sym, start_ym, end_ym, out_p = args
-                download_binance_funding(session, bin_sym, start_ym, end_ym, out_p, raw_dir)
+                try:
+                    download_binance_funding(session, bin_sym, start_ym, end_ym, out_p, raw_dir)
+                except (ValueError, requests.RequestException):
+                    if ex != "okx":
+                        raise
+                    out_p.parent.mkdir(parents=True, exist_ok=True)
+                    out_p.write_text("timestamp,funding_rate\n", encoding="utf-8")
+                downloaded.append(path.name)
             elif kind == "okx_kline":
                 okx_sym, start_ym, end_ym, out_p = args
                 download_okx_klines(session, okx_sym, start_ym, end_ym, out_p)
+                downloaded.append(path.name)
             elif kind == "okx_fund":
                 okx_sym, out_p = args
-                download_okx_funding(session, okx_sym, out_p, raw_dir)
-            downloaded.append(path.name)
+                try:
+                    download_okx_funding(session, okx_sym, out_p, raw_dir)
+                except ValueError:
+                    out_p.parent.mkdir(parents=True, exist_ok=True)
+                    out_p.write_text("timestamp,funding_rate\n", encoding="utf-8")
+                downloaded.append(path.name)
     return downloaded
 
 
