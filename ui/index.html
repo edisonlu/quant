@@ -723,7 +723,7 @@
               </div>
               <div class="field">
                 <label for="npLev">杠杆倍数 (x)</label>
-                <input type="number" id="npLev" min="1" max="20" step="1" value="3" />
+                <input type="number" id="npLev" min="1" max="100" step="1" value="3" />
               </div>
               <div class="field">
                 <label for="npStrategy" class="label-with-help">
@@ -910,7 +910,7 @@
                     </div>
                     <div class="field">
                       <label for="sbMaxLev">名义杠杆上限 (x)</label>
-                      <input type="number" id="sbMaxLev" step="0.1" min="0.2" max="20" value="1.5" />
+                      <input type="number" id="sbMaxLev" step="0.1" min="0.2" max="100" value="1.5" />
                     </div>
                     <div class="field">
                       <label for="sbCooldown">平仓后冷却 K 线数</label>
@@ -958,7 +958,7 @@
                     </div>
                     <div class="field">
                       <label for="sbGridMaxLev">满网名义杠杆上限 (x)</label>
-                      <input type="number" id="sbGridMaxLev" step="0.1" min="0.2" max="20" value="1.5" />
+                      <input type="number" id="sbGridMaxLev" step="0.1" min="0.2" max="100" value="1.5" />
                     </div>
                     <div class="field sb-grid-atr-only">
                       <label for="sbGridAtrMult">ATR 格距倍数</label>
@@ -1031,7 +1031,7 @@
                 </div>
                 <div class="field">
                   <label for="sbBtLev">逐仓杠杆 (x)</label>
-                  <input type="number" id="sbBtLev" min="1" max="20" value="3" />
+                  <input type="number" id="sbBtLev" min="1" max="100" value="3" />
                 </div>
               </div>
               <div class="btn-row sb-preview-actions" style="margin-top:12px;">
@@ -1267,7 +1267,7 @@
   <script src="/static/js/settings.js?v=7"></script>
   <script src="/static/js/desk.js?v=15"></script>
   <script src="/static/js/backtest.js?v=5"></script>
-  <script src="/static/js/pods.js?v=18"></script>
+  <script src="/static/js/pods.js?v=19"></script>
   <script src="/static/js/workshop.js?v=12"></script>
   <script src="/static/js/app.js?v=8"></script>
 </body>

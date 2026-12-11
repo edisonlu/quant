@@ -297,8 +297,8 @@ def normalize_definition(engine_type: str, raw: dict[str, Any]) -> dict[str, Any
         if not (0.05 <= margin_fraction <= 1.0):
             raise ValueError("固定保证金占比需在 5%~100% (0.05~1.0) 之间")
         max_leverage = float(raw.get("max_leverage", 1.5))
-        if not (0.1 <= max_leverage <= 20.0):
-            raise ValueError("名义杠杆上限需在 0.1~20.0 之间")
+        if not (0.1 <= max_leverage <= 100.0):
+            raise ValueError("名义杠杆上限需在 0.1~100.0 之间")
 
         return {
             "direction": direction,
@@ -339,8 +339,8 @@ def normalize_definition(engine_type: str, raw: dict[str, Any]) -> dict[str, Any
         raise ValueError("网格层数需在 2~20 之间")
 
     max_leverage = float(raw.get("max_leverage", 1.5))
-    if not (0.1 <= max_leverage <= 20.0):
-        raise ValueError("满网名义杠杆上限需在 0.1~20.0 之间")
+    if not (0.1 <= max_leverage <= 100.0):
+        raise ValueError("满网名义杠杆上限需在 0.1~100.0 之间")
 
     atr_mult = float(raw.get("atr_mult", 1.2))
     if not (0.2 <= atr_mult <= 6.0):

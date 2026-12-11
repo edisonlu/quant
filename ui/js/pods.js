@@ -88,7 +88,7 @@ function renderStrategyParamFields(strategyId, params = {}, dll = 0, lockTrading
       </div>
       <div class="field">
         <label>名义杠杆上限 (x)</label>
-        <input type="number" class="pod-maxlev" step="0.1" min="0.1" max="20" value="${params.max_leverage ?? defaultLev}" ${lockTradingAttr} />
+        <input type="number" class="pod-maxlev" step="0.1" min="0.1" max="100" value="${params.max_leverage ?? defaultLev}" ${lockTradingAttr} />
       </div>
       <div class="field">
         <label>日亏损熔断 (0=关)</label>
@@ -102,7 +102,7 @@ function renderStrategyParamFields(strategyId, params = {}, dll = 0, lockTrading
         <label>网格层数 / 名义杠杆</label>
         <div style="display:flex;gap:6px;">
           <input type="number" class="pod-levels" step="1" min="2" max="20" value="${params.levels ?? 5}" ${lockTradingAttr} />
-          <input type="number" class="pod-maxlev" step="0.1" min="0.2" max="5" value="${params.max_leverage ?? 1.5}" ${lockTradingAttr} />
+          <input type="number" class="pod-maxlev" step="0.1" min="0.2" max="100" value="${params.max_leverage ?? 1.5}" ${lockTradingAttr} />
         </div>
       </div>
       <div class="field">
@@ -171,7 +171,7 @@ function renderStrategyParamFields(strategyId, params = {}, dll = 0, lockTrading
     </div>
     <div class="field">
       <label>名义杠杆上限</label>
-      <input type="number" class="pod-maxlev" step="0.1" min="0.2" max="5" value="${params.max_leverage ?? 1.5}" ${lockTradingAttr} />
+      <input type="number" class="pod-maxlev" step="0.1" min="0.2" max="100" value="${params.max_leverage ?? 1.5}" ${lockTradingAttr} />
     </div>
     <div class="field">
       <label>Donchian / ER</label>
@@ -345,7 +345,11 @@ function validatePodCardData(cur, origPod, allSavedPods, savedBudget) {
   if (!cur.name) return "方案名称不能为空";
   if (!Number.isFinite(cur.initial_capital_usdt) || cur.initial_capital_usdt <= 0) return "原始本金必须大于 0";
   if (!cur.coins.length) return "请选择交易币种";
-  if (!Number.isInteger(cur.leverage) || cur.leverage < 1 || cur.leverage > 20) return "杠杆倍数需为 1–20 的整数";
+  if (!Number.isInteger(cur.leverage) || cur.leverage < 1 || cur.leverage > 100) return "杠杆倍数需为 1–100 的整数";
+  const capInst = (typeof _getCapInstruments === "function" ? _getCapInstruments() : []).find((x) => x.coin === cur.coins[0]);
+  if (capInst && capInst.max_lever && cur.leverage > Number(capInst.max_lever)) {
+    return `${cur.coins[0]} 在 OKX 合约最大支持 ${capInst.max_lever}x 杠杆`;
+  }
 
   if (isCustomStrategyId(cur.strategy_id)) {
     if (!Number.isFinite(p.max_leverage) || p.max_leverage <= 0 || p.max_leverage > cur.leverage) {
@@ -923,7 +927,7 @@ function renderPodsView(opts = {}) {
                 </div>
                 <div class="field">
                   <label>杠杆倍数 (x)</label>
-                  <input type="number" class="pod-lev" min="1" max="20" step="1" value="${p.leverage}" ${lockTradingAttr} />
+                  <input type="number" class="pod-lev" min="1" max="100" step="1" value="${p.leverage}" ${lockTradingAttr} />
                 </div>
                 <div class="pod-params-grid">
                   ${renderStrategyParamFields(p.strategy_id || "perp_atr_trend", params, p.daily_loss_limit_pct ?? 0, lockTradingAttr)}
@@ -1606,7 +1610,7 @@ $("btnConfirmNewPod").addEventListener("click", async () => {
     }
     const tf = $("npTf").value || "4H";
     const mgnMode = ($("npMarginMode") && $("npMarginMode").value) || "isolated";
-    const lev = Math.max(1, Math.min(20, Math.round(Number($("npLev").value) || 3)));
+    const lev = Math.max(1, Math.min(100, Math.round(Number($("npLev").value) || 3)));
     const stratId = $("npStrategy").value || "perp_atr_trend";
     const nextNum = savedPods.length + 1;
     const newPodId = `pod_${nextNum}_${Date.now().toString().slice(-3)}`;

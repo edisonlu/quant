@@ -72,8 +72,8 @@ class PodConfig:
             )
         if self.initial_capital_usdt <= 0:
             raise ValueError(f"Pod {pid}: initial_capital_usdt must be > 0")
-        if self.leverage < 1 or self.leverage > 20:
-            raise ValueError(f"Pod {pid}: leverage must be between 1 and 20")
+        if self.leverage < 1 or self.leverage > 100:
+            raise ValueError(f"Pod {pid}: leverage must be between 1 and 100")
         coins = list(dict.fromkeys(c.strip().upper() for c in self.coins if c.strip()))
         if not coins:
             raise ValueError(f"Pod {pid}: coins cannot be empty")

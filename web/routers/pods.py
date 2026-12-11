@@ -62,7 +62,7 @@ class PodItemPayload(BaseModel):
     account: str = "default"
     initial_capital_usdt: float = Field(default=100.0, gt=0.0)
     margin_mode: Literal["isolated", "cross"] = "isolated"
-    leverage: int = Field(default=3, ge=1, le=20)
+    leverage: int = Field(default=3, ge=1, le=100)
     strategy_id: str = "perp_atr_trend"
     timeframe: Literal["5M", "15M", "1H", "4H", "1D"] = "4H"
     coins: list[str] = Field(default_factory=lambda: ["BTC"])

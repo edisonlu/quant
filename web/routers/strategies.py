@@ -43,7 +43,7 @@ class CustomStrategyBacktestPayload(BaseModel):
     exchange: Literal["okx", "binance"] = "okx"
     period: Literal["2024", "2026"] = "2026"
     initial_capital_usdt: float = Field(default=100.0, gt=0.0)
-    leverage: int = Field(default=3, ge=1, le=20)
+    leverage: int = Field(default=3, ge=1, le=100)
 
 
 @router.get("/api/strategies")
