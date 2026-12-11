@@ -228,6 +228,7 @@ def api_update_single_pod(
     is_running = bool(mgr.pod_status(pod_id).get("running"))
     trading_changed = st.trading_fields_changed(old_pod, new_pod)
 
+    pref_res: dict[str, Any] = {}
     if is_running:
         if not new_pod.enabled:
             raise HTTPException(status_code=400, detail="该仓位正在运行中，禁止取消启用，请先停止。")
@@ -238,7 +239,9 @@ def api_update_single_pod(
             )
         if trading_changed:
             mgr._check_coin_conflict(cfg, new_pod)
-            mgr._preflight_okx_before_pod_start(new_pod)
+            pref_res = mgr._preflight_okx_before_pod_start(new_pod)
+            if pref_res.get("effective_leverage"):
+                new_pod = st.clamp_pod_leverage(new_pod, int(pref_res["effective_leverage"]))
 
     cfg.pods[idx] = new_pod
     try:
@@ -262,6 +265,8 @@ def api_update_single_pod(
 
     snap = st.pods_snapshot(ws)
     snap["restarted"] = restarted
+    if pref_res.get("notice"):
+        snap["leverage_notice"] = pref_res["notice"]
     return snap
 
 
@@ -429,8 +434,11 @@ def api_activate_pod_profile(
             ),
         )
 
+    pref_res: dict[str, Any] = {}
     if want_start:
-        mgr._preflight_okx_before_pod_start(target)
+        pref_res = mgr._preflight_okx_before_pod_start(target)
+        if pref_res.get("effective_leverage"):
+            target = st.clamp_pod_leverage(target, int(pref_res["effective_leverage"]))
 
     stopped_peers: list[str] = []
     for peer in peers:
@@ -442,7 +450,7 @@ def api_activate_pod_profile(
         if p.pod_id in peer_ids:
             cfg.pods[i] = PodConfig(**{**p.__dict__, "enabled": False}).normalized()
         elif p.pod_id == target.pod_id:
-            cfg.pods[i] = PodConfig(**{**p.__dict__, "enabled": True}).normalized()
+            cfg.pods[i] = PodConfig(**{**target.__dict__, "enabled": True}).normalized()
 
     try:
         save_pods_config(cfg, ws.pods_path)
@@ -451,13 +459,17 @@ def api_activate_pod_profile(
 
     started_now = False
     if want_start and not mgr.pod_status(target.pod_id).get("running"):
-        mgr.start_pod(target.pod_id)
+        start_res = mgr.start_pod(target.pod_id)
         started_now = True
+        if not pref_res.get("notice") and start_res.get("leverage_notice"):
+            pref_res["notice"] = start_res["leverage_notice"]
 
     snap = st.pods_snapshot(ws)
     snap["activated_pod_id"] = target.pod_id
     snap["started"] = started_now
     snap["stopped_peers"] = stopped_peers
+    if pref_res.get("notice"):
+        snap["leverage_notice"] = pref_res["notice"]
     return snap
 
 

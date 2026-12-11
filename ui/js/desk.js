@@ -968,10 +968,14 @@ async function handleSinglePodAction(podId, action, btnEl = null) {
   try {
     const res = await apiFetch(`/api/pods/${encodeURIComponent(podId)}/${action}`, { method: "POST" });
     if (typeof showToast === "function") {
-      showToast(
-        action === "start" ? `独立仓 ${podId} 已独立启动，正在恢复账本与预热...` : `已停止独立仓 ${podId}`,
-        action === "start" ? "ok" : "info"
-      );
+      if (res && res.leverage_notice) {
+        showToast(res.leverage_notice, "warn", 6500);
+      } else {
+        showToast(
+          action === "start" ? "已启动运行，正在恢复账本与预热..." : "已停止运行",
+          action === "start" ? "ok" : "info"
+        );
+      }
     }
     await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods(), refreshDeskFills()]);
     return res || { ok: true };

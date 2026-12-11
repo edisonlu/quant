@@ -1116,10 +1116,13 @@ function renderPodsView(opts = {}) {
         await Promise.all([refreshDemoStatus(), refreshDeskOverview()]);
         setPodsBanner(
           "ok",
-          res.restarted
-            ? `独立仓 ${pid} 已保存修改并自动重启生效！`
-            : `独立仓 ${pid} 配置已保存。`
+          (res && res.leverage_notice)
+            ? res.leverage_notice
+            : (res.restarted ? "已保存修改并自动重启生效！" : "配置已保存。")
         );
+        if (res && res.leverage_notice && typeof showToast === "function") {
+          showToast(res.leverage_notice, "warn", 6500);
+        }
       } catch (err) {
         setPodsBanner("err", `${pid} 保存失败: ${err.message}`);
         syncPodCardState(card);
@@ -1185,9 +1188,11 @@ function renderPodsView(opts = {}) {
         if (!res) return;
         if (act === "close") {
           const warnText = res && Array.isArray(res.warnings) && res.warnings.length ? ` ${res.warnings.join(" ")}` : "";
-          setPodsBanner("ok", (res.message || `独立仓 ${pid} 已平仓结算。`) + warnText);
+          setPodsBanner("ok", (res.message || "已平仓结算。") + warnText);
+        } else if (res && res.leverage_notice) {
+          setPodsBanner("ok", res.leverage_notice);
         } else {
-          setPodsBanner("ok", act === "start" ? `独立仓 ${pid} 已启动。` : `独立仓 ${pid} 已停止。`);
+          setPodsBanner("ok", act === "start" ? "已启动运行。" : "已停止运行。");
         }
       } catch (err) {
         setPodsBanner("err", `${pid} 操作失败: ${err.message}`);
@@ -1218,7 +1223,15 @@ function renderPodsView(opts = {}) {
         state.podsData = res;
         renderPodsView({ preserveBudgetDraft: !$("btnSaveBudget").disabled });
         await Promise.all([refreshDemoStatus(), refreshDeskOverview()]);
-        setPodsBanner("ok", wantStart ? `已将 ${coinKey || pid} 切换为当前方案并启动运行！` : `已将 ${coinKey || pid} 设为当前激活方案。`);
+        setPodsBanner(
+          "ok",
+          (res && res.leverage_notice)
+            ? res.leverage_notice
+            : (wantStart ? `已将 ${coinKey || pid} 切换为当前方案并启动运行！` : `已将 ${coinKey || pid} 设为当前激活方案。`)
+        );
+        if (res && res.leverage_notice && typeof showToast === "function") {
+          showToast(res.leverage_notice, "warn", 6500);
+        }
       } catch (err) {
         setPodsBanner("err", `切换方案失败: ${err.message}`);
         syncPodCardState(card);
@@ -1284,7 +1297,15 @@ function applyPodsPagination() {
         state.podsData = res;
         renderPodsView({ preserveBudgetDraft: !$("btnSaveBudget").disabled });
         await Promise.all([refreshDemoStatus(), refreshDeskOverview()]);
-        setPodsBanner("ok", wantStart ? `已将 ${coinKey || pid} 切换为当前方案并启动运行！` : `已将 ${coinKey || pid} 设为当前激活方案。`);
+        setPodsBanner(
+          "ok",
+          (res && res.leverage_notice)
+            ? res.leverage_notice
+            : (wantStart ? `已将 ${coinKey || pid} 切换为当前方案并启动运行！` : `已将 ${coinKey || pid} 设为当前激活方案。`)
+        );
+        if (res && res.leverage_notice && typeof showToast === "function") {
+          showToast(res.leverage_notice, "warn", 6500);
+        }
       } catch (err) {
         setPodsBanner("err", `切换方案失败: ${err.message}`);
         syncPodCardState(card);
@@ -1319,7 +1340,15 @@ function applyPodsPagination() {
         state.podsData = res;
         renderPodsView({ preserveBudgetDraft: !$("btnSaveBudget").disabled });
         await Promise.all([refreshDemoStatus(), refreshDeskOverview()]);
-        setPodsBanner("ok", wantStart ? `已将 ${coinKey || pid} 切换为当前方案并启动运行！` : `已将 ${coinKey || pid} 设为当前激活方案。`);
+        setPodsBanner(
+          "ok",
+          (res && res.leverage_notice)
+            ? res.leverage_notice
+            : (wantStart ? `已将 ${coinKey || pid} 切换为当前方案并启动运行！` : `已将 ${coinKey || pid} 设为当前激活方案。`)
+        );
+        if (res && res.leverage_notice && typeof showToast === "function") {
+          showToast(res.leverage_notice, "warn", 6500);
+        }
       } catch (err) {
         setPodsBanner("err", `切换方案失败: ${err.message}`);
         syncPodCardState(card);

@@ -38,6 +38,7 @@ from pods_store import detect_pod_conflicts
 from pods_store import load_pods_config
 from pods_store import pod_state_file
 from pods_store import read_all_pod_ledgers
+from pods_store import save_pods_config
 from scripts.download_perp_and_funding import ensure_backtest_data
 from strategies.registry import STRATEGY_REGISTRY
 from strategies_store import CustomStrategiesDB
@@ -530,6 +531,49 @@ def fetch_okx_account_capabilities(user_id: int, force_refresh: bool = False) ->
         }
 
 
+def clamp_pod_leverage(pod: PodConfig, effective_lev: int) -> PodConfig:
+    """Return a normalized PodConfig with leverage clamped to effective_lev and max_leverage capped."""
+    eff = max(1, int(effective_lev))
+    new_params = dict(pod.params or {})
+    if "max_leverage" in new_params:
+        try:
+            new_params["max_leverage"] = round(min(float(new_params["max_leverage"]), float(eff)), 3)
+        except (TypeError, ValueError):
+            pass
+    data = {**pod.__dict__, "leverage": eff, "params": new_params}
+    return PodConfig(**data).normalized()
+
+
+def _update_cached_coin_max_lever(user_id: int, coin: str, cap_lev: int) -> None:
+    uid = int(user_id)
+    coin_u = coin.strip().upper()
+    with _OKX_CAP_LOCK:
+        cached = _OKX_CAP_CACHE.get(uid)
+        if not cached:
+            return
+        insts = cached[1].get("instruments")
+        if not isinstance(insts, list):
+            return
+        for item in insts:
+            if isinstance(item, dict) and str(item.get("coin", "")).upper() == coin_u:
+                prev = int(item.get("max_lever") or cap_lev)
+                item["max_lever"] = min(prev, int(cap_lev))
+
+
+def _is_okx_leverage_limit_error(res: dict[str, Any]) -> bool:
+    code = str(res.get("code") or "")
+    s_code = ""
+    data = res.get("data")
+    if isinstance(data, list) and data and isinstance(data[0], dict):
+        s_code = str(data[0].get("sCode") or "")
+    if code in ("59102", "59105", "51008") or s_code in ("59102", "59105", "51008"):
+        return True
+    msg = str(res.get("msg") or "").lower()
+    if "leverage" in msg and any(k in msg for k in ("exceed", "maximum", "limit", "lower", "max")):
+        return True
+    return False
+
+
 class DemoProcessManager:
     """Persistent PID-registry supervisor for detached per-pod run_okx_demo.py processes (per tenant)."""
 
@@ -669,7 +713,14 @@ class DemoProcessManager:
 
         target_pod = matches[0]
         self._check_coin_conflict(cfg, target_pod)
-        self._preflight_okx_before_pod_start(target_pod)
+        pref = self._preflight_okx_before_pod_start(target_pod)
+        if pref.get("effective_leverage"):
+            target_pod = clamp_pod_leverage(target_pod, int(pref["effective_leverage"]))
+            for idx_p, cfg_p in enumerate(cfg.pods):
+                if cfg_p.pod_id == pod_id:
+                    cfg.pods[idx_p] = target_pod
+                    break
+            save_pods_config(cfg, pods_path)
 
         state_file = pod_state_file(pod_id, self._ws.state_dir)
         log_path = self._pod_log_path(pod_id)
@@ -725,6 +776,9 @@ class DemoProcessManager:
             }
             self._write_registry_unlocked(reg)
             st, _ = self._entry_to_status(pod_id, reg[pod_id])
+            if pref.get("notice"):
+                st["leverage_notice"] = pref["notice"]
+                st["effective_leverage"] = pref["effective_leverage"]
             return st
 
     def stop_pod(self, pod_id: str) -> dict[str, Any]:
@@ -784,7 +838,7 @@ class DemoProcessManager:
                     ),
                 )
 
-    def _preflight_okx_before_pod_start(self, pod: PodConfig) -> None:
+    def _preflight_okx_before_pod_start(self, pod: PodConfig) -> dict[str, Any]:
         """Verify OKX account config is net_mode/futures-enabled and sync leverage+margin mode."""
         caps = fetch_okx_account_capabilities(self._ws.user_id, force_refresh=False)
         if caps.get("acct_lv") == "1":
@@ -814,6 +868,8 @@ class DemoProcessManager:
                 )
 
         mode_cn = "逐仓" if pod.margin_mode == "isolated" else "全仓"
+        effective_levs: list[int] = []
+        notices: list[str] = []
         for coin in pod.coins:
             inst_id = f"{coin}-USDT-SWAP"
             try:
@@ -842,10 +898,43 @@ class DemoProcessManager:
                 raise
             if str(res.get("code")) != "0":
                 msg = res.get("msg") or str(res)
+                if _is_okx_leverage_limit_error(res) and int(pod.leverage) > 1:
+                    cands = [x for x in (75, 50, 40, 30, 25, 20, 15, 10, 5, 3, 2, 1) if x < int(pod.leverage)]
+                    matched_cand: int | None = None
+                    for cand in cands:
+                        probe_res = okx_demo_signed_request(
+                            self._ws.user_id,
+                            "POST",
+                            "/api/v5/account/set-leverage",
+                            {
+                                "instId": inst_id,
+                                "lever": str(cand),
+                                "mgnMode": pod.margin_mode,
+                            },
+                            timeout=10.0,
+                        )
+                        if str(probe_res.get("code")) == "0":
+                            matched_cand = cand
+                            break
+                    if matched_cand is not None:
+                        effective_levs.append(matched_cand)
+                        _update_cached_coin_max_lever(self._ws.user_id, coin, matched_cand)
+                        notices.append(
+                            f"OKX 当前账户对 {inst_id} ({mode_cn}) 最高支持 {matched_cand}x，"
+                            f"已自动从 {int(pod.leverage)}x 降档为 {matched_cand}x 并保存"
+                        )
+                        continue
                 raise HTTPException(
                     status_code=400,
                     detail=f"OKX 同步杠杆/保证金模式失败 ({inst_id}, {mode_cn} {pod.leverage}x): {msg}",
                 )
+        if effective_levs:
+            return {
+                "effective_leverage": min(effective_levs),
+                "adjusted_from": int(pod.leverage),
+                "notice": "；".join(notices),
+            }
+        return {}
 
     def start_all_enabled(self) -> dict[str, Any]:
         cfg = load_pods_config(self._ws.pods_path, create_if_missing=True)
