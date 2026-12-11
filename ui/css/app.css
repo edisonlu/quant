@@ -2868,40 +2868,85 @@ html.theme-light .toast-item {
   font-weight: 500;
   white-space: nowrap;
 }
-.coin-legacy-bar {
+.coin-profiles-bar {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 8px 10px;
+}
+.coin-profiles-bar.has-warn {
+  padding: 7px 9px;
   border-radius: 7px;
   background: rgba(245, 158, 11, 0.08);
   border: 1px solid rgba(245, 158, 11, 0.35);
 }
-.coin-legacy-note {
+.coin-profile-warn {
   font-size: 11px;
   color: var(--warn);
   line-height: 1.4;
 }
-.coin-legacy-tabs {
+.coin-profile-tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
+  align-items: center;
 }
-.coin-legacy-tab {
+.coin-profile-tab {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 9px;
-  border-radius: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
   border: 1px solid var(--border);
-  background: var(--bg-surface);
+  background: var(--bg-input);
   color: var(--ink-muted);
   font-size: 11.5px;
   cursor: pointer;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
 }
-.coin-legacy-tab.active {
+.coin-profile-tab:hover {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+.coin-profile-tab.active {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--ink-primary);
   font-weight: 600;
+}
+.profile-micro-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+.profile-micro-tag.is-run {
+  background: rgba(16, 185, 129, 0.16);
+  color: var(--profit);
+}
+.profile-micro-tag.is-cur {
+  background: rgba(79, 139, 255, 0.16);
+  color: var(--accent);
+}
+.profile-micro-tag.is-idle {
+  background: rgba(138, 148, 166, 0.14);
+  color: var(--ink-muted);
+}
+.coin-profile-add-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.coin-profile-add-btn:hover {
+  background: var(--accent-soft);
+  border-style: solid;
+}
+.pod-card.standby {
+  opacity: 0.88;
 }

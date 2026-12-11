@@ -55,7 +55,7 @@
     html:not(.app-hydrated)[data-boot-view="settings"] #view-settings { display: block !important; }
   </style>
   <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=15" />
+  <link rel="stylesheet" href="/static/css/app.css?v=16" />
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -671,7 +671,7 @@
 
           <div id="newPodPanel" class="new-pod-panel">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
-              <span style="font-weight:600; font-size:13.5px;">添加交易币种（累计分配资金不可超过总资金上限）</span>
+              <span id="npPanelTitle" style="font-weight:600; font-size:13.5px;">添加交易币种（累计分配资金不可超过总资金上限）</span>
               <span class="muted tabular" id="npRemainingHint" style="font-size:12px;">剩余可分配 -- U</span>
             </div>
             <div class="form-grid new-pod-grid">
@@ -1248,9 +1248,9 @@
 
   <script src="/static/js/core.js?v=14"></script>
   <script src="/static/js/settings.js?v=7"></script>
-  <script src="/static/js/desk.js?v=12"></script>
+  <script src="/static/js/desk.js?v=13"></script>
   <script src="/static/js/backtest.js?v=5"></script>
-  <script src="/static/js/pods.js?v=13"></script>
+  <script src="/static/js/pods.js?v=14"></script>
   <script src="/static/js/workshop.js?v=11"></script>
   <script src="/static/js/app.js?v=8"></script>
 </body>

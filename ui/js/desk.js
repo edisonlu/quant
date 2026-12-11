@@ -105,14 +105,15 @@ async function refreshDeskOverview() {
   pnlEl.textContent = `${fmtNum(sum.total_pnl_usdt, 2, true)} U (${fmtNum(sum.total_return_pct, 2, true)}%)`;
   $("deskKpiUnrealized").textContent = `当前浮盈 ${fmtNum(sum.total_unrealized_usdt, 2, true)} U`;
 
+  const allPods = ov.pods || [];
+  const pods = allPods.filter((p) => p.enabled || p.running || Math.abs(Number(p.virtual_qty || 0)) > 1e-9);
   const stripEl = $("deskPnlStrip");
   if (stripEl) {
-    const podsList = ov.pods || [];
-    if (!podsList.length) {
+    if (!pods.length) {
       stripEl.style.display = "none";
     } else {
       stripEl.style.display = "flex";
-      stripEl.innerHTML = podsList.map((p) => {
+      stripEl.innerHTML = pods.map((p) => {
         const ret = Number(p.return_pct || 0);
         const cls = ret > 0 ? "pos" : (ret < 0 ? "neg" : "muted");
         const shortName = String(p.name || p.pod_id).split(" - ")[0];
@@ -146,7 +147,6 @@ async function refreshDeskOverview() {
     }
   }
 
-  const pods = ov.pods || [];
   const tfOrder = { "5M": 0, "15M": 1, "1H": 2, "4H": 3, "1D": 4 };
   const uniqueTfs = [...new Set(pods.map((p) => p.timeframe).filter(Boolean))]
     .sort((a, b) => (tfOrder[a] || 9) - (tfOrder[b] || 9));
@@ -160,7 +160,7 @@ async function refreshDeskOverview() {
     const prevVal = logSel.value;
     const uniquePods = [];
     const seenPid = new Set();
-    pods.forEach((p) => {
+    allPods.forEach((p) => {
       if (!seenPid.has(p.pod_id)) {
         seenPid.add(p.pod_id);
         uniquePods.push(p);

@@ -480,6 +480,7 @@ function syncPodCardState(card) {
   const resetBtn = card.querySelector(".pod-reset-btn");
   const hintEl = card.querySelector(".pod-card-hint");
   const ctlBtn = card.querySelector(".pod-card-ctl");
+  const actBtns = card.querySelectorAll(".pod-activate-btn");
   const delBtn = card.querySelector(".pod-del-btn");
 
   if (saveBtn) {
@@ -489,7 +490,7 @@ function syncPodCardState(card) {
     } else if (isRunning && nameChanged && !tradingChanged) {
       saveBtn.textContent = "保存名称";
     } else {
-      saveBtn.textContent = "保存本仓";
+      saveBtn.textContent = "保存配置";
     }
   }
   if (resetBtn) {
@@ -501,19 +502,19 @@ function syncPodCardState(card) {
       hintEl.textContent = `⚠ ${errMsg}`;
     } else if (isRunning && hasOpenPos) {
       hintEl.className = "pod-card-hint";
-      hintEl.textContent = "持仓中 · 交易参数已锁定（仅可改名称）";
+      hintEl.textContent = "持仓中 · 交易参数已锁定（仅可改备注）";
     } else if (isRunning && tradingChanged) {
       hintEl.className = "pod-card-hint";
-      hintEl.textContent = "空仓运行中 · 修改交易参数需重启本仓生效";
+      hintEl.textContent = "空仓运行中 · 保存后自动重启切换";
     } else if (isRunning) {
       hintEl.className = "pod-card-hint";
       hintEl.textContent = "空仓运行中 · 可调整参数后一键保存并重启";
     } else if (isDirty) {
       hintEl.className = "pod-card-hint";
-      hintEl.textContent = "本仓有未保存修改";
+      hintEl.textContent = "方案有未保存修改";
     } else {
       hintEl.className = "pod-card-hint";
-      hintEl.textContent = origPod.enabled ? "已保存 · 就绪" : "已停用 · 勾选启用并保存后可启动";
+      hintEl.textContent = origPod.enabled ? "当前激活方案 · 就绪" : "待命备选方案（不占资金上限）";
     }
   }
 
@@ -521,13 +522,17 @@ function syncPodCardState(card) {
     const blockStart = !origPod.enabled || isDirty;
     ctlBtn.disabled = blockStart;
     if (!origPod.enabled) {
-      ctlBtn.title = "未勾选启用，请先勾选启用并保存后再启动";
+      ctlBtn.title = "未勾选启用，请先启用并保存后再启动";
     } else if (isDirty) {
-      ctlBtn.title = "本仓有未保存修改，请先保存或还原后再启动";
+      ctlBtn.title = "方案有未保存修改，请先保存或还原后再启动";
     } else {
       ctlBtn.title = "";
     }
   }
+  actBtns.forEach((b) => {
+    b.disabled = isDirty;
+    b.title = isDirty ? "请先保存或还原当前修改后再切换方案" : "";
+  });
   if (delBtn) {
     const blockDel = isRunning || hasOpenPos || isDirty;
     delBtn.disabled = blockDel;
@@ -676,45 +681,6 @@ function renderPodsView(opts = {}) {
   const totalNetPnl = totalLiveEq - totalCap;
   const totalRetPct = totalCap > 0 ? (totalNetPnl / totalCap) * 100 : 0;
 
-  if ($("podsKpiCount")) $("podsKpiCount").textContent = `${runningCnt} 运行 / ${enabledPods.length} 启用`;
-  if ($("podsKpiCapital")) $("podsKpiCapital").textContent = `${fmtNum(totalCap)} U`;
-  if ($("podsKpiLedger")) $("podsKpiLedger").textContent = `${fmtNum(totalLiveEq)} U`;
-  const pnlKpiEl = $("podsKpiMode");
-  if (pnlKpiEl) {
-    pnlKpiEl.className = `kpi-val ${clsSigned(totalNetPnl)}`;
-    pnlKpiEl.textContent = `${fmtNum(totalNetPnl, 2, true)} U (${fmtNum(totalRetPct, 2, true)}%)`;
-  }
-
-  const warnBox = $("podsWarnBox");
-  const warnSum = $("podsWarnSummary");
-  const warnBody = $("podsWarnBody");
-  const warns = pd.warnings || [];
-  if (warnBox && warnSum && warnBody) {
-    if (warns.length) {
-      warnBox.style.display = "block";
-      const wKey = warns.join("\n");
-      if (warnBox.dataset.warnKey !== wKey) {
-        warnBox.dataset.warnKey = wKey;
-        warnSum.textContent = `运行提示（${warns.length} 条，点击展开说明）`;
-        warnBody.innerHTML = warns.map((w) => `<div>⚠ ${escHtml(w)}</div>`).join("");
-      }
-    } else {
-      warnBox.style.display = "none";
-      warnBox.dataset.warnKey = "";
-      warnBody.innerHTML = "";
-    }
-  }
-
-  const stratOpts = (selectedId) =>
-    (state.strategies || [])
-      .map((s) => `<option value="${s.strategy_id}" ${s.strategy_id === selectedId ? "selected" : ""}>${s.name}</option>`)
-      .join("");
-  const stratShortName = (sid) => {
-    const found = (state.strategies || []).find((s) => s.strategy_id === sid);
-    if (!found) return sid || "-";
-    return String(found.name || sid).replace(/\s*\(.*?\)\s*/g, "").trim();
-  };
-
   const coinOrder = [];
   const coinGroups = {};
   pods.forEach((pod) => {
@@ -726,11 +692,12 @@ function renderPodsView(opts = {}) {
     coinGroups[primary].push(pod);
   });
   const tickersMap = (state.lastOverview && state.lastOverview.tickers) || {};
+  if ($("podsKpiCount")) $("podsKpiCount").textContent = `${runningCnt} 运行 / ${coinOrder.length} 币 (${pods.length} 方案)`;
 
   $("podsCardGrid").innerHTML = !pods.length
     ? `<div class="pods-empty-card">
         <div style="font-size:14px; font-weight:600; color:var(--text-main); margin-bottom:6px;">当前账号还没有添加交易币种</div>
-        <div style="font-size:12.5px; margin-bottom:12px;">每个币种对应一张策略卡片。请先前往「系统设置」配置 OKX API 密钥，再点击右上角「+ 添加币种」。</div>
+        <div style="font-size:12.5px; margin-bottom:12px;">每个币种对应一张策略卡片，可在卡内保存多套备选方案并一键切换。请先前往「系统设置」配置 OKX API 密钥，再点击右上角「+ 添加币种」。</div>
       </div>`
     : coinOrder
     .map((coinKey, idx) => {
@@ -738,6 +705,7 @@ function renderPodsView(opts = {}) {
       const preferredPid = (state.selectedCoinPod && state.selectedCoinPod[coinKey]) || "";
       const p = group.find((x) => x.pod_id === preferredPid)
         || group.find((x) => Boolean(podsProc[x.pod_id] && podsProc[x.pod_id].running))
+        || group.find((x) => Boolean(x.enabled))
         || group[0];
       const params = p.params || {};
       const coinStr = (p.coins || []).join(",") || coinKey;
@@ -770,7 +738,7 @@ function renderPodsView(opts = {}) {
         ? (hasOpenPos
             ? `<span class="pod-state-pill running-pos">持仓中</span>`
             : `<span class="pod-state-pill running-flat">空仓运行</span>`)
-        : (!p.enabled ? `<span class="pod-state-pill">已停用</span>` : `<span class="pod-state-pill">已停止</span>`);
+        : (!p.enabled ? `<span class="pod-state-pill">待命中</span>` : `<span class="pod-state-pill">已激活·待启</span>`);
 
       const sideTag = vQty > 1e-9
         ? `<span class="side-pill side-long">多 +${Number(vQty.toFixed(4))}</span>`
@@ -788,34 +756,49 @@ function renderPodsView(opts = {}) {
 
       const runBtnHtml = isRunning
         ? `<button class="btn btn-danger btn-sm pod-card-ctl" data-pod-id="${p.pod_id}" data-pod-action="stop">停止</button>`
-        : `<button class="btn btn-profit btn-sm pod-card-ctl" data-pod-id="${p.pod_id}" data-pod-action="start">启动</button>`;
+        : (p.enabled
+            ? `<button class="btn btn-profit btn-sm pod-card-ctl" data-pod-id="${p.pod_id}" data-pod-action="start">启动</button>`
+            : `<button class="btn btn-sm pod-activate-btn" type="button" data-pod-id="${p.pod_id}" data-activate-start="0">设为当前</button>
+               <button class="btn btn-profit btn-sm pod-activate-btn" type="button" data-pod-id="${p.pod_id}" data-activate-start="1">切换并启动</button>`);
       const closeCardBtnHtml = hasOpenPos
         ? `<button class="btn btn-sm pod-card-ctl" data-pod-id="${p.pod_id}" data-pod-name="${escHtml(coinKey + ' ' + p.name)}" data-pod-qty="${vQty.toFixed(4)}" data-pod-action="close" style="background:rgba(245,158,11,.16);color:#fbbf24;border:1px solid rgba(245,158,11,.4);">平仓</button>`
         : "";
 
       const dllVal = Number(p.daily_loss_limit_pct ?? 0);
       const dllTag = dllVal > 0 ? `熔断 ${(dllVal * 100).toFixed(0)}%` : "熔断关";
-      const legacyBarHtml = group.length > 1
-        ? `<div class="coin-legacy-bar">
-            <div class="coin-legacy-note">⚠ ${escHtml(coinKey)} 当前有 ${group.length} 个历史配置；按币种管理建议停止并删除多余旧配置，只保留 1 个：</div>
-            <div class="coin-legacy-tabs">
-              ${group.map((gp) => {
-                const gRun = Boolean(podsProc[gp.pod_id] && podsProc[gp.pod_id].running);
-                return `<button type="button" class="coin-legacy-tab ${gp.pod_id === p.pod_id ? "active" : ""}" data-coin-tab="${escHtml(coinKey)}" data-pod-id="${escHtml(gp.pod_id)}" title="${escHtml(gp.pod_id)}">${gRun ? '<span class="dot running" style="width:6px;height:6px;"></span>' : ""}${escHtml(gp.name)}</button>`;
-              }).join("")}
-            </div>
-          </div>`
-        : "";
+      const multiActive = group.filter((gp) => gp.enabled || Boolean(podsProc[gp.pod_id] && podsProc[gp.pod_id].running)).length > 1;
+      const profilesBarHtml = `
+        <div class="coin-profiles-bar ${multiActive ? "has-warn" : ""}">
+          ${multiActive ? `<div class="coin-profile-warn">⚠ 当前存在 ${group.filter((gp) => gp.enabled || Boolean(podsProc[gp.pod_id] && podsProc[gp.pod_id].running)).length} 个同时激活的方案；点选目标方案并点击「切换并启动」即可自动归并为单活</div>` : ""}
+          <div class="coin-profile-tabs">
+            ${group.map((gp) => {
+              const gRun = Boolean(podsProc[gp.pod_id] && podsProc[gp.pod_id].running);
+              const tagTxt = gRun ? "运行" : (gp.enabled ? "当前" : "待命");
+              const tagCls = gRun ? "is-run" : (gp.enabled ? "is-cur" : "is-idle");
+              return `
+                <button type="button" class="coin-profile-tab ${gp.pod_id === p.pod_id ? "active" : ""}" data-coin-tab="${escHtml(coinKey)}" data-pod-id="${escHtml(gp.pod_id)}" title="${escHtml(gp.name)} (${gp.pod_id})">
+                  <span class="profile-micro-tag ${tagCls}">${tagTxt}</span>
+                  <span>${escHtml(gp.timeframe)} ${escHtml(stratShortName(gp.strategy_id))}</span>
+                </button>
+              `;
+            }).join("")}
+            <button type="button" class="coin-profile-add-btn" data-add-profile-coin="${escHtml(coinKey)}" title="为 ${escHtml(coinKey)} 新增一套备选策略方案">+ 方案</button>
+          </div>
+        </div>
+      `;
+      const lockEnableCheckbox = (!p.enabled && group.some((x) => x.pod_id !== p.pod_id && x.enabled))
+        ? 'disabled title="请点击下方「设为当前」或「切换并启动」切换激活方案"'
+        : (isRunning ? 'disabled title="运行中不可取消启用，请先停止"' : "");
 
       const drawerOpenAttr = dirtyDrafts[p.pod_id] ? "open" : "";
       const paramHintRight = lockTrading ? "持仓中仅可改备注" : (isRunning ? "保存后自动重启" : "切换策略 / 调参");
 
       return `
-        <div class="pod-card coin-card ${p.enabled ? "" : "disabled"}" data-pod-idx="${idx}" data-pod-id="${p.pod_id}" data-coin="${escHtml(coinKey)}" data-running="${isRunning ? "1" : "0"}" data-open-pos="${hasOpenPos ? "1" : "0"}">
+        <div class="pod-card coin-card ${p.enabled ? "" : "standby"}" data-pod-idx="${idx}" data-pod-id="${p.pod_id}" data-coin="${escHtml(coinKey)}" data-running="${isRunning ? "1" : "0"}" data-open-pos="${hasOpenPos ? "1" : "0"}">
           <div class="pod-card-top">
             <div class="pod-card-title-row">
               <label class="pod-card-title-left" ${isRunning ? 'title="运行中不可取消启用，请先停止"' : ""}>
-                <input type="checkbox" class="pod-enabled" ${p.enabled ? "checked" : ""} ${isRunning ? 'disabled title="运行中不可取消启用，请先停止"' : ""} />
+                <input type="checkbox" class="pod-enabled" ${p.enabled ? "checked" : ""} ${lockEnableCheckbox} />
                 <span class="dot ${isRunning ? "running" : ""}"></span>
                 <span class="coin-symbol-badge">${escHtml(coinKey)}</span>
                 <span class="muted tabular" style="font-size:11.5px;">USDT永续</span>
@@ -835,7 +818,7 @@ function renderPodsView(opts = {}) {
             </div>
           </div>
 
-          ${legacyBarHtml}
+          ${profilesBarHtml}
 
           <div class="pod-mini-strip">
             <div class="pod-mini-item">${sideTag}${entryHint}</div>
@@ -844,7 +827,7 @@ function renderPodsView(opts = {}) {
               <b>${fmtNum(eqNow)}U</b>
               <span class="${clsSigned(retPct)}" style="font-size:11px;">(${fmtNum(retPct, 2, true)}%)</span>
             </div>
-            <button type="button" class="pod-drill-btn" data-pod-drill="${p.pod_id}" title="查看该币种逐笔成交明细与权益曲线">
+            <button type="button" class="pod-drill-btn" data-pod-drill="${p.pod_id}" title="查看该方案逐笔成交明细与权益曲线">
               <span>${fillCnt} 笔</span><span style="color:var(--accent);font-size:11px;">明细 ›</span>
             </button>
           </div>
@@ -1061,6 +1044,35 @@ function renderPodsView(opts = {}) {
     });
   });
 
+  document.querySelectorAll(".pod-activate-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const card = btn.closest(".pod-card");
+      const pid = btn.dataset.podId;
+      const coinKey = (card && card.dataset.coin) || "";
+      const wantStart = btn.dataset.activateStart === "1";
+      if (card && card.classList.contains("dirty")) {
+        setPodsBanner("err", `${pid} 有未保存修改，请先点击「保存配置」或「还原」后再切换。`);
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const res = await apiFetch(`/api/pods/${encodeURIComponent(pid)}/activate`, {
+          method: "POST",
+          body: JSON.stringify({ start: wantStart }),
+        });
+        if (!state.selectedCoinPod) state.selectedCoinPod = {};
+        if (coinKey) state.selectedCoinPod[coinKey] = pid;
+        state.podsData = res;
+        renderPodsView({ preserveBudgetDraft: !$("btnSaveBudget").disabled });
+        await Promise.all([refreshDemoStatus(), refreshDeskOverview()]);
+        setPodsBanner("ok", wantStart ? `已将 ${coinKey || pid} 切换为当前方案并启动运行！` : `已将 ${coinKey || pid} 设为当前激活方案。`);
+      } catch (err) {
+        setPodsBanner("err", `切换方案失败: ${err.message}`);
+        syncPodCardState(card);
+      }
+    });
+  });
+
   applyPodsPagination();
   renderPodsBacktestChartAndTable();
   renderDemoPodsSummary();
@@ -1098,13 +1110,71 @@ function applyPodsPagination() {
     pageSizes: [6, 12, 24],
     onPageChange: (nextPage) => {
       filter.page = nextPage;
-      applyPodsPagination();
+      document.querySelectorAll(".pod-activate-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const card = btn.closest(".pod-card");
+      const pid = btn.dataset.podId;
+      const coinKey = (card && card.dataset.coin) || "";
+      const wantStart = btn.dataset.activateStart === "1";
+      if (card && card.classList.contains("dirty")) {
+        setPodsBanner("err", `${pid} 有未保存修改，请先点击「保存配置」或「还原」后再切换。`);
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const res = await apiFetch(`/api/pods/${encodeURIComponent(pid)}/activate`, {
+          method: "POST",
+          body: JSON.stringify({ start: wantStart }),
+        });
+        if (!state.selectedCoinPod) state.selectedCoinPod = {};
+        if (coinKey) state.selectedCoinPod[coinKey] = pid;
+        state.podsData = res;
+        renderPodsView({ preserveBudgetDraft: !$("btnSaveBudget").disabled });
+        await Promise.all([refreshDemoStatus(), refreshDeskOverview()]);
+        setPodsBanner("ok", wantStart ? `已将 ${coinKey || pid} 切换为当前方案并启动运行！` : `已将 ${coinKey || pid} 设为当前激活方案。`);
+      } catch (err) {
+        setPodsBanner("err", `切换方案失败: ${err.message}`);
+        syncPodCardState(card);
+      }
+    });
+  });
+
+  applyPodsPagination();
       if ($("view-pods")) $("view-pods").scrollIntoView({ behavior: "smooth", block: "start" });
     },
     onPageSizeChange: (nextSize) => {
       filter.pageSize = nextSize;
       filter.page = 1;
-      applyPodsPagination();
+      document.querySelectorAll(".pod-activate-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const card = btn.closest(".pod-card");
+      const pid = btn.dataset.podId;
+      const coinKey = (card && card.dataset.coin) || "";
+      const wantStart = btn.dataset.activateStart === "1";
+      if (card && card.classList.contains("dirty")) {
+        setPodsBanner("err", `${pid} 有未保存修改，请先点击「保存配置」或「还原」后再切换。`);
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const res = await apiFetch(`/api/pods/${encodeURIComponent(pid)}/activate`, {
+          method: "POST",
+          body: JSON.stringify({ start: wantStart }),
+        });
+        if (!state.selectedCoinPod) state.selectedCoinPod = {};
+        if (coinKey) state.selectedCoinPod[coinKey] = pid;
+        state.podsData = res;
+        renderPodsView({ preserveBudgetDraft: !$("btnSaveBudget").disabled });
+        await Promise.all([refreshDemoStatus(), refreshDeskOverview()]);
+        setPodsBanner("ok", wantStart ? `已将 ${coinKey || pid} 切换为当前方案并启动运行！` : `已将 ${coinKey || pid} 设为当前激活方案。`);
+      } catch (err) {
+        setPodsBanner("err", `切换方案失败: ${err.message}`);
+        syncPodCardState(card);
+      }
+    });
+  });
+
+  applyPodsPagination();
     },
   });
 }
@@ -1190,6 +1260,11 @@ if ($("podsCardGrid")) {
   $("podsCardGrid").addEventListener("input", _onCardEdit);
   $("podsCardGrid").addEventListener("change", _onCardEdit);
   $("podsCardGrid").addEventListener("click", (ev) => {
+    const addProfBtn = ev.target.closest("[data-add-profile-coin]");
+    if (addProfBtn) {
+      openAddProfilePanel(addProfBtn.dataset.addProfileCoin || "");
+      return;
+    }
     const legacyTab = ev.target.closest("[data-coin-tab]");
     if (legacyTab) {
       const coinKey = legacyTab.dataset.coinTab;
@@ -1304,17 +1379,18 @@ $("podsPeriodSeg").querySelectorAll(".seg-btn").forEach((btn) => {
 });
 
 let _npNameManuallyEdited = false;
+let _npTargetCoin = "";
 
 function _cleanStrategyShortName(spec) {
-  if (!spec || !spec.name) return "新独立仓";
+  if (!spec || !spec.name) return "新策略";
   return String(spec.name)
     .replace(/^\[[^\]]+\]\s*/, "")
     .replace(/^Strategy\s+[A-Z]\s*[—-]\s*/i, "")
-    .trim() || "新独立仓";
+    .trim() || "新策略";
 }
 
 function buildAutoNewPodName() {
-  const coinRaw = ($("npCoins") ? $("npCoins").value : "") || "";
+  const coinRaw = _npTargetCoin || (($("npCoins") ? $("npCoins").value : "") || "");
   const primaryCoin = coinRaw.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean)[0] || "";
   const tf = ($("npTf") ? $("npTf").value : "") || "";
   const stratId = ($("npStrategy") ? $("npStrategy").value : "") || "";
@@ -1331,28 +1407,49 @@ function syncAutoNewPodName(force = false) {
   nameEl.value = buildAutoNewPodName();
 }
 
-$("btnAddPod").addEventListener("click", () => {
+function openAddProfilePanel(targetCoin = "") {
   if (!state.podsData) return;
+  const cleanTarget = String(targetCoin || "").trim().toUpperCase();
   const panel = $("newPodPanel");
   const isOpen = panel.style.display !== "none";
-  if (isOpen) {
+  if (isOpen && _npTargetCoin === cleanTarget) {
     panel.style.display = "none";
     return;
   }
-  const existing = getExistingCoinSet();
-  const unadded = getUnaddedInstruments();
-  if (!unadded.length) {
-    setPodsBanner("ok", "当前允许列表内的币种已全部添加卡片，请直接在对应币种卡片内切换策略，或前往「系统设置」添加更多白名单币种。");
-    return;
-  }
-  const { remaining } = updateBudgetMeter();
 
-  $("npCapital").value = remaining > 0 ? Math.min(100, Math.floor(remaining)) : "";
-  if ($("npCoins")) {
-    const defCoin = unadded.some((x) => x.coin === "SOL") ? "SOL" : unadded[0].coin;
-    if ($("npCoins").tagName === "SELECT") $("npCoins").innerHTML = buildCoinSelectOptionsHtml(defCoin, existing);
-    $("npCoins").value = defCoin;
+  _npTargetCoin = cleanTarget;
+  const titleEl = $("npPanelTitle");
+  const confirmBtn = $("btnConfirmNewPod");
+  const coinSel = $("npCoins");
+
+  if (cleanTarget) {
+    if (titleEl) titleEl.textContent = `为 ${cleanTarget} 新增备选策略方案（待命状态，不占用总资金上限）`;
+    if (confirmBtn) confirmBtn.textContent = "保存为备选方案";
+    if (coinSel) {
+      coinSel.innerHTML = buildCoinSelectOptionsHtml(cleanTarget);
+      coinSel.value = cleanTarget;
+      coinSel.disabled = true;
+    }
+    $("npCapital").value = "100";
+  } else {
+    const existing = getExistingCoinSet();
+    const unadded = getUnaddedInstruments();
+    if (!unadded.length) {
+      setPodsBanner("ok", "当前允许列表内的币种已全部添加卡片；请在对应币种卡片内点「+ 方案」新增备选策略，或前往「系统设置」添加更多白名单币种。");
+      return;
+    }
+    if (titleEl) titleEl.textContent = "添加交易币种（累计分配资金不可超过总资金上限）";
+    if (confirmBtn) confirmBtn.textContent = "确认添加";
+    const { remaining } = updateBudgetMeter();
+    $("npCapital").value = remaining > 0 ? Math.min(100, Math.floor(remaining)) : "";
+    if (coinSel) {
+      const defCoin = unadded.some((x) => x.coin === "SOL") ? "SOL" : unadded[0].coin;
+      coinSel.innerHTML = buildCoinSelectOptionsHtml(defCoin, existing);
+      coinSel.value = defCoin;
+      coinSel.disabled = false;
+    }
   }
+
   if ($("npMarginMode")) $("npMarginMode").value = "isolated";
   $("npTf").value = "4H";
   $("npLev").value = "3";
@@ -1367,7 +1464,9 @@ $("btnAddPod").addEventListener("click", () => {
 
   panel.style.display = "block";
   $("npCapital").focus();
-});
+}
+
+$("btnAddPod").addEventListener("click", () => openAddProfilePanel(""));
 
 if ($("npName")) {
   $("npName").addEventListener("input", () => {
@@ -1438,34 +1537,39 @@ $("btnConfirmNewPod").addEventListener("click", async () => {
     const cfg = (state.podsData && state.podsData.config) || {};
     const savedPods = cfg.pods || [];
     const savedBudget = Number(cfg.total_budget_usdt || 1000);
-    const name = $("npName").value.trim() || buildAutoNewPodName(savedPods.length + 1);
+    const isStandby = Boolean(_npTargetCoin);
+    const name = $("npName").value.trim() || buildAutoNewPodName();
     const capital = Number($("npCapital").value);
+    const coinRaw = _npTargetCoin || $("npCoins").value;
     const coins = [...new Set(
-      $("npCoins").value.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean)
+      String(coinRaw || "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean)
     )];
     if (!capital || capital <= 0) {
-      setPodsBanner("err", "请输入大于 0 的分配本金金额 (USDT)。");
+      setPodsBanner("err", "请输入大于 0 的分配资金金额 (USDT)。");
       return;
     }
     if (!coins.length) {
-      setPodsBanner("err", "请填写至少一个交易币种（如 BTC / ETH / SOL）。");
+      setPodsBanner("err", "请选择交易币种（如 BTC / ETH / SOL）。");
       return;
     }
-    const allocated = savedPods.filter((p) => p.enabled).reduce((a, p) => a + Number(p.initial_capital_usdt || 0), 0);
-    if (allocated + capital > savedBudget + 1e-6) {
-      const left = Math.max(0, savedBudget - allocated);
-      setPodsBanner("err", `当前仅剩可分配金额 ${fmtNum(left)} U，无法新增 ${fmtNum(capital)} U 独立仓（累计不能超过总仓位 ${fmtNum(savedBudget)} U）。`);
-      return;
+    if (!isStandby) {
+      const allocated = savedPods.filter((p) => p.enabled).reduce((a, p) => a + Number(p.initial_capital_usdt || 0), 0);
+      if (allocated + capital > savedBudget + 1e-6) {
+        const left = Math.max(0, savedBudget - allocated);
+        setPodsBanner("err", `当前仅剩可分配资金 ${fmtNum(left)} U，无法新增 ${fmtNum(capital)} U 激活配置（累计不能超过总资金 ${fmtNum(savedBudget)} U）。`);
+        return;
+      }
     }
-    const tf = $("npTf").value || "1H";
+    const tf = $("npTf").value || "4H";
     const mgnMode = ($("npMarginMode") && $("npMarginMode").value) || "isolated";
     const lev = Math.max(1, Math.min(20, Math.round(Number($("npLev").value) || 3)));
     const stratId = $("npStrategy").value || "perp_atr_trend";
     const nextNum = savedPods.length + 1;
+    const newPodId = `pod_${nextNum}_${Date.now().toString().slice(-3)}`;
     const newPod = {
-      pod_id: `pod_${nextNum}_${Date.now().toString().slice(-3)}`,
+      pod_id: newPodId,
       name,
-      enabled: true,
+      enabled: !isStandby,
       account: "default",
       initial_capital_usdt: capital,
       margin_mode: mgnMode,
@@ -1478,13 +1582,14 @@ $("btnConfirmNewPod").addEventListener("click", async () => {
     };
     state.podsData = await apiFetch("/api/pods/create", { method: "POST", body: JSON.stringify(newPod) });
     $("newPodPanel").style.display = "none";
-    if (typeof refreshPodCoinSelects === "function") refreshPodCoinSelects();
-    const totalCards = document.querySelectorAll("#podsCardGrid .pod-card").length + 1;
-    const pageSize = Math.max(1, Number((state.podsFilter && state.podsFilter.pageSize) || 6));
-    if (state.podsFilter) state.podsFilter.page = Math.max(1, Math.ceil(totalCards / pageSize));
+    _npTargetCoin = "";
+    if (!state.selectedCoinPod) state.selectedCoinPod = {};
+    if (coins[0]) state.selectedCoinPod[coins[0]] = newPodId;
     renderPodsView({ preserveBudgetDraft: !$("btnSaveBudget").disabled });
     await refreshDeskOverview();
-    setPodsBanner("ok", `已添加并保存币种「${coins.join(",")}」(${name} · 资金 ${fmtNum(capital)} U)。`);
+    setPodsBanner("ok", isStandby
+      ? `已为「${coins[0]}」新增待命备选方案：${name}（不占资金上限，可随时点「切换并启动」）。`
+      : `已添加并激活币种「${coins.join(",")}」(${name} · 资金 ${fmtNum(capital)} U)。`);
   } catch (err) {
     setPodsBanner("err", `添加失败: ${err.message}`);
   }

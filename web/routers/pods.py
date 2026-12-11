@@ -73,6 +73,10 @@ class PodsBacktestPayload(BaseModel):
     exchange: Literal["okx", "binance"] = "okx"
 
 
+class ActivatePodPayload(BaseModel):
+    start: bool = False
+
+
 @router.get("/api/okx/instruments")
 async def api_okx_instruments(
     refresh: bool = False,
@@ -138,13 +142,16 @@ def api_create_pod(
         cfg = load_pods_config(ws.pods_path, create_if_missing=True)
         new_pod = PodConfig(**payload.model_dump()).normalized()
         st.validate_user_strategy_id(user.id, new_pod.strategy_id)
-        existing_coins = {c for p in cfg.pods if p.account == new_pod.account for c in p.coins}
-        dups = [c for c in new_pod.coins if c in existing_coins]
-        if dups:
-            raise HTTPException(
-                status_code=400,
-                detail=f"币种 {', '.join(dups)} 已有配置卡片，请直接在对应币种卡片内切换策略或调整参数，无需重复添加。",
-            )
+        if new_pod.enabled:
+            active_coins = {
+                c for p in cfg.pods if p.enabled and p.account == new_pod.account for c in p.coins
+            }
+            dups = [c for c in new_pod.coins if c in active_coins]
+            if dups:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"币种 {', '.join(dups)} 已有当前激活方案，请以待命备选方案添加（或在卡片内点击「+ 方案」）。",
+                )
         cfg.pods.append(new_pod)
         save_pods_config(cfg, ws.pods_path)
     except ValueError as exc:
@@ -189,15 +196,18 @@ def api_update_single_pod(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    if new_pod.coins != old_pod.coins:
-        other_coins = {
-            c for i, p in enumerate(cfg.pods) if i != idx and p.account == new_pod.account for c in p.coins
+    if new_pod.enabled:
+        other_active_coins = {
+            c
+            for i, p in enumerate(cfg.pods)
+            if i != idx and p.enabled and p.account == new_pod.account
+            for c in p.coins
         }
-        dups = [c for c in new_pod.coins if c in other_coins]
+        dups = [c for c in new_pod.coins if c in other_active_coins]
         if dups:
             raise HTTPException(
                 status_code=400,
-                detail=f"币种 {', '.join(dups)} 已存在配置卡片，请直接在对应币种卡片内修改。",
+                detail=f"币种 {', '.join(dups)} 已有当前激活方案，请点击卡片上的「设为当前」或「切换并启动」完成互斥切换。",
             )
 
     is_running = bool(mgr.pod_status(pod_id).get("running"))
@@ -356,6 +366,83 @@ def api_pods_stop_all(user: UserRecord = Depends(st.current_user)) -> dict[str, 
 @router.post("/api/pods/{pod_id}/start")
 def api_pod_start(pod_id: str, user: UserRecord = Depends(st.current_user)) -> dict[str, Any]:
     return st.get_proc_mgr(st.tenant_ws(user)).start_pod(pod_id)
+
+
+@router.post("/api/pods/{pod_id}/activate")
+def api_activate_pod_profile(
+    pod_id: str,
+    payload: ActivatePodPayload | None = None,
+    user: UserRecord = Depends(st.current_user),
+) -> dict[str, Any]:
+    """Atomically switch a coin's active profile (1 active per coin), optionally starting it."""
+    ws = st.tenant_ws(user)
+    mgr = st.get_proc_mgr(ws)
+    cfg = load_pods_config(ws.pods_path, create_if_missing=True)
+    idx = next((i for i, p in enumerate(cfg.pods) if p.pod_id == pod_id), None)
+    if idx is None:
+        raise HTTPException(status_code=404, detail=f"未找到方案: {pod_id}")
+
+    target = cfg.pods[idx]
+    want_start = bool(payload.start) if payload else False
+    target_coins = set(target.coins)
+    peers = [
+        p
+        for p in cfg.pods
+        if p.pod_id != target.pod_id and p.account == target.account and (set(p.coins) & target_coins)
+    ]
+    peer_ids = {p.pod_id for p in peers}
+
+    for peer in peers:
+        if st.pod_open_position_qty(ws, peer.pod_id) > 1e-9:
+            raise HTTPException(
+                status_code=409,
+                detail=f"币种 {','.join(target.coins)} 的当前方案「{peer.name}」仍有未平持仓，为防单向持仓串账已拦截切换；请先平仓后再切换。",
+            )
+
+    other_enabled_sum = sum(
+        p.initial_capital_usdt
+        for p in cfg.pods
+        if p.enabled and p.pod_id != target.pod_id and p.pod_id not in peer_ids
+    )
+    if other_enabled_sum + target.initial_capital_usdt > cfg.total_budget_usdt + 1e-6:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"切换至「{target.name}」后总分配资金 ({other_enabled_sum + target.initial_capital_usdt:.2f} U) "
+                f"将超出总资金上限 ({cfg.total_budget_usdt:.2f} U)，请先调低资金或提高总上限。"
+            ),
+        )
+
+    if want_start:
+        mgr._preflight_okx_before_pod_start(target)
+
+    stopped_peers: list[str] = []
+    for peer in peers:
+        if mgr.pod_status(peer.pod_id).get("running"):
+            mgr.stop_pod(peer.pod_id)
+            stopped_peers.append(peer.pod_id)
+
+    for i, p in enumerate(cfg.pods):
+        if p.pod_id in peer_ids:
+            cfg.pods[i] = PodConfig(**{**p.__dict__, "enabled": False}).normalized()
+        elif p.pod_id == target.pod_id:
+            cfg.pods[i] = PodConfig(**{**p.__dict__, "enabled": True}).normalized()
+
+    try:
+        save_pods_config(cfg, ws.pods_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    started_now = False
+    if want_start and not mgr.pod_status(target.pod_id).get("running"):
+        mgr.start_pod(target.pod_id)
+        started_now = True
+
+    snap = st.pods_snapshot(ws)
+    snap["activated_pod_id"] = target.pod_id
+    snap["started"] = started_now
+    snap["stopped_peers"] = stopped_peers
+    return snap
 
 
 @router.post("/api/pods/{pod_id}/stop")

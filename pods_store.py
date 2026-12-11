@@ -343,8 +343,8 @@ def detect_pod_conflicts(
     for (acct, coin), owners in sorted(coin_owners.items()):
         if len(owners) > 1:
             warnings.append(
-                f"检测到币种 {coin} 存在 {len(owners)} 个历史旧配置 ({', '.join(owners)})："
-                "系统已切换为「按币种卡片管理」，请停止并删除多余旧配置，只保留 1 个主配置。"
+                f"币种 {coin} 当前同时处于激活/运行状态的方案有 {len(owners)} 个 ({', '.join(owners)})："
+                f"单向持仓下建议每币种仅保留 1 个激活方案，请在 {coin} 卡片内点「设为当前」或「切换并启动」自动切换为单活。"
             )
 
     if cross_pods:
