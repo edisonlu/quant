@@ -608,6 +608,110 @@ function getUnaddedInstruments() {
   return _getCapInstruments().filter((x) => !existing.has(x.coin));
 }
 
+function _normalizeCoinInput(raw) {
+  return String(raw || "")
+    .trim()
+    .toUpperCase()
+    .replace(/-USDT(-SWAP)?$/i, "")
+    .trim();
+}
+
+let _coinComboIdx = -1;
+
+function _formatCoinMeta(item) {
+  const ct = item.ct_val !== undefined ? `面值${item.ct_val}` : "";
+  const ml = item.max_lever ? `最大${item.max_lever}x` : "";
+  return [ct, ml].filter(Boolean).join("·");
+}
+
+function renderCoinComboMenu(query = "", showAll = false) {
+  const menu = $("npCoinsDropdown");
+  if (!menu) return;
+  const q = _normalizeCoinInput(query);
+  const existing = getExistingCoinSet();
+  const unadded = getUnaddedInstruments();
+  const currentVal = _normalizeCoinInput($("npCoins") ? $("npCoins").value : "");
+  _coinComboIdx = -1;
+
+  const renderItem = (item, customLabel = "") => {
+    const c = item.coin;
+    const isSel = c === currentVal;
+    const meta = customLabel || _formatCoinMeta(item);
+    return `
+      <button type="button" class="coin-combo-item ${isSel ? "is-selected" : ""}" role="option" aria-selected="${isSel ? "true" : "false"}" data-combo-coin="${escHtml(c)}">
+        <span class="coin-combo-sym">${escHtml(c)}</span>
+        <span class="coin-combo-meta">${escHtml(meta)}</span>
+      </button>
+    `;
+  };
+
+  let html = "";
+  if (q && !showAll) {
+    const exactInUnadded = unadded.some((x) => x.coin === q);
+    if (!exactInUnadded) {
+      if (existing.has(q)) {
+        html += `<div class="coin-combo-empty">「${escHtml(q)}」已有卡片（请在对应卡片内点「+ 方案」）</div>`;
+      } else if (/^[A-Z0-9]{1,20}$/.test(q)) {
+        html += renderItem({ coin: q }, "手动使用此币种");
+      }
+    }
+    const matches = unadded
+      .filter((x) => x.coin.includes(q))
+      .sort((a, b) => {
+        const ae = a.coin === q ? 0 : (a.coin.startsWith(q) ? 1 : 2);
+        const be = b.coin === q ? 0 : (b.coin.startsWith(q) ? 1 : 2);
+        if (ae !== be) return ae - be;
+        return a.coin.localeCompare(b.coin);
+      });
+    if (matches.length) {
+      html += `<div class="coin-combo-group">匹配可用合约 (${matches.length})</div>`;
+      html += matches.slice(0, 60).map((item) => renderItem(item)).join("");
+    } else if (!html) {
+      html = `<div class="coin-combo-empty">未找到匹配币种，可直接输入币种代码（如 DOGE）</div>`;
+    }
+  } else {
+    if (!unadded.length) {
+      html = `<div class="coin-combo-empty">列表内币种均已添加，可直接手动输入其他币种代码</div>`;
+    } else if (unadded.length <= 15) {
+      html += `<div class="coin-combo-group">可用 USDT 永续 (${unadded.length})</div>`;
+      html += unadded.map((item) => renderItem(item)).join("");
+    } else {
+      const top15 = unadded.slice(0, 15);
+      const rest = [...unadded.slice(15)].sort((a, b) => a.coin.localeCompare(b.coin));
+      html += `<div class="coin-combo-group">热门高流动性 (Top 15)</div>`;
+      html += top15.map((item) => renderItem(item)).join("");
+      html += `<div class="coin-combo-group">全部可用 USDT 永续 (${rest.length})</div>`;
+      html += rest.map((item) => renderItem(item)).join("");
+    }
+  }
+  menu.innerHTML = html;
+}
+
+function openCoinCombo(showAll = false) {
+  const wrap = $("npCoinsCombo");
+  const inp = $("npCoins");
+  if (!wrap || !inp || inp.disabled) return;
+  renderCoinComboMenu(inp.value, showAll);
+  wrap.classList.add("open");
+  inp.setAttribute("aria-expanded", "true");
+}
+
+function closeCoinCombo() {
+  const wrap = $("npCoinsCombo");
+  const inp = $("npCoins");
+  _coinComboIdx = -1;
+  if (wrap) wrap.classList.remove("open");
+  if (inp) inp.setAttribute("aria-expanded", "false");
+}
+
+function selectCoinComboValue(coin) {
+  const inp = $("npCoins");
+  if (!inp) return;
+  inp.value = _normalizeCoinInput(coin);
+  closeCoinCombo();
+  syncAutoNewPodName(false);
+}
+
 function refreshPodCoinSelects() {
   const caps = state.okxCaps;
   const badge = $("okxAccountCapBadge");
@@ -633,15 +737,16 @@ function refreshPodCoinSelects() {
       }
     }
   }
-  const npSel = $("npCoins");
-  if (npSel && npSel.tagName === "SELECT") {
-    const existing = getExistingCoinSet();
+  const npInp = $("npCoins");
+  if (npInp && !npInp.disabled) {
     const unadded = getUnaddedInstruments();
-    const curVal = unadded.some((x) => x.coin === npSel.value) ? npSel.value : (unadded[0] ? unadded[0].coin : "");
-    npSel.innerHTML = unadded.length
-      ? buildCoinSelectOptionsHtml(curVal, existing)
-      : `<option value="">全部允许币种均已添加</option>`;
-    if (curVal) npSel.value = curVal;
+    if (!npInp.value.trim() && unadded.length) {
+      npInp.value = unadded[0].coin;
+    }
+    const wrap = $("npCoinsCombo");
+    if (wrap && wrap.classList.contains("open")) {
+      renderCoinComboMenu(npInp.value, true);
+    }
   }
 }
 
@@ -1468,34 +1573,31 @@ function openAddProfilePanel(targetCoin = "") {
   _npTargetCoin = cleanTarget;
   const titleEl = $("npPanelTitle");
   const confirmBtn = $("btnConfirmNewPod");
-  const coinSel = $("npCoins");
+  const coinInp = $("npCoins");
+  const toggleBtn = $("btnNpCoinsToggle");
+  closeCoinCombo();
 
   if (cleanTarget) {
     if (titleEl) titleEl.textContent = `为 ${cleanTarget} 新增备选策略方案（待命状态，不占用总资金上限）`;
     if (confirmBtn) confirmBtn.textContent = "保存为备选方案";
-    if (coinSel) {
-      coinSel.innerHTML = buildCoinSelectOptionsHtml(cleanTarget);
-      coinSel.value = cleanTarget;
-      coinSel.disabled = true;
+    if (coinInp) {
+      coinInp.value = cleanTarget;
+      coinInp.disabled = true;
     }
+    if (toggleBtn) toggleBtn.style.display = "none";
     $("npCapital").value = "100";
   } else {
-    const existing = getExistingCoinSet();
     const unadded = getUnaddedInstruments();
-    if (!unadded.length) {
-      setPodsBanner("ok", "当前允许列表内的币种已全部添加卡片；请在对应币种卡片内点「+ 方案」新增备选策略，或前往「系统设置」添加更多白名单币种。");
-      return;
-    }
-    if (titleEl) titleEl.textContent = "添加交易币种（累计分配资金不可超过总资金上限）";
+    if (titleEl) titleEl.textContent = "添加交易币种（可手动输入或下拉搜索 · 累计资金不超过上限）";
     if (confirmBtn) confirmBtn.textContent = "确认添加";
     const { remaining } = updateBudgetMeter();
     $("npCapital").value = remaining > 0 ? Math.min(100, Math.floor(remaining)) : "";
-    if (coinSel) {
-      const defCoin = unadded.some((x) => x.coin === "SOL") ? "SOL" : unadded[0].coin;
-      coinSel.innerHTML = buildCoinSelectOptionsHtml(defCoin, existing);
-      coinSel.value = defCoin;
-      coinSel.disabled = false;
+    if (coinInp) {
+      const defCoin = unadded.some((x) => x.coin === "SOL") ? "SOL" : (unadded[0] ? unadded[0].coin : "");
+      coinInp.value = defCoin;
+      coinInp.disabled = false;
     }
+    if (toggleBtn) toggleBtn.style.display = "inline-flex";
   }
 
   if ($("npMarginMode")) $("npMarginMode").value = "isolated";
@@ -1544,8 +1646,79 @@ if ($("npStrategy")) {
 }
 
 if ($("npCoins")) {
-  $("npCoins").addEventListener("change", () => syncAutoNewPodName(false));
+  const npInp = $("npCoins");
+  npInp.addEventListener("focus", () => openCoinCombo(true));
+  npInp.addEventListener("input", () => {
+    const raw = npInp.value.toUpperCase();
+    if (npInp.value !== raw) npInp.value = raw;
+    openCoinCombo(false);
+    syncAutoNewPodName(false);
+  });
+  npInp.addEventListener("change", () => {
+    npInp.value = _normalizeCoinInput(npInp.value);
+    syncAutoNewPodName(false);
+  });
+  npInp.addEventListener("keydown", (ev) => {
+    const wrap = $("npCoinsCombo");
+    const menu = $("npCoinsDropdown");
+    const isOpen = Boolean(wrap && wrap.classList.contains("open"));
+    const items = menu ? [...menu.querySelectorAll("[data-combo-coin]")] : [];
+    if (ev.key === "ArrowDown") {
+      ev.preventDefault();
+      if (!isOpen) {
+        openCoinCombo(true);
+        return;
+      }
+      if (items.length) {
+        _coinComboIdx = (_coinComboIdx + 1) % items.length;
+        items.forEach((el, idx) => el.classList.toggle("is-focused", idx === _coinComboIdx));
+        items[_coinComboIdx].scrollIntoView({ block: "nearest" });
+      }
+    } else if (ev.key === "ArrowUp") {
+      ev.preventDefault();
+      if (isOpen && items.length) {
+        _coinComboIdx = (_coinComboIdx - 1 + items.length) % items.length;
+        items.forEach((el, idx) => el.classList.toggle("is-focused", idx === _coinComboIdx));
+        items[_coinComboIdx].scrollIntoView({ block: "nearest" });
+      }
+    } else if (ev.key === "Enter") {
+      if (isOpen && _coinComboIdx >= 0 && items[_coinComboIdx]) {
+        ev.preventDefault();
+        selectCoinComboValue(items[_coinComboIdx].dataset.comboCoin);
+      } else {
+        closeCoinCombo();
+      }
+    } else if (ev.key === "Escape") {
+      closeCoinCombo();
+    }
+  });
 }
+if ($("btnNpCoinsToggle")) {
+  $("btnNpCoinsToggle").addEventListener("mousedown", (ev) => ev.preventDefault());
+  $("btnNpCoinsToggle").addEventListener("click", () => {
+    const wrap = $("npCoinsCombo");
+    if (wrap && wrap.classList.contains("open")) {
+      closeCoinCombo();
+    } else {
+      if ($("npCoins")) $("npCoins").focus();
+      openCoinCombo(true);
+    }
+  });
+}
+if ($("npCoinsDropdown")) {
+  $("npCoinsDropdown").addEventListener("mousedown", (ev) => ev.preventDefault());
+  $("npCoinsDropdown").addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-combo-coin]");
+    if (!btn) return;
+    selectCoinComboValue(btn.dataset.comboCoin);
+  });
+}
+document.addEventListener("click", (ev) => {
+  const wrap = $("npCoinsCombo");
+  if (wrap && wrap.classList.contains("open") && !wrap.contains(ev.target)) {
+    closeCoinCombo();
+  }
+});
 
 if ($("btnRefreshOkxCoins")) {
   $("btnRefreshOkxCoins").addEventListener("click", async () => {
@@ -1590,14 +1763,18 @@ $("btnConfirmNewPod").addEventListener("click", async () => {
     const capital = Number($("npCapital").value);
     const coinRaw = _npTargetCoin || $("npCoins").value;
     const coins = [...new Set(
-      String(coinRaw || "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean)
+      String(coinRaw || "").split(",").map((s) => _normalizeCoinInput(s)).filter(Boolean)
     )];
     if (!capital || capital <= 0) {
       setPodsBanner("err", "请输入大于 0 的分配资金金额 (USDT)。");
       return;
     }
-    if (!coins.length) {
-      setPodsBanner("err", "请选择交易币种（如 BTC / ETH / SOL）。");
+    if (!coins.length || coins.some((c) => !/^[A-Z0-9]{1,20}$/.test(c))) {
+      setPodsBanner("err", "请输入有效的交易币种代码（如 BTC / ETH / SOL / DOGE）。");
+      return;
+    }
+    if (!isStandby && getExistingCoinSet().has(coins[0])) {
+      setPodsBanner("err", `币种 ${coins[0]} 已有卡片，请在 ${coins[0]} 卡片内点击「+ 方案」新增备选策略。`);
       return;
     }
     if (!isStandby) {

@@ -55,7 +55,7 @@
     html:not(.app-hydrated)[data-boot-view="settings"] #view-settings { display: block !important; }
   </style>
   <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=18" />
+  <link rel="stylesheet" href="/static/css/app.css?v=19" />
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -690,11 +690,13 @@
             <div class="form-grid new-pod-grid">
               <div class="field">
                 <label for="npCoins">交易币种</label>
-                <select id="npCoins">
-                  <option value="BTC">BTC</option>
-                  <option value="ETH">ETH</option>
-                  <option value="SOL" selected>SOL</option>
-                </select>
+                <div class="coin-combo" id="npCoinsCombo">
+                  <input type="text" id="npCoins" class="coin-combo-input" autocomplete="off" spellcheck="false" placeholder="输入或下拉选择（如 DOGE / XRP）" aria-autocomplete="list" aria-expanded="false" aria-controls="npCoinsDropdown" />
+                  <button type="button" class="coin-combo-toggle" id="btnNpCoinsToggle" title="展开/收起币种列表" aria-label="展开币种下拉列表" tabindex="-1">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                  </button>
+                  <div class="coin-combo-menu" id="npCoinsDropdown" role="listbox"></div>
+                </div>
               </div>
               <div class="field">
                 <label for="npCapital">分配资金 (USDT)</label>
@@ -1266,7 +1268,7 @@
   <script src="/static/js/settings.js?v=7"></script>
   <script src="/static/js/desk.js?v=15"></script>
   <script src="/static/js/backtest.js?v=5"></script>
-  <script src="/static/js/pods.js?v=19"></script>
+  <script src="/static/js/pods.js?v=20"></script>
   <script src="/static/js/workshop.js?v=13"></script>
   <script src="/static/js/app.js?v=8"></script>
 </body>

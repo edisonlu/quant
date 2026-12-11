@@ -866,6 +866,110 @@ details.pod-params-drawer[open] > summary {
 .new-pod-grid {
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
 }
+.coin-combo {
+  position: relative;
+  width: 100%;
+}
+.coin-combo-input {
+  width: 100%;
+  padding-right: 30px !important;
+  text-transform: uppercase;
+}
+.coin-combo-toggle {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  bottom: 1px;
+  width: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  border-radius: 0 5px 5px 0;
+  transition: color 0.15s ease, transform 0.15s ease;
+}
+.coin-combo-toggle:hover {
+  color: var(--ink-primary);
+}
+.coin-combo.open .coin-combo-toggle svg {
+  transform: rotate(180deg);
+}
+.coin-combo-input:disabled + .coin-combo-toggle {
+  display: none;
+}
+.coin-combo-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  min-width: 240px;
+  max-height: 280px;
+  overflow-y: auto;
+  z-index: 60;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  padding: 4px;
+  display: none;
+}
+.coin-combo.open .coin-combo-menu {
+  display: block;
+}
+.coin-combo-group {
+  position: sticky;
+  top: -4px;
+  background: var(--bg-panel);
+  padding: 6px 8px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 2px;
+}
+.coin-combo-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-primary);
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.coin-combo-item:hover,
+.coin-combo-item.is-focused {
+  background: rgba(59, 130, 246, 0.14);
+}
+.coin-combo-item.is-selected {
+  background: rgba(59, 130, 246, 0.2);
+  color: var(--accent);
+}
+.coin-combo-sym {
+  font-weight: 700;
+  font-family: var(--font-mono);
+}
+.coin-combo-meta {
+  font-size: 11px;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+.coin-combo-empty {
+  padding: 10px 8px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  text-align: center;
+}
 .pod-state-pill {
   display: inline-block;
   padding: 2px 7px;
