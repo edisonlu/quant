@@ -644,10 +644,14 @@
       <section class="view" id="view-pods">
         <div class="panel" style="margin-bottom: 16px;">
           <div class="panel-header">
-            <span class="panel-title">独立仓配置（写入本地 pods.json · 每仓独立本金与逐仓风控）</span>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <span class="panel-title">独立仓配置（单向持仓模式 · 同币种同账户限 1 个运行仓）</span>
+              <span class="badge" id="okxAccountCapBadge">OKX 账户检测中…</span>
+              <button class="btn btn-sm" id="btnRefreshOkxCoins" type="button" title="从 OKX 拉取当前 Key 实际开放币种与账户模式">刷新币种</button>
+            </div>
             <div class="btn-row pods-header-actions" style="margin-top:0;">
               <button class="btn btn-primary" id="btnAddPod">+ 新建独立仓</button>
-              <button class="btn" id="btnPodsBacktest">运行多仓逐仓回测</button>
+              <button class="btn" id="btnPodsBacktest">运行多仓回测</button>
             </div>
           </div>
 
@@ -680,8 +684,12 @@
                 <input type="number" id="npCapital" min="10" step="10" placeholder="自行输入金额" />
               </div>
               <div class="field">
-                <label for="npCoins">交易币种</label>
-                <input type="text" id="npCoins" value="SOL" placeholder="BTC / ETH / SOL" />
+                <label for="npCoins">交易币种（按 Key 开放）</label>
+                <select id="npCoins">
+                  <option value="BTC">BTC</option>
+                  <option value="ETH">ETH</option>
+                  <option value="SOL" selected>SOL</option>
+                </select>
               </div>
               <div class="field">
                 <label for="npTf">周期</label>
@@ -694,7 +702,14 @@
                 </select>
               </div>
               <div class="field">
-                <label for="npLev">逐仓杠杆 (x)</label>
+                <label for="npMarginMode">保证金模式</label>
+                <select id="npMarginMode">
+                  <option value="isolated" selected>逐仓 (Isolated · 推荐)</option>
+                  <option value="cross">全仓 (Cross · 共享保证金)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="npLev">杠杆倍数 (x)</label>
                 <input type="number" id="npLev" min="1" max="20" step="1" value="3" />
               </div>
               <div class="field">
@@ -1227,12 +1242,12 @@
 
   <div class="toast-stack" id="toastStack" aria-live="polite"></div>
 
-  <script src="/static/js/core.js?v=12"></script>
-  <script src="/static/js/settings.js?v=5"></script>
-  <script src="/static/js/desk.js?v=10"></script>
+  <script src="/static/js/core.js?v=13"></script>
+  <script src="/static/js/settings.js?v=6"></script>
+  <script src="/static/js/desk.js?v=11"></script>
   <script src="/static/js/backtest.js?v=5"></script>
-  <script src="/static/js/pods.js?v=10"></script>
+  <script src="/static/js/pods.js?v=11"></script>
   <script src="/static/js/workshop.js?v=11"></script>
-  <script src="/static/js/app.js?v=7"></script>
+  <script src="/static/js/app.js?v=8"></script>
 </body>
 </html>

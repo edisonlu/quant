@@ -43,6 +43,7 @@ const state = {
   hasUsers: true,
   authMode: "login",
   currentUser: null,
+  okxCaps: null,
   workbenchStarted: false,
   charts: {},
   lastIsMobile: window.innerWidth <= 768,
@@ -1316,5 +1317,16 @@ function renderPaginationBar(containerEl, opts = {}) {
       const nextSize = Math.max(1, Number(sel.value) || pageSize);
       if (typeof opts.onPageSizeChange === "function") opts.onPageSizeChange(nextSize);
     };
+  }
+}
+
+async function loadOkxCapabilities(forceRefresh = false) {
+  try {
+    const res = await apiFetch(`/api/okx/instruments${forceRefresh ? "?refresh=1" : ""}`);
+    state.okxCaps = res;
+    if (typeof refreshPodCoinSelects === "function") refreshPodCoinSelects();
+    return res;
+  } catch (_) {
+    return null;
   }
 }

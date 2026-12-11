@@ -532,7 +532,7 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
 
             tk = tickers.get(coin) or {}
             mark_px = tk.get("last")
-            mult = st.OKX_SWAP_MULT.get(coin, 1.0)
+            mult = st.get_swap_ct_val(coin)
             unrealized = 0.0
             if abs(v_qty) > 1e-12 and entry_px is not None and mark_px is not None:
                 unrealized = v_qty * mult * (float(mark_px) - float(entry_px))

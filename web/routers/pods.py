@@ -73,6 +73,14 @@ class PodsBacktestPayload(BaseModel):
     exchange: Literal["okx", "binance"] = "okx"
 
 
+@router.get("/api/okx/instruments")
+async def api_okx_instruments(
+    refresh: bool = False,
+    user: UserRecord = Depends(st.current_user),
+) -> dict[str, Any]:
+    return await asyncio.to_thread(st.fetch_okx_account_capabilities, user.id, bool(refresh))
+
+
 @router.get("/api/pods")
 def api_get_pods(user: UserRecord = Depends(st.current_user)) -> dict[str, Any]:
     return st.pods_snapshot(st.tenant_ws(user))
@@ -185,6 +193,9 @@ def api_update_single_pod(
                 status_code=409,
                 detail="该仓位当前仍有未平持仓，为保护移动止损与保证金已拦截交易参数修改；仅允许修改仓位名称，或平仓停止后再调参。",
             )
+        if trading_changed:
+            mgr._check_coin_conflict(cfg, new_pod)
+            mgr._preflight_okx_before_pod_start(new_pod)
 
     cfg.pods[idx] = new_pod
     try:
@@ -341,42 +352,7 @@ def _okx_demo_signed_request(
     body: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute a signed OKX Demo REST request (always locked to simulated trading)."""
-    raw_creds = st.users_db.get_raw_credentials(user_id)
-    api_key = raw_creds["api_key"]
-    api_secret = raw_creds["api_secret"]
-    api_passphrase = raw_creds["api_passphrase"]
-    if not (api_key and api_secret and api_passphrase):
-        raise HTTPException(status_code=400, detail="请先配置并保存您的 OKX 模拟盘 API 密钥。")
-
-    proxy_url = raw_creds["proxy_url"] or resolve_proxy_url()[0]
-    proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else None
-    body_str = json.dumps(body, separators=(",", ":")) if body is not None else ""
-    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
-    prehash = f"{ts}{method.upper()}{path}{body_str}"
-    sign = base64.b64encode(
-        hmac.new(api_secret.encode("utf-8"), prehash.encode("utf-8"), hashlib.sha256).digest()
-    ).decode("utf-8")
-    headers = {
-        "OK-ACCESS-KEY": api_key,
-        "OK-ACCESS-SIGN": sign,
-        "OK-ACCESS-TIMESTAMP": ts,
-        "OK-ACCESS-PASSPHRASE": api_passphrase,
-        "x-simulated-trading": "1",
-        "Content-Type": "application/json",
-        "User-Agent": "quant-workbench/1.0",
-    }
-    try:
-        resp = _HTTP_SESSION.request(
-            method.upper(),
-            f"https://www.okx.com{path}",
-            data=(body_str.encode("utf-8") if body_str else None),
-            headers=headers,
-            proxies=proxies,
-            timeout=15,
-        )
-        return resp.json()
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"OKX 模拟盘请求失败: {exc}") from exc
+    return st.okx_demo_signed_request(user_id, method, path, body=body)
 
 
 def _floor_qty_str(qty: float, lot_sz_str: str) -> tuple[Decimal, str]:
@@ -471,7 +447,7 @@ def _close_pod_sync(ws: TenantWorkspace, pod_id: str) -> dict[str, Any]:
             inst_meta = (inst_res.get("data") or [{}])[0]
             lot_sz = str(inst_meta.get("lotSz") or "0.01")
             min_sz = str(inst_meta.get("minSz") or "0.01")
-            ct_val = float(inst_meta.get("ctVal") or st.OKX_SWAP_MULT.get(coin, 1.0))
+            ct_val = float(inst_meta.get("ctVal") or st.get_swap_ct_val(coin))
 
             if okx_pos * v_qty > 0.0:
                 exec_dec, sz_str = _floor_qty_str(min(abs(v_qty), abs(okx_pos)), lot_sz)

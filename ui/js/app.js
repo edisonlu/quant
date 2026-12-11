@@ -28,7 +28,7 @@ async function startWorkbench() {
     updateFourHourCountdown();
     state.countdownTimer = setInterval(updateFourHourCountdown, 1000);
   }
-  await Promise.all([loadCredentials(), refreshDemoStatus(), loadPods(), refreshDeskOverview(), refreshDeskFills()]);
+  await Promise.all([loadCredentials(), loadOkxCapabilities(), refreshDemoStatus(), loadPods(), refreshDeskOverview(), refreshDeskFills()]);
   state.backtestData = await apiFetch("/api/backtest/data");
   renderPortfolioView();
   renderSensitivityView();

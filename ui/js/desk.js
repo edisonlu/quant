@@ -971,8 +971,15 @@ if ($("btnDrawerFilterTable")) {
 
 $("btnStartDemo").addEventListener("click", async () => {
   try {
-    await apiFetch("/api/pods/start-all", { method: "POST" });
-    if (typeof showToast === "function") showToast("已启动全部启用独立仓，正在恢复账本与预热...", "ok");
+    const res = await apiFetch("/api/pods/start-all", { method: "POST" });
+    const skipped = (res && Array.isArray(res.skipped_conflicts) && res.skipped_conflicts) || [];
+    if (typeof showToast === "function") {
+      if (skipped.length) {
+        showToast(`已启动非冲突仓位；以下同币种冲突仓已跳过：${skipped.join("；")}`, "warn");
+      } else {
+        showToast("已启动全部启用独立仓，正在恢复账本与预热...", "ok");
+      }
+    }
     await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods()]);
   } catch (err) {
     if (typeof showToast === "function") showToast(`全部启动失败: ${err.message}`, "err");

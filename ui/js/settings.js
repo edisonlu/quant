@@ -35,6 +35,7 @@ $("btnSaveCreds").addEventListener("click", async () => {
       ? `个人 OKX 密钥已保存 (${res.api_key_masked})，仅对当前账号生效。`
       : "已更新部分配置；仍需补齐 API Key / Secret / Passphrase 才能启动模拟盘。";
     await loadCredentials();
+    if (typeof loadOkxCapabilities === "function") await loadOkxCapabilities(true);
   } catch (err) {
     banner.className = "status-banner show err";
     banner.textContent = `保存失败: ${err.message}`;

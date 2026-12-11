@@ -86,7 +86,7 @@ class PodConfig:
             max_lev = float(params["max_leverage"])
             if max_lev <= 0 or max_lev > float(self.leverage):
                 raise ValueError(
-                    f"Pod {pid}: 名义杠杆上限 ({max_lev}x) 不能大于逐仓杠杆 ({self.leverage}x)"
+                    f"Pod {pid}: 名义杠杆上限 ({max_lev}x) 不能大于保证金杠杆 ({self.leverage}x)"
                 )
         if "risk_per_trade" in params:
             risk = float(params["risk_per_trade"])
@@ -331,28 +331,27 @@ def detect_pod_conflicts(
             warnings.append("当前没有任何已启用的独立仓（enabled=true）。")
             return warnings
 
-    # Check shared (account, coin) pairs
+    # Check shared (account, coin) pairs & cross margin usage
     coin_owners: dict[tuple[str, str], list[str]] = {}
-    acct_modes: dict[str, set[str]] = {}
+    cross_pods: list[str] = []
     for pod in target_pods:
-        acct_modes.setdefault(pod.account, set()).add(pod.margin_mode)
+        if pod.margin_mode == "cross":
+            cross_pods.append(pod.name)
         for coin in pod.coins:
             coin_owners.setdefault((pod.account, coin), []).append(pod.pod_id)
 
     for (acct, coin), owners in sorted(coin_owners.items()):
         if len(owners) > 1:
             warnings.append(
-                f"账户 [{acct}] 下有多个仓位同时交易 {coin} ({', '.join(owners)})："
-                "OKX 同账户同币种在单向持仓下会合并保证金，系统将启用虚拟分账（各平各的），"
-                "如需交易所级物理隔离请分不同币种或使用不同 OKX 子账户。"
+                f"账户 [{acct}] 下有多个启用仓位配置了同一币种 {coin} ({', '.join(owners)})："
+                "单向持仓模式下同币种同时仅允许运行 1 个仓位，启动冲突仓位将被自动拦截（其余可保留为备用配置）。"
             )
 
-    for acct, modes in sorted(acct_modes.items()):
-        if len(modes) > 1:
-            warnings.append(
-                f"账户 [{acct}] 下混用了全仓与逐仓 ({', '.join(sorted(modes))})："
-                "同一账户节点将统一使用逐仓（isolated）模式，建议全部保持 isolated。"
-            )
+    if cross_pods:
+        warnings.append(
+            f"以下仓位使用「全仓模式」({', '.join(cross_pods)})："
+            "全仓将共享 OKX 账户全部可用保证金，极端插针不再按单仓本金物理隔离强平风险，请确保风控熔断已开启。"
+        )
 
     return warnings
 

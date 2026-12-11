@@ -25,6 +25,7 @@ from fastapi import HTTPException
 from fastapi import Request
 from fastapi import Response
 import pandas as pd
+import requests
 
 from config_store import load_local_env
 from config_store import read_env_file
@@ -81,6 +82,16 @@ PUBLIC_AUTH_PATHS = frozenset(
 PROC_MGRS_LOCK = threading.Lock()
 PROC_MGRS: dict[int, DemoProcessManager] = {}
 BACKTEST_DATA_LOCK = threading.Lock()
+_OKX_HTTP_SESSION = requests.Session()
+_OKX_CAP_LOCK = threading.Lock()
+_OKX_CAP_CACHE: dict[int, tuple[float, dict[str, Any]]] = {}
+_OKX_CAP_TTL_SECS = 300.0
+_SWAP_CT_VAL_MAP: dict[str, float] = dict(OKX_SWAP_MULT)
+_DEFAULT_CAP_INSTRUMENTS: list[dict[str, Any]] = [
+    {"coin": "BTC", "inst_id": "BTC-USDT-SWAP", "ct_val": 0.01, "min_sz": "0.01", "lot_sz": "0.01", "max_lever": 100, "vol_24h_usdt": 0.0},
+    {"coin": "ETH", "inst_id": "ETH-USDT-SWAP", "ct_val": 0.1, "min_sz": "0.01", "lot_sz": "0.01", "max_lever": 100, "vol_24h_usdt": 0.0},
+    {"coin": "SOL", "inst_id": "SOL-USDT-SWAP", "ct_val": 1.0, "min_sz": "0.01", "lot_sz": "0.01", "max_lever": 50, "vol_24h_usdt": 0.0},
+]
 
 
 def init_runtime() -> None:
@@ -263,6 +274,226 @@ def terminate_pid_tree(pid: int) -> None:
         pass
 
 
+def invalidate_okx_capabilities_cache(user_id: int) -> None:
+    """Clear cached OKX account capabilities & instruments for one user."""
+    with _OKX_CAP_LOCK:
+        _OKX_CAP_CACHE.pop(int(user_id), None)
+
+
+def get_swap_ct_val(coin: str) -> float:
+    """Return latest known OKX USDT-SWAP contract multiplier (ctVal) for ``coin``."""
+    clean = (coin or "").strip().upper()
+    with _OKX_CAP_LOCK:
+        if clean in _SWAP_CT_VAL_MAP:
+            return float(_SWAP_CT_VAL_MAP[clean])
+    return float(OKX_SWAP_MULT.get(clean, 1.0))
+
+
+def okx_demo_signed_request(
+    user_id: int,
+    method: str,
+    path: str,
+    body: dict[str, Any] | None = None,
+    timeout: float = 15.0,
+) -> dict[str, Any]:
+    """Execute a signed OKX Demo REST request (locked to simulated trading)."""
+    raw_creds = users_db.get_raw_credentials(user_id)
+    api_key = raw_creds["api_key"]
+    api_secret = raw_creds["api_secret"]
+    api_passphrase = raw_creds["api_passphrase"]
+    if not (api_key and api_secret and api_passphrase):
+        raise HTTPException(status_code=400, detail="请先配置并保存您的 OKX 模拟盘 API 密钥。")
+
+    proxy_url = raw_creds["proxy_url"] or resolve_proxy_url()[0]
+    proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else None
+    body_str = json.dumps(body, separators=(",", ":")) if body is not None else ""
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    prehash = f"{ts}{method.upper()}{path}{body_str}"
+    sign = base64.b64encode(
+        hmac.new(api_secret.encode("utf-8"), prehash.encode("utf-8"), hashlib.sha256).digest()
+    ).decode("utf-8")
+    headers = {
+        "OK-ACCESS-KEY": api_key,
+        "OK-ACCESS-SIGN": sign,
+        "OK-ACCESS-TIMESTAMP": ts,
+        "OK-ACCESS-PASSPHRASE": api_passphrase,
+        "x-simulated-trading": "1",
+        "Content-Type": "application/json",
+        "User-Agent": "quant-workbench/1.0",
+    }
+    try:
+        resp = _OKX_HTTP_SESSION.request(
+            method.upper(),
+            f"https://www.okx.com{path}",
+            data=(body_str.encode("utf-8") if body_str else None),
+            headers=headers,
+            proxies=proxies,
+            timeout=timeout,
+        )
+        return resp.json()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"OKX 模拟盘请求失败: {exc}") from exc
+
+
+def fetch_okx_account_capabilities(user_id: int, force_refresh: bool = False) -> dict[str, Any]:
+    """Fetch Key-specific OKX account config & permitted live USDT-SWAP instruments (5m cached)."""
+    uid = int(user_id)
+    now = time.time()
+    if not force_refresh:
+        with _OKX_CAP_LOCK:
+            cached = _OKX_CAP_CACHE.get(uid)
+            if cached and (now - cached[0]) < _OKX_CAP_TTL_SECS:
+                return dict(cached[1])
+
+    raw_creds = users_db.get_raw_credentials(uid)
+    if not (raw_creds["api_key"] and raw_creds["api_secret"] and raw_creds["api_passphrase"]):
+        return {
+            "configured": False,
+            "source": "default",
+            "acct_lv": "",
+            "acct_lv_label": "未配置密钥",
+            "pos_mode": "",
+            "pos_mode_label": "未知",
+            "perm": "",
+            "can_trade_swap": False,
+            "warning": "请先在系统设置中配置 OKX API 密钥，即可拉取该 Key 实际开放的可交易币种。",
+            "instruments": list(_DEFAULT_CAP_INSTRUMENTS),
+        }
+
+    acct_lv_map = {
+        "1": "现货模式",
+        "2": "单币种保证金",
+        "3": "跨币种保证金",
+        "4": "组合保证金",
+    }
+    pos_mode_map = {
+        "net_mode": "单向持仓",
+        "long_short_mode": "双向持仓",
+    }
+
+    try:
+        cfg_res = okx_demo_signed_request(uid, "GET", "/api/v5/account/config", timeout=10.0)
+        if str(cfg_res.get("code")) != "0":
+            raise ValueError(cfg_res.get("msg") or f"account/config code={cfg_res.get('code')}")
+        cfg_row = (cfg_res.get("data") or [{}])[0]
+        acct_lv = str(cfg_row.get("acctLv") or "")
+        pos_mode = str(cfg_row.get("posMode") or "")
+        perm = str(cfg_row.get("perm") or "")
+
+        inst_res = okx_demo_signed_request(
+            uid, "GET", "/api/v5/account/instruments?instType=SWAP", timeout=12.0
+        )
+        if str(inst_res.get("code")) != "0":
+            raise ValueError(inst_res.get("msg") or f"account/instruments code={inst_res.get('code')}")
+
+        # Best-effort public tickers to rank coins by 24h USDT volume
+        vol_map: dict[str, float] = {}
+        try:
+            proxy_url = raw_creds["proxy_url"] or resolve_proxy_url()[0]
+            proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else None
+            tk_r = _OKX_HTTP_SESSION.get(
+                "https://www.okx.com/api/v5/market/tickers",
+                params={"instType": "SWAP"},
+                proxies=proxies,
+                timeout=4.5,
+            )
+            if tk_r.status_code == 200:
+                for trow in tk_r.json().get("data") or []:
+                    tid = str(trow.get("instId") or "")
+                    if not tid.endswith("-USDT-SWAP"):
+                        continue
+                    last_px = float(trow.get("last") or 0.0)
+                    vol_ccy = float(trow.get("volCcy24h") or 0.0)
+                    if vol_ccy > 0 and last_px > 0:
+                        vol_map[tid] = vol_ccy * last_px
+        except Exception:
+            pass
+
+        instruments: list[dict[str, Any]] = []
+        new_ct_map: dict[str, float] = {}
+        for row in inst_res.get("data") or []:
+            inst_id = str(row.get("instId") or "")
+            if (
+                str(row.get("state") or "") != "live"
+                or str(row.get("settleCcy") or "") != "USDT"
+                or str(row.get("ctType") or "linear") != "linear"
+                or not inst_id.endswith("-USDT-SWAP")
+            ):
+                continue
+            coin = inst_id[:-10].upper()
+            try:
+                ct_val = float(row.get("ctVal") or 1.0)
+            except (TypeError, ValueError):
+                ct_val = 1.0
+            try:
+                max_lever = int(float(row.get("lever") or 50))
+            except (TypeError, ValueError):
+                max_lever = 50
+            vol_usdt = float(vol_map.get(inst_id, 0.0))
+            instruments.append(
+                {
+                    "coin": coin,
+                    "inst_id": inst_id,
+                    "ct_val": ct_val,
+                    "min_sz": str(row.get("minSz") or "0.01"),
+                    "lot_sz": str(row.get("lotSz") or "0.01"),
+                    "max_lever": max_lever,
+                    "vol_24h_usdt": round(vol_usdt, 2),
+                }
+            )
+            new_ct_map[coin] = ct_val
+
+        pin_rank = {"BTC": 3, "ETH": 2, "SOL": 1}
+        instruments.sort(
+            key=lambda x: (pin_rank.get(x["coin"], 0), x["vol_24h_usdt"]),
+            reverse=True,
+        )
+
+        perm_tokens = {tok.strip().lower() for tok in perm.split(",") if tok.strip()}
+        is_read_only = bool(perm_tokens) and ("trade" not in perm_tokens)
+        can_trade_swap = (acct_lv != "1") and bool(instruments) and (not is_read_only)
+
+        warn_parts: list[str] = []
+        if acct_lv == "1":
+            warn_parts.append("当前账户为「现货模式」，尚未开通合约交易权限。")
+        if pos_mode == "long_short_mode":
+            warn_parts.append("当前账户为「双向持仓」，本系统要求「单向持仓（net_mode）」，请在 OKX 合约设置切换后启动。")
+        if is_read_only:
+            warn_parts.append("当前 API Key 仅为只读权限（缺少 trade 权限），无法实盘下单。")
+
+        payload: dict[str, Any] = {
+            "configured": True,
+            "source": "okx",
+            "acct_lv": acct_lv,
+            "acct_lv_label": acct_lv_map.get(acct_lv, f"模式 {acct_lv}" if acct_lv else "未知"),
+            "pos_mode": pos_mode,
+            "pos_mode_label": pos_mode_map.get(pos_mode, pos_mode or "未知"),
+            "perm": perm,
+            "can_trade_swap": can_trade_swap,
+            "warning": " ".join(warn_parts),
+            "instruments": instruments or list(_DEFAULT_CAP_INSTRUMENTS),
+            "fetched_at": int(now),
+        }
+        with _OKX_CAP_LOCK:
+            _SWAP_CT_VAL_MAP.update(new_ct_map)
+            _OKX_CAP_CACHE[uid] = (now, payload)
+        return dict(payload)
+    except Exception as exc:
+        detail = getattr(exc, "detail", None) or str(exc)
+        return {
+            "configured": True,
+            "source": "fallback",
+            "acct_lv": "",
+            "acct_lv_label": "连接失败",
+            "pos_mode": "",
+            "pos_mode_label": "未知",
+            "perm": "",
+            "can_trade_swap": True,
+            "warning": f"拉取 OKX 开放合约失败，暂用默认币种列表（{detail}）",
+            "instruments": list(_DEFAULT_CAP_INSTRUMENTS),
+        }
+
+
 class DemoProcessManager:
     """Persistent PID-registry supervisor for detached per-pod run_okx_demo.py processes (per tenant)."""
 
@@ -400,12 +631,17 @@ class DemoProcessManager:
                 detail="请先在系统设置中填写并保存您的 OKX 模拟盘 API Key / Secret / Passphrase",
             )
 
+        target_pod = matches[0]
+        self._check_coin_conflict(cfg, target_pod)
+        self._preflight_okx_before_pod_start(target_pod)
+
         state_file = pod_state_file(pod_id, self._ws.state_dir)
         log_path = self._pod_log_path(pod_id)
         self._ws.logs_dir.mkdir(parents=True, exist_ok=True)
 
         with self._lock:
             reg = self._read_registry_unlocked()
+            self._check_coin_conflict(cfg, target_pod, reg=reg)
             cur = reg.get(pod_id)
             if cur and is_pid_alive(cur.get("pid")):
                 raise HTTPException(status_code=409, detail=f"独立仓 {pod_id} 已在运行中")
@@ -482,6 +718,84 @@ class DemoProcessManager:
             st, _ = self._entry_to_status(pod_id, entry)
             return st
 
+    def _check_coin_conflict(
+        self,
+        cfg: Any,
+        target_pod: PodConfig,
+        reg: dict[str, dict[str, Any]] | None = None,
+    ) -> None:
+        """Enforce 1 active pod per (account, coin) under net_mode."""
+        if reg is None:
+            with self._lock:
+                reg = self._read_registry_unlocked()
+        pod_map = {p.pod_id: p for p in cfg.pods}
+        target_coins = set(target_pod.coins)
+        for other_pid, entry in reg.items():
+            if other_pid == target_pod.pod_id:
+                continue
+            if not is_pid_alive(entry.get("pid")):
+                continue
+            other_pod = pod_map.get(other_pid)
+            if other_pod is None or other_pod.account != target_pod.account:
+                continue
+            overlap = sorted(target_coins & set(other_pod.coins))
+            if overlap:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"启动被拦截：单向持仓模式下，同一账户同一币种同时只允许运行 1 个仓位。"
+                        f"当前「{other_pod.name}」({other_pod.pod_id}) 正在运行 {', '.join(overlap)}，请先停止该仓位再启动。"
+                    ),
+                )
+
+    def _preflight_okx_before_pod_start(self, pod: PodConfig) -> None:
+        """Verify OKX account config is net_mode/futures-enabled and sync leverage+margin mode."""
+        caps = fetch_okx_account_capabilities(self._ws.user_id, force_refresh=False)
+        if caps.get("acct_lv") == "1":
+            raise HTTPException(
+                status_code=400,
+                detail="当前 OKX 账户为「现货模式」，未开通永续合约交易权限，无法启动。",
+            )
+        if caps.get("pos_mode") == "long_short_mode":
+            raise HTTPException(
+                status_code=409,
+                detail="当前 OKX 账户为「双向持仓」模式，本系统仅支持「单向持仓（买卖模式）」；请在 OKX 合约设置中切换为单向持仓后再启动。",
+            )
+
+        mode_cn = "逐仓" if pod.margin_mode == "isolated" else "全仓"
+        for coin in pod.coins:
+            inst_id = f"{coin}-USDT-SWAP"
+            try:
+                res = okx_demo_signed_request(
+                    self._ws.user_id,
+                    "POST",
+                    "/api/v5/account/set-leverage",
+                    {
+                        "instId": inst_id,
+                        "lever": str(int(pod.leverage)),
+                        "mgnMode": pod.margin_mode,
+                    },
+                    timeout=10.0,
+                )
+            except HTTPException as exc:
+                if exc.status_code == 502:
+                    lp = self._pod_log_path(pod.pod_id)
+                    try:
+                        self._ws.logs_dir.mkdir(parents=True, exist_ok=True)
+                        ts_w = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        with lp.open("a", encoding="utf-8") as lf:
+                            lf.write(f"{ts_w} [WARN] {pod.pod_id}: 预同步杠杆网络波动跳过 ({inst_id}): {exc.detail}\n")
+                    except Exception:
+                        pass
+                    continue
+                raise
+            if str(res.get("code")) != "0":
+                msg = res.get("msg") or str(res)
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"OKX 同步杠杆/保证金模式失败 ({inst_id}, {mode_cn} {pod.leverage}x): {msg}",
+                )
+
     def start_all_enabled(self) -> dict[str, Any]:
         cfg = load_pods_config(self._ws.pods_path, create_if_missing=True)
         enabled = cfg.enabled_pods()
@@ -495,10 +809,28 @@ class DemoProcessManager:
                 detail="请先在系统设置中填写并保存您的 OKX 模拟盘 API Key / Secret / Passphrase",
             )
 
+        started_ids: list[str] = []
+        skipped_conflicts: list[str] = []
         for p in enabled:
-            if not self.pod_status(p.pod_id)["running"]:
+            if self.pod_status(p.pod_id)["running"]:
+                continue
+            try:
                 self.start_pod(p.pod_id)
-        return self.status()
+                started_ids.append(p.pod_id)
+            except HTTPException as exc:
+                if exc.status_code == 409 and "启动被拦截" in str(exc.detail):
+                    skipped_conflicts.append(f"{p.name}: {exc.detail}")
+                    continue
+                raise
+
+        already_running = any(self.pod_status(p.pod_id)["running"] for p in enabled)
+        if not started_ids and not already_running and skipped_conflicts:
+            raise HTTPException(status_code=409, detail="；".join(skipped_conflicts))
+
+        out = self.status()
+        out["started_pods"] = started_ids
+        out["skipped_conflicts"] = skipped_conflicts
+        return out
 
     def stop_all(self) -> dict[str, Any]:
         with self._lock:
