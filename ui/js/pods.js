@@ -762,9 +762,7 @@ function renderPodsView(opts = {}) {
       const entryPx = liveRow && liveRow.entry_price !== undefined ? liveRow.entry_price : (openEntry ? openEntry.entry_price : null);
       const eqNow = liveRow && liveRow.equity_usdt !== undefined
         ? Number(liveRow.equity_usdt)
-        : (activeEntries.length
-            ? activeEntries.reduce((acc, st) => acc + Number(st.initial_capital_usdt || 0) + Number(st.realized_pnl_usdt || 0) - Number(st.total_fees_usdt || 0), 0)
-            : Number(p.initial_capital_usdt || 0));
+        : (Number(p.initial_capital_usdt || 0) + activeEntries.reduce((acc, st) => acc + Number(st.realized_pnl_usdt || 0) - Number(st.total_fees_usdt || 0), 0));
       const retPct = liveRow && liveRow.return_pct !== undefined
         ? Number(liveRow.return_pct)
         : (p.initial_capital_usdt > 0 ? ((eqNow / Number(p.initial_capital_usdt) - 1) * 100) : 0);

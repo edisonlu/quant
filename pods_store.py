@@ -431,10 +431,13 @@ class PodStateStore:
                 all_data[k] = asdict(st)
                 self._write_all_unlocked(all_data)
                 return st
-            return PodLedgerState(
+            cfg_cap = float(initial_capital_usdt)
+            stored_cap = float(raw.get("initial_capital_usdt", cfg_cap))
+            effective_cap = cfg_cap if cfg_cap > 0 else stored_cap
+            st = PodLedgerState(
                 pod_id=str(raw.get("pod_id", pod_id)),
                 instrument_id=str(raw.get("instrument_id", instrument_id)),
-                initial_capital_usdt=float(raw.get("initial_capital_usdt", initial_capital_usdt)),
+                initial_capital_usdt=effective_cap,
                 realized_pnl_usdt=float(raw.get("realized_pnl_usdt", 0.0)),
                 total_fees_usdt=float(raw.get("total_fees_usdt", 0.0)),
                 virtual_qty=float(raw.get("virtual_qty", 0.0)),
@@ -449,6 +452,31 @@ class PodStateStore:
                 last_bar_ts_ns=int(raw.get("last_bar_ts_ns", 0)),
                 updated_at=str(raw.get("updated_at", "")),
             )
+            if cfg_cap > 0 and abs(stored_cap - cfg_cap) > 1e-6:
+                st.updated_at = datetime.now(timezone.utc).isoformat()
+                all_data[k] = asdict(st)
+                self._write_all_unlocked(all_data)
+            return st
+
+    def sync_initial_capital(
+        self,
+        pod_id: str,
+        instrument_id: str,
+        initial_capital_usdt: float,
+    ) -> bool:
+        """Sync configured initial_capital_usdt into an existing persisted pod ledger."""
+        if initial_capital_usdt <= 0 or not self.path.exists():
+            return False
+        k = self._key(pod_id, instrument_id)
+        with _STATE_LOCK:
+            all_data = self._read_all_unlocked()
+            raw = all_data.get(k)
+            if isinstance(raw, dict) and abs(float(raw.get("initial_capital_usdt", 0.0)) - float(initial_capital_usdt)) > 1e-6:
+                raw["initial_capital_usdt"] = float(initial_capital_usdt)
+                raw["updated_at"] = datetime.now(timezone.utc).isoformat()
+                self._write_all_unlocked(all_data)
+                return True
+            return False
 
     def save(self, state: PodLedgerState) -> None:
         """Persist updated ledger state atomically."""

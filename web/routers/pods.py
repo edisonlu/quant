@@ -42,6 +42,19 @@ router = APIRouter()
 _HTTP_SESSION = requests.Session()
 
 
+def _sync_pod_ledger_capital(ws: TenantWorkspace, pod: PodConfig) -> None:
+    """Sync pod configured capital to any persisted ledger files for its coins."""
+    stores: list[PodStateStore] = [PodStateStore(pod_state_file(pod.pod_id, ws.state_dir))]
+    if ws.is_legacy_owner:
+        legacy_path = ws.state_dir / "pods_state.json"
+        if legacy_path.exists():
+            stores.append(PodStateStore(legacy_path))
+    per_coin = float(pod.initial_capital_usdt) / max(1, len(pod.coins))
+    for store in stores:
+        for coin in pod.coins:
+            store.sync_initial_capital(pod.pod_id, f"{coin}-USDT-SWAP.OKX", per_coin)
+
+
 class PodItemPayload(BaseModel):
     pod_id: str
     name: str
@@ -127,6 +140,8 @@ def api_save_pods(
             pods=new_pods,
         )
         save_pods_config(cfg, ws.pods_path)
+        for npod in cfg.pods:
+            _sync_pod_ledger_capital(ws, npod)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return st.pods_snapshot(ws)
@@ -228,6 +243,7 @@ def api_update_single_pod(
     cfg.pods[idx] = new_pod
     try:
         save_pods_config(cfg, ws.pods_path)
+        _sync_pod_ledger_capital(ws, new_pod)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -559,7 +575,7 @@ def _close_pod_sync(ws: TenantWorkspace, pod_id: str) -> dict[str, Any]:
             else:
                 exec_dec, sz_str = Decimal("0"), "0"
 
-            ledger_st = store.load_or_init(pod_id, nautilus_inst, float(pod.initial_capital_usdt))
+            ledger_st = store.load_or_init(pod_id, nautilus_inst, float(pod.initial_capital_usdt) / max(1, len(pod.coins)))
             if exec_dec >= Decimal(min_sz):
                 side = "sell" if v_qty > 0.0 else "buy"
                 cl_ord_id = "cls" + uuid.uuid4().hex[:20]
