@@ -251,14 +251,29 @@ class FillsDB:
         limit: int = 80,
         offset: int = 0,
         initial_capital_usdt: float | None = None,
+        coin: str | None = None,
+        days: int | None = None,
     ) -> dict[str, Any]:
-        """Query fills with filter, aggregate KPI summary, and optional per-pod equity curve."""
+        """Query fills with coin/pod/days/category filter, aggregate KPI summary, and optional equity curve."""
         self.init_db()
         clauses: list[str] = []
         args: list[Any] = []
         if pod_id:
             clauses.append("pod_id = ?")
             args.append(pod_id)
+        if coin and coin.strip():
+            clauses.append("UPPER(coin) = ?")
+            args.append(coin.strip().upper())
+        if days is not None and int(days) > 0:
+            d_val = int(days)
+            if d_val == 1:
+                bj_now = datetime.now(timezone(timedelta(hours=8)))
+                bj_midnight = bj_now.replace(hour=0, minute=0, second=0, microsecond=0)
+                cutoff = bj_midnight.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+            else:
+                cutoff = (datetime.now(timezone.utc) - timedelta(days=d_val)).strftime("%Y-%m-%dT%H:%M:%S")
+            clauses.append("ts_utc >= ?")
+            args.append(cutoff)
         if category == "close":
             placeholders = ",".join("?" for _ in _CLOSING_ACTIONS)
             clauses.append(f"action IN ({placeholders})")
@@ -273,6 +288,9 @@ class FillsDB:
         safe_offset = max(0, int(offset))
 
         with self._connect() as conn:
+            coin_rows = conn.execute(
+                "SELECT DISTINCT UPPER(coin) AS coin FROM pod_fills WHERE TRIM(coin) != '' ORDER BY coin ASC;"
+            ).fetchall()
             rows = conn.execute(
                 f"""
                 SELECT * FROM pod_fills
@@ -367,6 +385,7 @@ class FillsDB:
             "fills": fills,
             "total": total_fills,
             "summary": summary,
+            "available_coins": [str(r["coin"]) for r in coin_rows],
         }
         if pod_id:
             out["equity_curve"] = equity_curve

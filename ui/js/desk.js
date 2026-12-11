@@ -122,12 +122,11 @@ async function refreshDeskOverview() {
       stripEl.innerHTML = pods.map((p) => {
         const ret = Number(p.return_pct || 0);
         const cls = ret > 0 ? "pos" : (ret < 0 ? "neg" : "muted");
-        const shortName = String(p.name || p.pod_id).split(" - ")[0];
         const posBadge = p.side === "LONG" ? "多" : (p.side === "SHORT" ? "空" : "");
         return `
-          <button type="button" class="pnl-chip ${p.side === "LONG" ? "is-long" : (p.side === "SHORT" ? "is-short" : "")}" data-pod-drill="${escHtml(p.pod_id)}" title="${escHtml(p.name)} · 点击查看逐笔流水">
+          <button type="button" class="pnl-chip ${p.side === "LONG" ? "is-long" : (p.side === "SHORT" ? "is-short" : "")}" data-pod-drill="${escHtml(p.pod_id)}" title="${escHtml(formatCoinProfileTitle(p))} · 点击查看逐笔流水">
             <span class="dot ${p.running ? "running" : ""}"></span>
-            <span class="pnl-chip-name">${escHtml(shortName)} ${escHtml(p.coin)}</span>
+            <span class="pnl-chip-name">${escHtml(p.coin)} <span class="muted" style="font-size:11px;">${escHtml(p.timeframe || "")}</span></span>
             ${posBadge ? `<span class="pnl-chip-side ${p.side === "LONG" ? "pos" : "neg"}">${posBadge}</span>` : ""}
             <span class="tabular ${cls}" style="font-weight:600;">${fmtNum(ret, 2, true)}%</span>
           </button>
@@ -172,8 +171,8 @@ async function refreshDeskOverview() {
         uniquePods.push(p);
       }
     });
-    logSel.innerHTML = `<option value="">全部仓位</option>` +
-      uniquePods.map((p) => `<option value="${p.pod_id}">${p.pod_id} · ${p.name}</option>`).join("");
+    logSel.innerHTML = `<option value="">全部方案</option>` +
+      uniquePods.map((p) => `<option value="${escHtml(p.pod_id)}">${escHtml(p.pod_id)} · ${escHtml(formatCoinProfileTitle(p))}</option>`).join("");
     if ([...logSel.options].some((o) => o.value === prevVal)) {
       logSel.value = prevVal;
     }
@@ -223,7 +222,7 @@ async function refreshDeskOverview() {
       const wrStr = `<button class="pod-drill-btn" data-pod-drill="${p.pod_id}" title="点击查看该仓逐笔成交明细与权益曲线"><span>${fillCnt} 笔${wrPart}</span><span style="color:var(--accent);font-size:11px;">明细 ›</span></button>`;
       const disabledTag = p.enabled ? "" : ` <span class="muted" style="font-size:10.5px;">(已停用)</span>`;
       const startDisabledAttr = !p.enabled
-        ? `disabled title="该仓已停用，请到独立仓位页勾选启用并保存"`
+        ? `disabled title="该方案当前为待命状态，请到币种管理页设为当前后再启动"`
         : "";
       const closeBtnDesk = p.side !== "FLAT"
         ? `<button class="btn btn-sm pod-ctl-btn" data-pod-action="close" data-pod-id="${p.pod_id}" data-pod-name="${p.name}" data-pod-side="${sideTxt}" data-pod-qty="${p.virtual_qty}" style="background:rgba(245,158,11,.16);color:#fbbf24;border:1px solid rgba(245,158,11,.4);">平仓</button>`
@@ -253,7 +252,7 @@ async function refreshDeskOverview() {
         <div class="desk-pod-card ${rowDirCls}">
           <div class="desk-pod-head">
             <div>
-              <div class="desk-pod-title" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;"><span>${p.name}${disabledTag}</span>${helpBtn}</div>
+              <div class="desk-pod-title" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;"><span>${escHtml(formatCoinProfileTitle(p))}${disabledTag}</span>${helpBtn}</div>
               <div class="desk-pod-sub tabular">${p.coin}-SWAP · ${p.timeframe} · ${p.margin_mode === "isolated" ? "逐仓" : "全仓"} ${p.leverage}x · 本金 ${fmtNum(p.initial_usdt, 0)}U</div>
             </div>
             <div class="desk-pod-status-col">
@@ -297,7 +296,7 @@ async function refreshDeskOverview() {
       return `
         <tr class="${rowDirCls}">
           <td>
-            <div style="display:flex; align-items:center; gap:6px; font-weight:600;"><span>${p.name}${disabledTag}</span>${helpBtn}</div>
+            <div style="display:flex; align-items:center; gap:6px; font-weight:600;"><span>${escHtml(formatCoinProfileTitle(p))}${disabledTag}</span>${helpBtn}</div>
             <div class="muted tabular" style="font-size:11px;">${p.margin_mode === "isolated" ? "逐仓" : "全仓"} ${p.leverage}x · 本金 ${fmtNum(p.initial_usdt, 0)}U</div>
           </td>
           <td class="num">${p.coin}-SWAP · ${p.timeframe}</td>
@@ -422,23 +421,76 @@ function _renderLiqBadge(liq) {
   return `<span class="liq-badge ${cls}">${u === "MAKER" ? "M" : "T"}</span>`;
 }
 
-function _syncFillsPodTabs(podsMeta) {
-  const box = $("fillsPodTabs");
-  if (!box || !Array.isArray(podsMeta)) return;
-  state.fillsPodsMeta = podsMeta;
-  const cur = state.fillsFilter.podId || "";
-  const pills = [`<button class="filter-pill ${cur === "" ? "active" : ""}" data-fill-pod="">全部仓</button>`];
-  podsMeta.forEach((m) => {
-    const shortName = String(m.name || m.pod_id).split(" - ")[0];
-    pills.push(
-      `<button class="filter-pill ${cur === m.pod_id ? "active" : ""}" data-fill-pod="${escHtml(m.pod_id)}" title="${escHtml(m.name)}">${escHtml(shortName)}</button>`
-    );
+function _profileStatusSuffix(m) {
+  if (!m) return "";
+  if (m.running) return " (运行中)";
+  if (m.enabled) return " (当前)";
+  return " (待命)";
+}
+
+function _syncFillsFilters(podsMeta, availableCoins) {
+  if (Array.isArray(podsMeta)) state.fillsPodsMeta = podsMeta;
+  const metaList = state.fillsPodsMeta || [];
+  const curCoin = String(state.fillsFilter.coin || "").toUpperCase();
+  const curPodId = state.fillsFilter.podId || "";
+
+  const coinSet = [];
+  const seenCoins = new Set();
+  (availableCoins || []).forEach((c) => {
+    const uc = String(c || "").toUpperCase();
+    if (uc && !seenCoins.has(uc)) {
+      seenCoins.add(uc);
+      coinSet.push(uc);
+    }
   });
-  box.innerHTML = pills.join("");
+  metaList.forEach((m) => {
+    const uc = String(m.coin || "").toUpperCase();
+    if (uc && !seenCoins.has(uc)) {
+      seenCoins.add(uc);
+      coinSet.push(uc);
+    }
+  });
+
+  const coinBox = $("fillsCoinTabs");
+  if (coinBox) {
+    const pills = [`<button class="filter-pill ${curCoin === "" ? "active" : ""}" type="button" data-fill-coin="">全部币种</button>`];
+    coinSet.forEach((c) => {
+      pills.push(
+        `<button class="filter-pill ${curCoin === c ? "active" : ""}" type="button" data-fill-coin="${escHtml(c)}">${escHtml(c)}</button>`
+      );
+    });
+    coinBox.innerHTML = pills.join("");
+  }
+
+  const profSel = $("fillsProfileSelect");
+  if (profSel) {
+    const matched = curCoin
+      ? metaList.filter((m) => String(m.coin || "").toUpperCase() === curCoin)
+      : metaList;
+    if (curPodId && !matched.some((m) => m.pod_id === curPodId)) {
+      state.fillsFilter.podId = "";
+    }
+    const opts = [`<option value="">全部方案</option>`];
+    matched.forEach((m) => {
+      const labelBase = curCoin ? formatProfileShort(m) : formatCoinProfileTitle(m);
+      const label = `${labelBase}${_profileStatusSuffix(m)}`;
+      opts.push(`<option value="${escHtml(m.pod_id)}">${escHtml(label)}</option>`);
+    });
+    profSel.innerHTML = opts.join("");
+    profSel.value = state.fillsFilter.podId || "";
+  }
+
+  const catSel = $("fillsCatSelect");
+  if (catSel) catSel.value = state.fillsFilter.category || "all";
+  const daysSel = $("fillsDaysSelect");
+  if (daysSel) daysSel.value = String(state.fillsFilter.days || "");
 }
 
 function renderFillsTable(data) {
-  if (data.pods_meta) _syncFillsPodTabs(data.pods_meta);
+  _syncFillsFilters(data.pods_meta, data.available_coins);
+  const metaMap = {};
+  (state.fillsPodsMeta || []).forEach((m) => { metaMap[m.pod_id] = m; });
+
   const sum = data.summary || {};
   const strip = $("fillsSummaryStrip");
   if (strip) {
@@ -469,7 +521,7 @@ function renderFillsTable(data) {
   }
 
   if (!fills.length) {
-    tbody.innerHTML = `<tr><td colspan="8" class="muted" style="text-align:center; padding:18px;">暂无匹配的成交记录（可点击右上角「同步历史」从日志导入）。</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8" class="muted" style="text-align:center; padding:18px;">暂无匹配的成交记录。</td></tr>`;
     if (mobBox) mobBox.innerHTML = `<div class="muted" style="text-align:center; padding:14px;">暂无匹配的成交记录。</div>`;
     if (pagerBar) pagerBar.style.display = "none";
     return;
@@ -478,7 +530,15 @@ function renderFillsTable(data) {
   const mobHtml = [];
   tbody.innerHTML = fills.map((f) => {
     const d = _fillPriceDigits(f.coin);
-    const podLabel = escHtml((f.pod_name || f.pod_id || "").split(" - ")[0]);
+    const meta = metaMap[f.pod_id];
+    const coinTag = String(f.coin || (meta && meta.coin) || "-").toUpperCase();
+    const stratSub = formatProfileShort({
+      pod_id: f.pod_id,
+      coin: coinTag,
+      timeframe: meta ? meta.timeframe : "",
+      strategy_id: f.strategy_id || (meta ? meta.strategy_id : ""),
+      name: f.pod_name || (meta ? meta.name : ""),
+    });
     const reasonHtml = f.reason ? `<span class="muted" style="font-size:11.5px; margin-left:6px;">${escHtml(f.reason)}</span>` : "";
     const pnlVal = f.net_pnl_usdt;
     const pnlStr = pnlVal !== null && pnlVal !== undefined
@@ -492,8 +552,14 @@ function renderFillsTable(data) {
     mobHtml.push(`
       <div class="fill-mobile-card">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-          <div>${_renderActionBadge(f.action)} <b style="margin-left:4px;">${podLabel}</b> <span class="muted" style="font-size:11.5px;">${escHtml(f.coin)}</span></div>
-          <span class="muted tabular" style="font-size:11.5px;">${escHtml(f.ts_bj)}</span>
+          <div style="display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:wrap;">
+            ${_renderActionBadge(f.action)}
+            <button class="fill-coin-drill" type="button" data-pod-drill="${escHtml(f.pod_id)}" title="点击查看该方案详情">
+              <span class="fill-coin-tag">${escHtml(coinTag)}</span>
+              <span class="fill-strat-sub">${escHtml(stratSub)}</span>
+            </button>
+          </div>
+          <span class="muted tabular" style="font-size:11.5px; flex-shrink:0;">${escHtml(f.ts_bj)}</span>
         </div>
         <div style="display:flex; justify-content:space-between; align-items:baseline; font-size:12.5px;">
           <span class="tabular">${fmtNum(f.price, d)} × ${Number(f.qty)} <span class="muted">(${notionalStr})</span></span>
@@ -510,8 +576,9 @@ function renderFillsTable(data) {
       <tr>
         <td class="tabular muted" style="font-size:12px;">${escHtml(f.ts_bj)}</td>
         <td>
-          <button class="pod-drill-btn" data-pod-drill="${escHtml(f.pod_id)}" title="点击查看 ${escHtml(f.pod_name || f.pod_id)} 详情">
-            <span>${podLabel}</span><span class="muted" style="font-size:11px;">${escHtml(f.coin)}</span>
+          <button class="fill-coin-drill" type="button" data-pod-drill="${escHtml(f.pod_id)}" title="点击查看 ${escHtml(coinTag + ' · ' + stratSub)} 详情与权益曲线">
+            <span class="fill-coin-tag">${escHtml(coinTag)}</span>
+            <span class="fill-strat-sub">${escHtml(stratSub)}</span>
           </button>
         </td>
         <td>${_renderActionBadge(f.action)}${reasonHtml}</td>
@@ -546,8 +613,10 @@ function renderFillsTable(data) {
 
 async function refreshDeskFills() {
   const params = new URLSearchParams();
+  if (state.fillsFilter.coin) params.set("coin", state.fillsFilter.coin);
   if (state.fillsFilter.podId) params.set("pod_id", state.fillsFilter.podId);
   if (state.fillsFilter.category) params.set("category", state.fillsFilter.category);
+  if (state.fillsFilter.days) params.set("days", String(state.fillsFilter.days));
   const page = Math.max(1, Number(state.fillsFilter.page || 1));
   const pageSize = Math.max(1, Number(state.fillsFilter.pageSize || 20));
   params.set("limit", String(pageSize));
@@ -558,24 +627,52 @@ async function refreshDeskFills() {
 }
 
 function _syncEventsPodTabs(pods) {
-  const box = $("eventsPodTabs");
-  if (!box) return;
-  const cur = (state.eventsFilter && state.eventsFilter.podId) || "";
-  const seen = new Set();
   const list = [];
+  const seen = new Set();
   (pods || []).forEach((p) => {
     if (!p || !p.pod_id || seen.has(p.pod_id)) return;
     seen.add(p.pod_id);
-    list.push({ pod_id: p.pod_id, name: p.name || p.pod_id });
+    list.push(p);
   });
-  const pills = [`<button class="filter-pill ${cur === "" ? "active" : ""}" type="button" data-ev-pod="">全部仓</button>`];
-  list.forEach((m) => {
-    const shortName = String(m.name).split(" - ")[0];
-    pills.push(
-      `<button class="filter-pill ${cur === m.pod_id ? "active" : ""}" type="button" data-ev-pod="${escHtml(m.pod_id)}" title="${escHtml(m.name)}">${escHtml(shortName)}</button>`
-    );
+
+  const curCoin = String((state.eventsFilter && state.eventsFilter.coin) || "").toUpperCase();
+  const curPodId = (state.eventsFilter && state.eventsFilter.podId) || "";
+
+  const coins = [];
+  const seenCoins = new Set();
+  list.forEach((p) => {
+    const c = String(p.coin || "").toUpperCase();
+    if (c && !seenCoins.has(c)) {
+      seenCoins.add(c);
+      coins.push(c);
+    }
   });
-  box.innerHTML = pills.join("");
+
+  const coinBox = $("eventsCoinTabs");
+  if (coinBox) {
+    const pills = [`<button class="filter-pill ${curCoin === "" ? "active" : ""}" type="button" data-ev-coin="">全部币种</button>`];
+    coins.forEach((c) => {
+      pills.push(
+        `<button class="filter-pill ${curCoin === c ? "active" : ""}" type="button" data-ev-coin="${escHtml(c)}">${escHtml(c)}</button>`
+      );
+    });
+    coinBox.innerHTML = pills.join("");
+  }
+
+  const profSel = $("eventsProfileSelect");
+  if (profSel) {
+    const matched = curCoin ? list.filter((p) => String(p.coin || "").toUpperCase() === curCoin) : list;
+    if (curPodId && !matched.some((p) => p.pod_id === curPodId)) {
+      state.eventsFilter.podId = "";
+    }
+    const opts = [`<option value="">全部方案</option>`];
+    matched.forEach((p) => {
+      const labelBase = curCoin ? formatProfileShort(p) : formatCoinProfileTitle(p);
+      opts.push(`<option value="${escHtml(p.pod_id)}">${escHtml(labelBase)}${_profileStatusSuffix(p)}</option>`);
+    });
+    profSel.innerHTML = opts.join("");
+    profSel.value = (state.eventsFilter && state.eventsFilter.podId) || "";
+  }
 }
 
 function renderDeskEvents() {
@@ -583,9 +680,21 @@ function renderDeskEvents() {
   const pagerBar = $("eventsPaginationBar");
   if (!evBox) return;
 
+  const allPods = (state.lastOverview && state.lastOverview.pods) || [];
+  const podCoinMap = {};
+  allPods.forEach((p) => {
+    if (p && p.pod_id && p.coin) podCoinMap[p.pod_id] = String(p.coin).toUpperCase();
+  });
+
   const allEvents = state.lastEvents || [];
-  const filter = state.eventsFilter || { podId: "", level: "all", page: 1, pageSize: 20 };
+  const filter = state.eventsFilter || { coin: "", podId: "", level: "all", page: 1, pageSize: 20 };
+  const fCoin = String(filter.coin || "").toUpperCase();
   const filtered = allEvents.filter((e) => {
+    if (fCoin) {
+      const evCoin = (e.pod_id && podCoinMap[e.pod_id]) || "";
+      const txt = `${e.title || ""} ${e.detail || ""}`;
+      if (evCoin !== fCoin && !txt.includes(`${fCoin}-USDT`)) return false;
+    }
     if (filter.podId) {
       const pidMatch = (e.pod_id && e.pod_id === filter.podId) || String(e.title || "").includes(filter.podId);
       if (!pidMatch) return false;
@@ -601,8 +710,8 @@ function renderDeskEvents() {
 
   if (!filtered.length) {
     const emptyMsg = allEvents.length
-      ? "当前筛选条件下暂无匹配事件，可切换「全部事件」或「全部仓」查看。"
-      : "暂无关键事件，启动独立仓后将实时显示预热、K线收线判定与成交记录。";
+      ? "当前筛选条件下暂无匹配事件，可切换「全部事件」或「全部币种」查看。"
+      : "暂无关键事件，启动币种策略后将实时显示预热、K线收线判定与成交记录。";
     evBox.innerHTML = `<div class="muted" style="padding:12px 4px;">${emptyMsg}</div>`;
     if (pagerBar) pagerBar.style.display = "none";
     return;
@@ -677,7 +786,7 @@ function renderDrawerEquitySvg(points, initialCap) {
 
   box.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; font-size:12px;">
-      <span class="muted">单仓成交权益变化（逐笔快照）</span>
+      <span class="muted">方案成交权益变化（逐笔快照）</span>
       <span class="tabular muted">最高 <b>${fmtNum(maxV, 2)} U</b> · 最低 <b>${fmtNum(minV, 2)} U</b> · 最新 <b class="${clsSigned(lastVal - baseVal)}">${fmtNum(lastVal, 2)} U</b></span>
     </div>
     <svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" style="display:block; overflow:visible;">
@@ -698,8 +807,8 @@ async function openPodFillsDrawer(podId) {
     if (typeof lockPageScroll === "function") lockPageScroll();
   }
   const meta = (state.fillsPodsMeta || []).find((m) => m.pod_id === podId);
-  $("drawerPodTitle").textContent = meta ? meta.name : podId;
-  $("drawerPodSub").textContent = meta ? `${meta.pod_id} · ${meta.coin}-SWAP · ${meta.timeframe} · 本金 ${fmtNum(meta.initial_capital_usdt, 0)} U` : podId;
+  $("drawerPodTitle").textContent = meta ? formatCoinProfileTitle(meta) : podId;
+  $("drawerPodSub").textContent = meta ? `${meta.coin}-USDT-SWAP · ${meta.timeframe} · 本金 ${fmtNum(meta.initial_capital_usdt, 0)} U` : "";
   $("drawerKpis").innerHTML = `<div class="muted" style="grid-column:1/-1; font-size:12px;">正在加载成交流水...</div>`;
   $("drawerEquityChart").innerHTML = "";
   $("drawerFillsList").innerHTML = "";
@@ -718,7 +827,7 @@ async function openPodFillsDrawer(podId) {
 
   const fills = data.fills || [];
   if (!fills.length) {
-    $("drawerFillsList").innerHTML = `<div class="muted" style="text-align:center; padding:18px;">该仓位暂无成交记录。</div>`;
+    $("drawerFillsList").innerHTML = `<div class="muted" style="text-align:center; padding:18px;">该方案暂无成交记录。</div>`;
     return;
   }
   $("drawerFillsList").innerHTML = fills.map((f) => {
@@ -822,7 +931,7 @@ async function handleSinglePodAction(podId, action, btnEl = null) {
     const cfgPod = ((state.podsData && state.podsData.config && state.podsData.config.pods) || []).find((x) => x.pod_id === podId) || {};
     const podInfo = {
       pod_id: podId,
-      name: ovPod.name || cfgPod.name || (btnEl && btnEl.dataset && btnEl.dataset.podName) || podId,
+      name: formatCoinProfileTitle(ovPod.pod_id ? ovPod : cfgPod),
       coin: ovPod.coin || (Array.isArray(cfgPod.coins) && cfgPod.coins[0]) || "",
       side: ovPod.side || "",
       sideLabel: (btnEl && btnEl.dataset && btnEl.dataset.podSide) || "",
@@ -901,32 +1010,67 @@ if ($("deskFillsBody")) {
     if (drillBtn) openPodFillsDrawer(drillBtn.dataset.podDrill).catch(() => {});
   });
 }
-if ($("fillsPodTabs")) {
-  $("fillsPodTabs").addEventListener("click", (ev) => {
-    const pill = ev.target.closest("[data-fill-pod]");
+if ($("deskFillsMobile")) {
+  $("deskFillsMobile").addEventListener("click", (ev) => {
+    const drillBtn = ev.target.closest("[data-pod-drill]");
+    if (drillBtn) openPodFillsDrawer(drillBtn.dataset.podDrill).catch(() => {});
+  });
+}
+if ($("fillsCoinTabs")) {
+  $("fillsCoinTabs").addEventListener("click", (ev) => {
+    const pill = ev.target.closest("[data-fill-coin]");
     if (!pill) return;
-    state.fillsFilter.podId = pill.dataset.fillPod || "";
+    state.fillsFilter.coin = pill.dataset.fillCoin || "";
+    state.fillsFilter.podId = "";
     state.fillsFilter.page = 1;
     refreshDeskFills().catch(() => {});
   });
 }
-if ($("fillsCatTabs")) {
-  $("fillsCatTabs").addEventListener("click", (ev) => {
-    const pill = ev.target.closest("[data-fill-cat]");
-    if (!pill) return;
-    state.fillsFilter.category = pill.dataset.fillCat || "all";
+if ($("fillsProfileSelect")) {
+  $("fillsProfileSelect").addEventListener("change", (ev) => {
+    const pid = ev.target.value || "";
+    state.fillsFilter.podId = pid;
+    if (pid) {
+      const m = (state.fillsPodsMeta || []).find((x) => x.pod_id === pid);
+      if (m && m.coin) state.fillsFilter.coin = String(m.coin).toUpperCase();
+    }
     state.fillsFilter.page = 1;
-    document.querySelectorAll("#fillsCatTabs .filter-pill").forEach((b) => {
-      b.classList.toggle("active", b === pill);
-    });
     refreshDeskFills().catch(() => {});
   });
 }
-if ($("eventsPodTabs")) {
-  $("eventsPodTabs").addEventListener("click", (ev) => {
-    const pill = ev.target.closest("[data-ev-pod]");
+if ($("fillsCatSelect")) {
+  $("fillsCatSelect").addEventListener("change", (ev) => {
+    state.fillsFilter.category = ev.target.value || "all";
+    state.fillsFilter.page = 1;
+    refreshDeskFills().catch(() => {});
+  });
+}
+if ($("fillsDaysSelect")) {
+  $("fillsDaysSelect").addEventListener("change", (ev) => {
+    state.fillsFilter.days = ev.target.value || "";
+    state.fillsFilter.page = 1;
+    refreshDeskFills().catch(() => {});
+  });
+}
+if ($("eventsCoinTabs")) {
+  $("eventsCoinTabs").addEventListener("click", (ev) => {
+    const pill = ev.target.closest("[data-ev-coin]");
     if (!pill) return;
-    state.eventsFilter.podId = pill.dataset.evPod || "";
+    state.eventsFilter.coin = pill.dataset.evCoin || "";
+    state.eventsFilter.podId = "";
+    state.eventsFilter.page = 1;
+    _syncEventsPodTabs((state.lastOverview && state.lastOverview.pods) || []);
+    renderDeskEvents();
+  });
+}
+if ($("eventsProfileSelect")) {
+  $("eventsProfileSelect").addEventListener("change", (ev) => {
+    const pid = ev.target.value || "";
+    state.eventsFilter.podId = pid;
+    if (pid) {
+      const m = ((state.lastOverview && state.lastOverview.pods) || []).find((x) => x.pod_id === pid);
+      if (m && m.coin) state.eventsFilter.coin = String(m.coin).toUpperCase();
+    }
     state.eventsFilter.page = 1;
     _syncEventsPodTabs((state.lastOverview && state.lastOverview.pods) || []);
     renderDeskEvents();
@@ -953,16 +1097,16 @@ if ($("btnBackfillFills")) {
   $("btnBackfillFills").addEventListener("click", async () => {
     const btn = $("btnBackfillFills");
     btn.disabled = true;
-    btn.textContent = "同步中...";
+    btn.textContent = "补录中...";
     try {
       const res = await apiFetch("/api/desk/fills/backfill", { method: "POST" });
       await Promise.all([refreshDeskFills(), refreshDeskOverview()]);
-      if (typeof showToast === "function") showToast(`历史成交同步完成：新增 ${res.inserted || 0} 笔，跳过 ${res.skipped || 0} 笔`, "ok");
+      if (typeof showToast === "function") showToast(`历史成交补录完成：新增 ${res.inserted || 0} 笔，跳过 ${res.skipped || 0} 笔`, "ok");
     } catch (err) {
-      if (typeof showToast === "function") showToast(`同步失败: ${err.message}`, "err");
+      if (typeof showToast === "function") showToast(`补录失败: ${err.message}`, "err");
     } finally {
       btn.disabled = false;
-      btn.textContent = "同步历史";
+      btn.textContent = "补录日志";
     }
   });
 }
@@ -971,8 +1115,10 @@ if ($("btnClosePodDrawer")) $("btnClosePodDrawer").addEventListener("click", clo
 if ($("btnDrawerFilterTable")) {
   $("btnDrawerFilterTable").addEventListener("click", () => {
     const pid = state.drawerPodId;
+    const meta = (state.fillsPodsMeta || []).find((m) => m.pod_id === pid);
     closePodFillsDrawer();
     if (pid) {
+      state.fillsFilter.coin = (meta && meta.coin) ? String(meta.coin).toUpperCase() : "";
       state.fillsFilter.podId = pid;
       state.fillsFilter.page = 1;
       if (typeof switchDeskTab === "function") switchDeskTab("fills");

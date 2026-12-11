@@ -890,10 +890,8 @@ if ($("customStratList")) {
         switchView("pods");
         const panel = $("newPodPanel");
         if (panel) {
-          const cur = collectPodsFromDom();
-          const nextNum = cur.pods.length + 1;
           const { remaining } = updateBudgetMeter();
-          $("npName").value = `${nextNum}号仓 - ${(rec && rec.name) || "自定义"}`;
+          $("npName").value = "";
           $("npCapital").value = remaining > 0 ? Math.min(100, Math.floor(remaining)) : "";
           $("npCoins").value = "BTC";
           $("npLev").value = "3";

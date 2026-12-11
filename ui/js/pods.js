@@ -342,7 +342,7 @@ function diffPodCard(card, origPod) {
 
 function validatePodCardData(cur, origPod, allSavedPods, savedBudget) {
   const p = cur.params || {};
-  if (!cur.name) return "仓位名称不能为空";
+  if (!cur.name) return "方案名称不能为空";
   if (!Number.isFinite(cur.initial_capital_usdt) || cur.initial_capital_usdt <= 0) return "原始本金必须大于 0";
   if (!cur.coins.length) return "请选择交易币种";
   if (!Number.isInteger(cur.leverage) || cur.leverage < 1 || cur.leverage > 20) return "杠杆倍数需为 1–20 的整数";
@@ -806,7 +806,7 @@ function renderPodsView(opts = {}) {
                 : `<button class="btn btn-sm pod-activate-btn" type="button" data-pod-id="${p.pod_id}" data-activate-start="0">设为当前</button>
                    <button class="btn btn-profit btn-sm pod-activate-btn" type="button" data-pod-id="${p.pod_id}" data-activate-start="1">切换并启动</button>`));
       const closeCardBtnHtml = hasOpenPos
-        ? `<button class="btn btn-sm pod-card-ctl" data-pod-id="${p.pod_id}" data-pod-name="${escHtml(coinKey + ' ' + p.name)}" data-pod-qty="${vQty.toFixed(4)}" data-pod-action="close" style="background:rgba(245,158,11,.16);color:#fbbf24;border:1px solid rgba(245,158,11,.4);">平仓</button>`
+        ? `<button class="btn btn-sm pod-card-ctl" data-pod-id="${p.pod_id}" data-pod-name="${escHtml(typeof formatCoinProfileTitle === "function" ? formatCoinProfileTitle(p) : p.name)}" data-pod-qty="${vQty.toFixed(4)}" data-pod-action="close" style="background:rgba(245,158,11,.16);color:#fbbf24;border:1px solid rgba(245,158,11,.4);">平仓</button>`
         : "";
 
       const dllVal = Number(p.daily_loss_limit_pct ?? 0);
@@ -820,7 +820,7 @@ function renderPodsView(opts = {}) {
               const tagTxt = gRun ? "运行" : (gp.enabled ? "当前" : "待命");
               const tagCls = gRun ? "is-run" : (gp.enabled ? "is-cur" : "is-idle");
               return `
-                <button type="button" class="coin-profile-tab ${gp.pod_id === p.pod_id ? "active" : ""}" data-coin-tab="${escHtml(coinKey)}" data-pod-id="${escHtml(gp.pod_id)}" title="${escHtml(gp.name)} (${gp.pod_id})">
+                <button type="button" class="coin-profile-tab ${gp.pod_id === p.pod_id ? "active" : ""}" data-coin-tab="${escHtml(coinKey)}" data-pod-id="${escHtml(gp.pod_id)}" title="${escHtml(typeof stripLegacyPodPrefix === "function" ? (stripLegacyPodPrefix(gp.name) || gp.pod_id) : gp.name)}">
                   <span class="profile-micro-tag ${tagCls}">${tagTxt}</span>
                   <span>${escHtml(gp.timeframe)} ${escHtml(stratShortName(gp.strategy_id))}</span>
                 </button>

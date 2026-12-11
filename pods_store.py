@@ -209,7 +209,7 @@ def default_pods_portfolio() -> PodPortfolioConfig:
         pods=[
             PodConfig(
                 pod_id="pod_1_btc",
-                name="1号仓 - BTC 4H趋势",
+                name="BTC · 4H 趋势突破",
                 enabled=True,
                 account="default",
                 initial_capital_usdt=100.0,
@@ -223,7 +223,7 @@ def default_pods_portfolio() -> PodPortfolioConfig:
             ),
             PodConfig(
                 pod_id="pod_2_eth",
-                name="2号仓 - ETH 4H趋势",
+                name="ETH · 4H 趋势突破",
                 enabled=True,
                 account="default",
                 initial_capital_usdt=100.0,
@@ -237,7 +237,7 @@ def default_pods_portfolio() -> PodPortfolioConfig:
             ),
             PodConfig(
                 pod_id="pod_3_sol",
-                name="3号仓 - SOL 4H趋势",
+                name="SOL · 4H 趋势突破",
                 enabled=True,
                 account="default",
                 initial_capital_usdt=100.0,

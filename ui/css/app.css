@@ -1711,6 +1711,70 @@ details.raw-drawer .terminal {
   color: var(--accent);
   font-weight: 600;
 }
+.fill-filter-selects {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.filter-select {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--ink-primary);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+.filter-select:hover {
+  border-color: var(--border-strong);
+}
+.filter-select:focus {
+  border-color: var(--accent);
+}
+.fill-coin-drill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 6px;
+  margin: -3px -6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-primary);
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.fill-coin-drill:hover {
+  background: rgba(59, 130, 246, 0.1);
+}
+.fill-coin-drill:hover .fill-coin-tag {
+  color: var(--accent);
+}
+.fill-coin-tag {
+  font-weight: 700;
+  font-size: 12.5px;
+  letter-spacing: 0.02em;
+}
+.fill-strat-sub {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+.btn-ghost-muted {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--ink-muted);
+}
+.btn-ghost-muted:hover {
+  color: var(--ink-primary);
+  border-color: var(--border-strong);
+}
 .fill-kpi-strip {
   display: flex;
   align-items: center;
@@ -1888,6 +1952,8 @@ html.theme-light .drawer-panel.open {
   }
   .filter-pills::-webkit-scrollbar { display: none; }
   .filter-pill { flex: 0 0 auto; min-height: 30px; }
+  .fill-filter-selects { width: 100%; gap: 6px; }
+  .filter-select { flex: 1 1 110px; min-height: 32px; font-size: 12px; }
   .fill-kpi-strip {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

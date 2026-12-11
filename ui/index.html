@@ -55,7 +55,7 @@
     html:not(.app-hydrated)[data-boot-view="settings"] #view-settings { display: block !important; }
   </style>
   <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=16" />
+  <link rel="stylesheet" href="/static/css/app.css?v=17" />
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -291,20 +291,31 @@
           <div class="sub-pane active" id="desk-pane-fills">
             <div id="deskFillsPanel">
               <div class="panel-header" style="margin-bottom:8px;">
-                <span class="muted" style="font-size:12px;">最近成交与净盈亏账本</span>
+                <span class="muted" style="font-size:12px;">成交与净盈亏账本</span>
                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                  <button class="btn btn-sm" id="btnBackfillFills" title="从控制台历史日志回填尚未入库的成交记录">同步历史</button>
+                  <button class="btn btn-sm btn-ghost-muted" id="btnBackfillFills" title="从历史日志补录尚未入库的成交记录">补录日志</button>
                   <button class="btn btn-sm" id="btnRefreshFills">刷新</button>
                 </div>
               </div>
               <div class="fill-filter-bar">
-                <div class="filter-pills" id="fillsPodTabs">
-                  <button class="filter-pill active" data-fill-pod="">全部仓</button>
+                <div class="filter-pills" id="fillsCoinTabs">
+                  <button class="filter-pill active" type="button" data-fill-coin="">全部币种</button>
                 </div>
-                <div class="filter-pills" id="fillsCatTabs">
-                  <button class="filter-pill active" data-fill-cat="all">全部动作</button>
-                  <button class="filter-pill" data-fill-cat="close">平仓与止盈</button>
-                  <button class="filter-pill" data-fill-cat="open">开仓与加仓</button>
+                <div class="fill-filter-selects">
+                  <select id="fillsProfileSelect" class="filter-select" aria-label="按策略方案筛选">
+                    <option value="">全部方案</option>
+                  </select>
+                  <select id="fillsCatSelect" class="filter-select" aria-label="按成交动作筛选">
+                    <option value="all">全部动作</option>
+                    <option value="close">平仓与止盈</option>
+                    <option value="open">开仓与加仓</option>
+                  </select>
+                  <select id="fillsDaysSelect" class="filter-select" aria-label="按时间范围筛选">
+                    <option value="">全部时间</option>
+                    <option value="1">今日</option>
+                    <option value="7">近 7 天</option>
+                    <option value="30">近 30 天</option>
+                  </select>
                 </div>
               </div>
               <div class="fill-kpi-strip" id="fillsSummaryStrip">
@@ -315,7 +326,7 @@
                   <thead>
                     <tr>
                       <th>时间 (北京时间)</th>
-                      <th>币种</th>
+                      <th>币种 / 策略方案</th>
                       <th>动作 / 原因</th>
                       <th class="num">成交价 × 数量 (成交额)</th>
                       <th class="num">单笔净盈亏</th>
@@ -341,13 +352,18 @@
               <span class="muted" style="font-size:12px;">已自动过滤心跳杂讯 · 最多保留最近 200 条关键事件与收线判定</span>
             </div>
             <div class="fill-filter-bar" style="border:1px solid var(--border); border-radius:8px; margin-bottom:10px;">
-              <div class="filter-pills" id="eventsPodTabs">
-                <button class="filter-pill active" type="button" data-ev-pod="">全部仓</button>
+              <div class="filter-pills" id="eventsCoinTabs">
+                <button class="filter-pill active" type="button" data-ev-coin="">全部币种</button>
               </div>
-              <div class="filter-pills" id="eventsLevelTabs">
-                <button class="filter-pill active" type="button" data-ev-level="all">全部事件</button>
-                <button class="filter-pill" type="button" data-ev-level="key">仅关键（成交·信号·告警）</button>
-                <button class="filter-pill" type="button" data-ev-level="eval">收线判定</button>
+              <div class="fill-filter-selects">
+                <select id="eventsProfileSelect" class="filter-select" aria-label="按策略方案筛选事件">
+                  <option value="">全部方案</option>
+                </select>
+                <div class="filter-pills" id="eventsLevelTabs">
+                  <button class="filter-pill active" type="button" data-ev-level="all">全部事件</button>
+                  <button class="filter-pill" type="button" data-ev-level="key">仅关键（成交·信号·告警）</button>
+                  <button class="filter-pill" type="button" data-ev-level="eval">收线判定</button>
+                </div>
               </div>
             </div>
             <div class="event-list" id="deskEventsList">
@@ -1210,7 +1226,7 @@
         <div class="muted tabular" style="font-size:11.5px; margin-top:2px;" id="drawerPodSub">-</div>
       </div>
       <div style="display:flex; align-items:center; gap:8px;">
-        <button class="btn btn-sm" id="btnDrawerFilterTable" title="在下方成交明细表中仅看该仓">在明细表过滤</button>
+        <button class="btn btn-sm" id="btnDrawerFilterTable" title="在下方成交明细表中仅看该方案">在明细表过滤</button>
         <button class="btn btn-sm" id="btnClosePodDrawer">关闭</button>
       </div>
     </div>
@@ -1247,12 +1263,12 @@
 
   <div class="toast-stack" id="toastStack" aria-live="polite"></div>
 
-  <script src="/static/js/core.js?v=15"></script>
+  <script src="/static/js/core.js?v=16"></script>
   <script src="/static/js/settings.js?v=7"></script>
-  <script src="/static/js/desk.js?v=14"></script>
+  <script src="/static/js/desk.js?v=15"></script>
   <script src="/static/js/backtest.js?v=5"></script>
-  <script src="/static/js/pods.js?v=17"></script>
-  <script src="/static/js/workshop.js?v=11"></script>
+  <script src="/static/js/pods.js?v=18"></script>
+  <script src="/static/js/workshop.js?v=12"></script>
   <script src="/static/js/app.js?v=8"></script>
 </body>
 </html>

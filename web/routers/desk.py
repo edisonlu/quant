@@ -608,6 +608,8 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
 @router.get("/api/desk/fills")
 def api_desk_fills(
     pod_id: str | None = None,
+    coin: str | None = None,
+    days: int | None = None,
     category: str = "all",
     limit: int = 80,
     offset: int = 0,
@@ -615,6 +617,7 @@ def api_desk_fills(
 ) -> dict[str, Any]:
     ws = st.tenant_ws(user)
     cfg = load_pods_config(ws.pods_path, create_if_missing=True)
+    pods_proc_map = (st.get_proc_mgr(ws).status().get("pods") or {})
     pod_meta_map = {
         p.pod_id: {
             "pod_id": p.pod_id,
@@ -623,10 +626,13 @@ def api_desk_fills(
             "strategy_id": p.strategy_id,
             "timeframe": p.timeframe,
             "initial_capital_usdt": float(p.initial_capital_usdt),
+            "enabled": bool(p.enabled),
+            "running": bool((pods_proc_map.get(p.pod_id) or {}).get("running")),
         }
         for p in cfg.pods
     }
     clean_pod_id = pod_id.strip() if pod_id and pod_id.strip() else None
+    clean_coin = coin.strip().upper() if coin and coin.strip() else None
     init_cap = (
         pod_meta_map[clean_pod_id]["initial_capital_usdt"]
         if clean_pod_id and clean_pod_id in pod_meta_map
@@ -638,6 +644,8 @@ def api_desk_fills(
         limit=limit,
         offset=offset,
         initial_capital_usdt=init_cap,
+        coin=clean_coin,
+        days=days,
     )
     for f in res.get("fills", []):
         meta = pod_meta_map.get(f.get("pod_id", ""))
@@ -646,9 +654,16 @@ def api_desk_fills(
                 f["pod_name"] = meta["name"]
             if not f.get("strategy_id"):
                 f["strategy_id"] = meta["strategy_id"]
+    merged_coins: list[str] = []
+    seen_coins: set[str] = set()
+    for c in [c.upper() for p in cfg.pods for c in p.coins] + list(res.get("available_coins") or []):
+        if c and c not in seen_coins:
+            seen_coins.add(c)
+            merged_coins.append(c)
     return {
         "ok": True,
         **res,
+        "available_coins": merged_coins,
         "pods_meta": list(pod_meta_map.values()),
     }
 

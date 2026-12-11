@@ -29,8 +29,8 @@ const state = {
   prevPrices: {},
   deskRefreshing: false,
   deskTickCount: 0,
-  fillsFilter: { podId: "", category: "all", page: 1, pageSize: 20 },
-  eventsFilter: { podId: "", level: "all", page: 1, pageSize: 20 },
+  fillsFilter: { coin: "", podId: "", category: "all", days: "", page: 1, pageSize: 20 },
+  eventsFilter: { coin: "", podId: "", level: "all", page: 1, pageSize: 20 },
   podsFilter: { page: 1, pageSize: 6 },
   workshopTab: "library",
   lastEvents: [],
@@ -1331,4 +1331,41 @@ async function loadOkxCapabilities(forceRefresh = false) {
   } catch (_) {
     return null;
   }
+}
+
+function stripLegacyPodPrefix(raw) {
+  return String(raw || "").replace(/^\s*\d+号仓\s*[-—·:：]?\s*/, "").trim();
+}
+
+function getShortStrategyLabel(strategyId) {
+  const sid = String(strategyId || "").trim();
+  if (!sid) return "";
+  const found = (state.strategies || []).find((s) => s.strategy_id === sid);
+  if (!found || !found.name) return "";
+  return String(found.name)
+    .replace(/\s*\(.*?\)\s*/g, "")
+    .replace(/^\[[^\]]+\]\s*/, "")
+    .replace(/^Strategy\s+[A-Z]\s*[—-]\s*/i, "")
+    .trim();
+}
+
+function formatProfileShort(meta) {
+  if (!meta) return "-";
+  const strat = getShortStrategyLabel(meta.strategy_id);
+  const tf = String(meta.timeframe || "").trim();
+  if (strat) return [tf, strat].filter(Boolean).join(" ");
+  let cleaned = stripLegacyPodPrefix(meta.name || meta.pod_name || "");
+  const coin = String(meta.coin || "").trim().toUpperCase();
+  if (coin && cleaned) {
+    cleaned = cleaned.replace(new RegExp(`^${coin}\\s*[-—·:：]?\\s*`, "i"), "").trim();
+  }
+  return cleaned || [tf, meta.strategy_id].filter(Boolean).join(" ") || meta.pod_id || "-";
+}
+
+function formatCoinProfileTitle(meta) {
+  if (!meta) return "-";
+  const coin = String(meta.coin || "").trim().toUpperCase();
+  const prof = formatProfileShort(meta);
+  if (coin && prof && prof !== "-") return `${coin} · ${prof}`;
+  return stripLegacyPodPrefix(meta.name || meta.pod_name || "") || coin || meta.pod_id || "-";
 }
