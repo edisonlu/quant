@@ -70,7 +70,7 @@ class DemoStartPayload(BaseModel):
     donchian: int = Field(default=25, ge=5, le=100)
     er: float = Field(default=0.28, ge=0.0, le=1.0)
     trail: float = Field(default=3.0, gt=0.5, le=10.0)
-    daily_loss_limit: float = Field(default=0.03, ge=0.0, le=0.5)
+    daily_loss_limit: float = Field(default=0.0, ge=0.0, le=0.5)
     margin_mode: Literal["cross", "isolated"] = "cross"
     region: Literal["global", "eea", "us"] = "global"
     close_on_stop: bool = False

@@ -129,7 +129,7 @@ async function refreshDeskOverview() {
     }
   }
 
-  $("deskKpiPos").textContent = `${sum.active_positions || 0} / ${sum.running_pods || 0} 仓运行`;
+  $("deskKpiPos").textContent = `${sum.active_positions || 0} 持仓 / ${sum.running_pods || 0} 币运行`;
   $("deskKpiOkxUsdt").textContent = sum.okx_usdt_free !== null && sum.okx_usdt_free !== undefined
     ? `${fmtNum(sum.okx_usdt_free)} U`
     : "待连接同步";
@@ -977,7 +977,7 @@ $("btnStartDemo").addEventListener("click", async () => {
       if (skipped.length) {
         showToast(`已启动非冲突仓位；以下同币种冲突仓已跳过：${skipped.join("；")}`, "warn");
       } else {
-        showToast("已启动全部启用独立仓，正在恢复账本与预热...", "ok");
+        showToast("已启动全部启用币种策略，正在恢复账本与预热...", "ok");
       }
     }
     await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods()]);
@@ -989,7 +989,7 @@ $("btnStartDemo").addEventListener("click", async () => {
 $("btnStopDemo").addEventListener("click", async () => {
   try {
     await apiFetch("/api/pods/stop-all", { method: "POST" });
-    if (typeof showToast === "function") showToast("已停止全部运行中的独立仓", "info");
+    if (typeof showToast === "function") showToast("已停止全部运行中的币种策略", "info");
     await Promise.all([refreshDemoStatus(), refreshDeskOverview(), loadPods()]);
   } catch (err) {
     if (typeof showToast === "function") showToast(`全部停止失败: ${err.message}`, "err");

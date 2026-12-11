@@ -2851,3 +2851,57 @@ html.theme-light .toast-item {
     transition-duration: 0.01ms !important;
   }
 }
+
+.coin-symbol-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 13.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.coin-price-meta {
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.coin-legacy-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+.coin-legacy-note {
+  font-size: 11px;
+  color: var(--warn);
+  line-height: 1.4;
+}
+.coin-legacy-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.coin-legacy-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--ink-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.coin-legacy-tab.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink-primary);
+  font-weight: 600;
+}

@@ -76,7 +76,7 @@ function defaultParamsForStrategy(strategyId, timeframe, leverage) {
     : { donchian_period: 25, er_threshold: 0.28, trail_atr_mult: 3.0, risk_per_trade: 0.012, max_leverage: maxLev };
 }
 
-function renderStrategyParamFields(strategyId, params = {}, dll = 0.03, lockTradingAttr = "") {
+function renderStrategyParamFields(strategyId, params = {}, dll = 0, lockTradingAttr = "") {
   if (isCustomStrategyId(strategyId)) {
     const spec = findStrategySpec(strategyId);
     const summary = spec ? (spec.summary || spec.description || "") : "自定义策略";
@@ -91,8 +91,8 @@ function renderStrategyParamFields(strategyId, params = {}, dll = 0.03, lockTrad
         <input type="number" class="pod-maxlev" step="0.1" min="0.1" max="20" value="${params.max_leverage ?? defaultLev}" ${lockTradingAttr} />
       </div>
       <div class="field">
-        <label>日亏损熔断比例</label>
-        <input type="number" class="pod-dll" step="0.01" min="0" max="0.5" value="${dll ?? 0.03}" ${lockTradingAttr} />
+        <label>日亏损熔断 (0=关)</label>
+        <input type="number" class="pod-dll" step="0.01" min="0" max="0.5" placeholder="0" value="${dll ?? 0}" ${lockTradingAttr} />
       </div>
     `;
   }
@@ -120,10 +120,10 @@ function renderStrategyParamFields(strategyId, params = {}, dll = 0.03, lockTrad
         </div>
       </div>
       <div class="field">
-        <label>ER暂停阈值 / 日熔断</label>
+        <label>ER暂停阈值 / 日熔断(0=关)</label>
         <div style="display:flex;gap:6px;">
           <input type="number" class="pod-erpause" step="0.01" min="0.05" max="1" value="${params.er_pause_threshold ?? 0.35}" ${lockTradingAttr} />
-          <input type="number" class="pod-dll" step="0.01" min="0" max="0.2" value="${dll ?? 0.03}" ${lockTradingAttr} />
+          <input type="number" class="pod-dll" step="0.01" min="0" max="0.2" placeholder="0" value="${dll ?? 0}" ${lockTradingAttr} />
         </div>
       </div>
     `;
@@ -153,13 +153,13 @@ function renderStrategyParamFields(strategyId, params = {}, dll = 0.03, lockTrad
         </div>
       </div>
       <div class="field">
-        <label>吞没形态 / 日熔断</label>
+        <label>吞没形态 / 日熔断(0=关)</label>
         <div style="display:flex;gap:6px;">
           <select class="pod-engulf" ${lockTradingAttr}>
             <option value="1" ${engulf ? "selected" : ""}>吞没: 是</option>
             <option value="0" ${!engulf ? "selected" : ""}>吞没: 否</option>
           </select>
-          <input type="number" class="pod-dll" step="0.01" min="0" max="0.2" value="${dll ?? 0.03}" ${lockTradingAttr} />
+          <input type="number" class="pod-dll" step="0.01" min="0" max="0.2" placeholder="0" value="${dll ?? 0}" ${lockTradingAttr} />
         </div>
       </div>
     `;
@@ -181,10 +181,10 @@ function renderStrategyParamFields(strategyId, params = {}, dll = 0.03, lockTrad
       </div>
     </div>
     <div class="field">
-      <label>移动止损 / 日熔断</label>
+      <label>移动止损 / 日熔断(0=关)</label>
       <div style="display:flex;gap:6px;">
         <input type="number" class="pod-trail" step="0.5" min="1" max="10" value="${params.trail_atr_mult ?? 3.0}" ${lockTradingAttr} />
-        <input type="number" class="pod-dll" step="0.01" min="0" max="0.2" value="${dll ?? 0.03}" ${lockTradingAttr} />
+        <input type="number" class="pod-dll" step="0.01" min="0" max="0.2" placeholder="0" value="${dll ?? 0}" ${lockTradingAttr} />
       </div>
     </div>
   `;
@@ -198,7 +198,7 @@ function collectPodFromCard(card, base = {}) {
   const uniqCoins = [...new Set(coins)];
   const strategyId = card.querySelector(".pod-strategy").value || "perp_atr_trend";
   const dllEl = card.querySelector(".pod-dll");
-  const dllVal = dllEl ? Number(dllEl.value) : Number(base.daily_loss_limit_pct ?? 0.03);
+  const dllVal = dllEl ? Number(dllEl.value) : Number(base.daily_loss_limit_pct ?? 0);
 
   let params;
   if (isCustomStrategyId(strategyId)) {
@@ -329,7 +329,7 @@ function diffPodCard(card, origPod) {
     cur.coins.join(",") !== (origPod.coins || []).join(",") ||
     cur.timeframe !== (origPod.timeframe || "4H") ||
     cur.leverage !== Number(origPod.leverage) ||
-    Math.abs((Number.isFinite(cur.daily_loss_limit_pct) ? cur.daily_loss_limit_pct : -1) - Number(origPod.daily_loss_limit_pct ?? 0.03)) > 1e-6
+    Math.abs((Number.isFinite(cur.daily_loss_limit_pct) ? cur.daily_loss_limit_pct : -1) - Number(origPod.daily_loss_limit_pct ?? 0)) > 1e-6
   );
   return {
     cur,
@@ -405,13 +405,15 @@ function resetPodCardToSaved(card, origPod) {
   card.querySelector(".pod-coins").value = (origPod.coins || []).join(",");
   card.querySelector(".pod-strategy").value = origPod.strategy_id || "perp_atr_trend";
   card.querySelector(".pod-tf").value = origPod.timeframe || "4H";
+  const mmSel = card.querySelector(".pod-margin-mode");
+  if (mmSel) mmSel.value = origPod.margin_mode || "isolated";
   card.querySelector(".pod-lev").value = origPod.leverage;
   const paramBox = card.querySelector(".pod-params-grid");
   if (paramBox) {
     paramBox.innerHTML = renderStrategyParamFields(
       origPod.strategy_id || "perp_atr_trend",
       origPod.params || {},
-      origPod.daily_loss_limit_pct ?? 0.03,
+      origPod.daily_loss_limit_pct ?? 0,
       lockAttr
     );
   }
@@ -554,9 +556,20 @@ function _getCapInstruments() {
   ];
 }
 
-function buildCoinSelectOptionsHtml(selectedVal = "BTC") {
-  const cleanSel = String(selectedVal || "BTC").trim().toUpperCase();
-  const instruments = _getCapInstruments();
+function getExistingCoinSet() {
+  const pods = (state.podsData && state.podsData.config && state.podsData.config.pods) || [];
+  const s = new Set();
+  pods.forEach((p) => (p.coins || []).forEach((c) => { if (c) s.add(String(c).toUpperCase()); }));
+  return s;
+}
+
+function buildCoinSelectOptionsHtml(selectedVal = "BTC", excludeSet = null) {
+  const cleanSel = String(selectedVal || "").trim().toUpperCase();
+  let instruments = _getCapInstruments();
+  if (excludeSet && excludeSet.size) {
+    instruments = instruments.filter((x) => !excludeSet.has(x.coin));
+  }
+  if (!instruments.length) return "";
   const knownSet = new Set(instruments.map((x) => x.coin));
   const fmtOpt = (item) => {
     const c = item.coin;
@@ -567,7 +580,7 @@ function buildCoinSelectOptionsHtml(selectedVal = "BTC") {
     return `<option value="${escHtml(c)}" ${c === cleanSel ? "selected" : ""}>${escHtml(label)}</option>`;
   };
   let html = "";
-  if (cleanSel && !knownSet.has(cleanSel)) {
+  if (cleanSel && !knownSet.has(cleanSel) && !(excludeSet && excludeSet.has(cleanSel))) {
     html += `<option value="${escHtml(cleanSel)}" selected>${escHtml(cleanSel)} (当前已选)</option>`;
   }
   if (instruments.length <= 15) {
@@ -577,8 +590,13 @@ function buildCoinSelectOptionsHtml(selectedVal = "BTC") {
   const top15 = instruments.slice(0, 15);
   const rest = [...instruments.slice(15)].sort((a, b) => a.coin.localeCompare(b.coin));
   html += `<optgroup label="热门高流动性 (Top 15)">${top15.map(fmtOpt).join("")}</optgroup>`;
-  html += `<optgroup label="全部 Key 开放 USDT 永续 (${rest.length})">${rest.map(fmtOpt).join("")}</optgroup>`;
+  html += `<optgroup label="全部可用 USDT 永续 (${rest.length})">${rest.map(fmtOpt).join("")}</optgroup>`;
   return html;
+}
+
+function getUnaddedInstruments() {
+  const existing = getExistingCoinSet();
+  return _getCapInstruments().filter((x) => !existing.has(x.coin));
 }
 
 function refreshPodCoinSelects() {
@@ -608,15 +626,14 @@ function refreshPodCoinSelects() {
   }
   const npSel = $("npCoins");
   if (npSel && npSel.tagName === "SELECT") {
-    const curVal = npSel.value || "SOL";
-    npSel.innerHTML = buildCoinSelectOptionsHtml(curVal);
-    npSel.value = curVal;
+    const existing = getExistingCoinSet();
+    const unadded = getUnaddedInstruments();
+    const curVal = unadded.some((x) => x.coin === npSel.value) ? npSel.value : (unadded[0] ? unadded[0].coin : "");
+    npSel.innerHTML = unadded.length
+      ? buildCoinSelectOptionsHtml(curVal, existing)
+      : `<option value="">全部允许币种均已添加</option>`;
+    if (curVal) npSel.value = curVal;
   }
-  document.querySelectorAll("#podsCardGrid select.pod-coins").forEach((sel) => {
-    const curVal = sel.value || sel.dataset.curCoin || "BTC";
-    sel.innerHTML = buildCoinSelectOptionsHtml(curVal);
-    sel.value = curVal;
-  });
 }
 
 function renderPodsView(opts = {}) {
@@ -698,15 +715,32 @@ function renderPodsView(opts = {}) {
     return String(found.name || sid).replace(/\s*\(.*?\)\s*/g, "").trim();
   };
 
+  const coinOrder = [];
+  const coinGroups = {};
+  pods.forEach((pod) => {
+    const primary = ((pod.coins && pod.coins[0]) || "UNKNOWN").toUpperCase();
+    if (!coinGroups[primary]) {
+      coinGroups[primary] = [];
+      coinOrder.push(primary);
+    }
+    coinGroups[primary].push(pod);
+  });
+  const tickersMap = (state.lastOverview && state.lastOverview.tickers) || {};
+
   $("podsCardGrid").innerHTML = !pods.length
     ? `<div class="pods-empty-card">
-        <div style="font-size:14px; font-weight:600; color:var(--text-main); margin-bottom:6px;">当前账号还没有创建独立仓</div>
-        <div style="font-size:12.5px; margin-bottom:12px;">每个账号拥有完全独立的 OKX 密钥、独立仓配置与成交记录。请先前往「系统设置」配置 OKX API 密钥，再点击右上角「+ 新建独立仓」。</div>
+        <div style="font-size:14px; font-weight:600; color:var(--text-main); margin-bottom:6px;">当前账号还没有添加交易币种</div>
+        <div style="font-size:12.5px; margin-bottom:12px;">每个币种对应一张策略卡片。请先前往「系统设置」配置 OKX API 密钥，再点击右上角「+ 添加币种」。</div>
       </div>`
-    : pods
-    .map((p, idx) => {
+    : coinOrder
+    .map((coinKey, idx) => {
+      const group = coinGroups[coinKey];
+      const preferredPid = (state.selectedCoinPod && state.selectedCoinPod[coinKey]) || "";
+      const p = group.find((x) => x.pod_id === preferredPid)
+        || group.find((x) => Boolean(podsProc[x.pod_id] && podsProc[x.pod_id].running))
+        || group[0];
       const params = p.params || {};
-      const coinStr = (p.coins || []).join(",");
+      const coinStr = (p.coins || []).join(",") || coinKey;
       const activeEntries = (p.coins || [])
         .map((c) => ledger[`${p.pod_id}::${c}-USDT-SWAP.OKX`])
         .filter(Boolean);
@@ -724,10 +758,6 @@ function renderPodsView(opts = {}) {
       const retPct = liveRow && liveRow.return_pct !== undefined
         ? Number(liveRow.return_pct)
         : (p.initial_capital_usdt > 0 ? ((eqNow / Number(p.initial_capital_usdt) - 1) * 100) : 0);
-      const realizedNet = liveRow && liveRow.realized_net_usdt !== undefined
-        ? Number(liveRow.realized_net_usdt)
-        : activeEntries.reduce((acc, st) => acc + Number(st.realized_pnl_usdt || 0) - Number(st.total_fees_usdt || 0), 0);
-      const unrealPnl = liveRow && liveRow.unrealized_usdt !== undefined ? Number(liveRow.unrealized_usdt) : 0;
       const fcObj = fillCountsMap[p.pod_id];
       const fillCnt = liveRow && liveRow.fill_count !== undefined
         ? Number(liveRow.fill_count)
@@ -747,29 +777,49 @@ function renderPodsView(opts = {}) {
         : (vQty < -1e-9
             ? `<span class="side-pill side-short">空 ${Number(vQty.toFixed(4))}</span>`
             : `<span class="side-pill side-flat">空仓 FLAT</span>`);
-      const pxDigits = coinStr === "BTC" ? 1 : 2;
+      const pxDigits = coinKey === "BTC" ? 1 : 2;
       const entryHint = hasOpenPos && entryPx !== null && entryPx !== undefined
         ? ` <span class="muted tabular" style="font-size:11px;">@${fmtNum(entryPx, pxDigits)}</span>`
+        : "";
+      const tk = tickersMap[coinKey] || (liveRow && liveRow.mark_price ? { last: liveRow.mark_price, change_24h_pct: liveRow.change_24h_pct } : null);
+      const priceHtml = tk && tk.last
+        ? `<span class="coin-price-meta tabular muted">${fmtNum(tk.last, pxDigits)}${tk.change_24h_pct !== undefined && tk.change_24h_pct !== null ? ` <span class="${clsSigned(tk.change_24h_pct)}">(${fmtNum(tk.change_24h_pct, 2, true)}%)</span>` : ""}</span>`
         : "";
 
       const runBtnHtml = isRunning
         ? `<button class="btn btn-danger btn-sm pod-card-ctl" data-pod-id="${p.pod_id}" data-pod-action="stop">停止</button>`
         : `<button class="btn btn-profit btn-sm pod-card-ctl" data-pod-id="${p.pod_id}" data-pod-action="start">启动</button>`;
       const closeCardBtnHtml = hasOpenPos
-        ? `<button class="btn btn-sm pod-card-ctl" data-pod-id="${p.pod_id}" data-pod-name="${escHtml(p.name)}" data-pod-qty="${vQty.toFixed(4)}" data-pod-action="close" style="background:rgba(245,158,11,.16);color:#fbbf24;border:1px solid rgba(245,158,11,.4);">平仓</button>`
+        ? `<button class="btn btn-sm pod-card-ctl" data-pod-id="${p.pod_id}" data-pod-name="${escHtml(coinKey + ' ' + p.name)}" data-pod-qty="${vQty.toFixed(4)}" data-pod-action="close" style="background:rgba(245,158,11,.16);color:#fbbf24;border:1px solid rgba(245,158,11,.4);">平仓</button>`
+        : "";
+
+      const dllVal = Number(p.daily_loss_limit_pct ?? 0);
+      const dllTag = dllVal > 0 ? `熔断 ${(dllVal * 100).toFixed(0)}%` : "熔断关";
+      const legacyBarHtml = group.length > 1
+        ? `<div class="coin-legacy-bar">
+            <div class="coin-legacy-note">⚠ ${escHtml(coinKey)} 当前有 ${group.length} 个历史配置；按币种管理建议停止并删除多余旧配置，只保留 1 个：</div>
+            <div class="coin-legacy-tabs">
+              ${group.map((gp) => {
+                const gRun = Boolean(podsProc[gp.pod_id] && podsProc[gp.pod_id].running);
+                return `<button type="button" class="coin-legacy-tab ${gp.pod_id === p.pod_id ? "active" : ""}" data-coin-tab="${escHtml(coinKey)}" data-pod-id="${escHtml(gp.pod_id)}" title="${escHtml(gp.pod_id)}">${gRun ? '<span class="dot running" style="width:6px;height:6px;"></span>' : ""}${escHtml(gp.name)}</button>`;
+              }).join("")}
+            </div>
+          </div>`
         : "";
 
       const drawerOpenAttr = dirtyDrafts[p.pod_id] ? "open" : "";
-      const paramHintRight = lockTrading ? "持仓中仅可改名" : (isRunning ? "保存后自动重启" : "可调参");
+      const paramHintRight = lockTrading ? "持仓中仅可改备注" : (isRunning ? "保存后自动重启" : "切换策略 / 调参");
 
       return `
-        <div class="pod-card ${p.enabled ? "" : "disabled"}" data-pod-idx="${idx}" data-pod-id="${p.pod_id}" data-running="${isRunning ? "1" : "0"}" data-open-pos="${hasOpenPos ? "1" : "0"}">
+        <div class="pod-card coin-card ${p.enabled ? "" : "disabled"}" data-pod-idx="${idx}" data-pod-id="${p.pod_id}" data-coin="${escHtml(coinKey)}" data-running="${isRunning ? "1" : "0"}" data-open-pos="${hasOpenPos ? "1" : "0"}">
           <div class="pod-card-top">
             <div class="pod-card-title-row">
               <label class="pod-card-title-left" ${isRunning ? 'title="运行中不可取消启用，请先停止"' : ""}>
                 <input type="checkbox" class="pod-enabled" ${p.enabled ? "checked" : ""} ${isRunning ? 'disabled title="运行中不可取消启用，请先停止"' : ""} />
                 <span class="dot ${isRunning ? "running" : ""}"></span>
-                <span class="pod-card-name-txt" title="${escHtml(p.name)}">${escHtml(p.name)}</span>
+                <span class="coin-symbol-badge">${escHtml(coinKey)}</span>
+                <span class="muted tabular" style="font-size:11.5px;">USDT永续</span>
+                ${priceHtml}
               </label>
               <div style="display:flex; align-items:center; gap:5px; flex-shrink:0;">
                 ${statePillHtml}
@@ -777,14 +827,15 @@ function renderPodsView(opts = {}) {
               </div>
             </div>
             <div class="pod-card-sub tabular">
-              <span>${escHtml(coinStr)}-SWAP · ${escHtml(p.timeframe)} · ${p.margin_mode === "isolated" ? "逐仓" : "全仓"} ${p.leverage}x · 本金 ${fmtNum(p.initial_capital_usdt, 0)}U</span>
-              <span style="display:inline-flex; align-items:center; gap:5px;">
+              <span style="display:inline-flex; align-items:center; gap:5px; color:var(--ink-body); font-weight:600;">
                 <span>${escHtml(stratShortName(p.strategy_id))}</span>
                 ${typeof stratHelpBtnHtml === "function" ? stratHelpBtnHtml(p.strategy_id, p.pod_id) : ""}
-                <span class="muted">· ${escHtml(p.pod_id)}</span>
               </span>
+              <span>${escHtml(p.timeframe)} · ${p.margin_mode === "isolated" ? "逐仓" : "全仓"} ${p.leverage}x · 资金 ${fmtNum(p.initial_capital_usdt, 0)}U · ${dllTag}</span>
             </div>
           </div>
+
+          ${legacyBarHtml}
 
           <div class="pod-mini-strip">
             <div class="pod-mini-item">${sideTag}${entryHint}</div>
@@ -793,7 +844,7 @@ function renderPodsView(opts = {}) {
               <b>${fmtNum(eqNow)}U</b>
               <span class="${clsSigned(retPct)}" style="font-size:11px;">(${fmtNum(retPct, 2, true)}%)</span>
             </div>
-            <button type="button" class="pod-drill-btn" data-pod-drill="${p.pod_id}" title="查看该仓逐笔成交明细与权益曲线">
+            <button type="button" class="pod-drill-btn" data-pod-drill="${p.pod_id}" title="查看该币种逐笔成交明细与权益曲线">
               <span>${fillCnt} 笔</span><span style="color:var(--accent);font-size:11px;">明细 ›</span>
             </button>
           </div>
@@ -809,23 +860,12 @@ function renderPodsView(opts = {}) {
 
           <details class="pod-params-drawer" ${drawerOpenAttr}>
             <summary>
-              <span>⚙ 调整仓位与策略参数</span>
+              <span>⚙ 切换策略与交易参数</span>
               <span class="muted" style="font-size:11px; font-weight:400;">${paramHintRight}</span>
             </summary>
             <div class="pod-params-drawer-body">
               <div class="form-grid">
-                <div class="field full">
-                  <label>仓位名称</label>
-                  <input type="text" class="pod-name" value="${escHtml(p.name)}" />
-                </div>
-                <div class="field">
-                  <label>原始本金 (USDT)</label>
-                  <input type="number" class="pod-capital" step="10" min="10" value="${p.initial_capital_usdt}" ${lockTradingAttr} />
-                </div>
-                <div class="field">
-                  <label>交易币种</label>
-                  <select class="pod-coins" data-cur-coin="${escHtml(coinStr)}" ${lockTradingAttr}>${buildCoinSelectOptionsHtml(coinStr)}</select>
-                </div>
+                <input type="hidden" class="pod-coins" value="${escHtml(coinStr)}" />
                 <div class="field full">
                   <label class="label-with-help">
                     <span>运行策略</span>
@@ -844,6 +884,10 @@ function renderPodsView(opts = {}) {
                   </select>
                 </div>
                 <div class="field">
+                  <label>分配资金 (USDT)</label>
+                  <input type="number" class="pod-capital" step="10" min="10" value="${p.initial_capital_usdt}" ${lockTradingAttr} />
+                </div>
+                <div class="field">
                   <label>保证金模式</label>
                   <select class="pod-margin-mode" ${lockTradingAttr}>
                     <option value="isolated" ${(p.margin_mode || "isolated") === "isolated" ? "selected" : ""}>逐仓 (Isolated)</option>
@@ -855,14 +899,18 @@ function renderPodsView(opts = {}) {
                   <input type="number" class="pod-lev" min="1" max="20" step="1" value="${p.leverage}" ${lockTradingAttr} />
                 </div>
                 <div class="pod-params-grid">
-                  ${renderStrategyParamFields(p.strategy_id || "perp_atr_trend", params, p.daily_loss_limit_pct ?? 0.03, lockTradingAttr)}
+                  ${renderStrategyParamFields(p.strategy_id || "perp_atr_trend", params, p.daily_loss_limit_pct ?? 0, lockTradingAttr)}
+                </div>
+                <div class="field full">
+                  <label>备注名称</label>
+                  <input type="text" class="pod-name" value="${escHtml(p.name)}" />
                 </div>
               </div>
               <div class="pod-card-footer">
                 <span class="muted" style="font-size:11.5px;">修改后点击保存即可生效</span>
                 <div class="pod-card-footer-btns">
                   <button class="btn btn-sm pod-reset-btn" disabled>还原</button>
-                  <button class="btn btn-primary btn-sm pod-save-btn" disabled>保存本仓</button>
+                  <button class="btn btn-primary btn-sm pod-save-btn" disabled>保存配置</button>
                 </div>
               </div>
             </div>
@@ -885,10 +933,7 @@ function renderPodsView(opts = {}) {
         card.querySelector(".pod-capital").value = draft.initial_capital_usdt;
         const coinSel = card.querySelector(".pod-coins");
         const coinDraftVal = (draft.coins || [])[0] || "BTC";
-        if (coinSel) {
-          if (coinSel.tagName === "SELECT") coinSel.innerHTML = buildCoinSelectOptionsHtml(coinDraftVal);
-          coinSel.value = coinDraftVal;
-        }
+        if (coinSel) coinSel.value = coinDraftVal;
         const mmSel = card.querySelector(".pod-margin-mode");
         if (mmSel) mmSel.value = draft.margin_mode || "isolated";
         card.querySelector(".pod-strategy").value = draft.strategy_id;
@@ -896,12 +941,12 @@ function renderPodsView(opts = {}) {
         card.querySelector(".pod-lev").value = draft.leverage;
         const helpBtn = card.querySelector(".pod-strat-help");
         if (helpBtn) helpBtn.dataset.stratGuide = draft.strategy_id;
-      const paramBox = card.querySelector(".pod-params-grid");
+        const paramBox = card.querySelector(".pod-params-grid");
         if (paramBox) {
           paramBox.innerHTML = renderStrategyParamFields(
             draft.strategy_id || "perp_atr_trend",
             draft.params || {},
-            draft.daily_loss_limit_pct ?? 0.03,
+            draft.daily_loss_limit_pct ?? 0,
             ""
           );
         }
@@ -965,11 +1010,11 @@ function renderPodsView(opts = {}) {
       const cfgPod = ((state.podsData && state.podsData.config && state.podsData.config.pods) || []).find((x) => x.pod_id === pid);
       const podName = (cfgPod && cfgPod.name) || pid;
       const ok = await openConfirmModal({
-        title: "删除独立仓",
+        title: "删除币种配置",
         badge: pid,
         badgeTone: "danger",
-        message: `确认永久删除独立仓「${podName}」？`,
-        detail: "删除后该仓配置将从 pods.json 移除且不可恢复。请确认该仓已停止且无残留持仓。",
+        message: `确认永久删除「${podName}」？`,
+        detail: "删除后该配置将从本地配置移除且不可恢复。请确认已停止且无残留持仓。",
         confirmText: "确认删除",
         tone: "danger",
       });
@@ -981,7 +1026,7 @@ function renderPodsView(opts = {}) {
         state.podsData = res;
         renderPodsView({ preserveBudgetDraft: !$("btnSaveBudget").disabled });
         await Promise.all([refreshDemoStatus(), refreshDeskOverview()]);
-        setPodsBanner("ok", `独立仓 ${pid} 已删除并写入 pods.json。`);
+        setPodsBanner("ok", `配置 ${pid} 已删除。`);
       } catch (err) {
         setPodsBanner("err", `删除 ${pid} 失败: ${err.message}`);
         syncPodCardState(card);
@@ -1021,6 +1066,7 @@ function renderPodsView(opts = {}) {
   renderDemoPodsSummary();
   updateBudgetMeter();
   syncGlobalPodButtons();
+  refreshPodCoinSelects();
 }
 
 function applyPodsPagination() {
@@ -1048,7 +1094,7 @@ function applyPodsPagination() {
     total,
     page,
     pageSize,
-    unit: "仓",
+    unit: "个币种",
     pageSizes: [6, 12, 24],
     onPageChange: (nextPage) => {
       filter.page = nextPage;
@@ -1071,16 +1117,21 @@ function updateBudgetMeter() {
 
   const budget = Math.max(0, Number(budgetEl.value) || 0);
   let allocated = 0;
-  const cards = document.querySelectorAll("#podsCardGrid .pod-card");
-  if (cards.length > 0) {
-    cards.forEach((c) => {
-      if (c.querySelector(".pod-enabled").checked) {
-        allocated += Number(c.querySelector(".pod-capital").value) || 0;
-      }
-    });
-  } else if (state.podsData && state.podsData.config) {
+  const overrideMap = {};
+  document.querySelectorAll("#podsCardGrid .pod-card").forEach((c) => {
+    const pid = c.dataset.podId;
+    if (!pid) return;
+    overrideMap[pid] = {
+      enabled: c.querySelector(".pod-enabled").checked,
+      capital: Number(c.querySelector(".pod-capital").value) || 0,
+    };
+  });
+  if (state.podsData && state.podsData.config) {
     (state.podsData.config.pods || []).forEach((p) => {
-      if (p.enabled) allocated += Number(p.initial_capital_usdt) || 0;
+      const ov = overrideMap[p.pod_id];
+      const isEn = ov ? ov.enabled : Boolean(p.enabled);
+      const cap = ov ? ov.capital : (Number(p.initial_capital_usdt) || 0);
+      if (isEn) allocated += cap;
     });
   }
 
@@ -1121,7 +1172,7 @@ if ($("podsCardGrid")) {
       const tf = card.querySelector(".pod-tf").value || "4H";
       const lev = Number(card.querySelector(".pod-lev").value) || 3;
       const dllEl = card.querySelector(".pod-dll");
-      const dll = dllEl ? Number(dllEl.value) : 0.03;
+      const dll = dllEl ? Number(dllEl.value) : 0;
       const helpBtn = card.querySelector(".pod-strat-help");
       if (helpBtn) helpBtn.dataset.stratGuide = newStrat;
       const paramBox = card.querySelector(".pod-params-grid");
@@ -1139,6 +1190,17 @@ if ($("podsCardGrid")) {
   $("podsCardGrid").addEventListener("input", _onCardEdit);
   $("podsCardGrid").addEventListener("change", _onCardEdit);
   $("podsCardGrid").addEventListener("click", (ev) => {
+    const legacyTab = ev.target.closest("[data-coin-tab]");
+    if (legacyTab) {
+      const coinKey = legacyTab.dataset.coinTab;
+      const pid = legacyTab.dataset.podId;
+      if (coinKey && pid) {
+        if (!state.selectedCoinPod) state.selectedCoinPod = {};
+        state.selectedCoinPod[coinKey] = pid;
+        renderPodsView({ preserveBudgetDraft: !$("btnSaveBudget").disabled });
+      }
+      return;
+    }
     const drillBtn = ev.target.closest("[data-pod-drill]");
     if (drillBtn) openPodFillsDrawer(drillBtn.dataset.podDrill).catch(() => {});
   });
@@ -1251,16 +1313,14 @@ function _cleanStrategyShortName(spec) {
     .trim() || "新独立仓";
 }
 
-function buildAutoNewPodName(podNumOverride = null) {
-  const num = podNumOverride || (collectPodsFromDom().pods.length + 1);
+function buildAutoNewPodName() {
   const coinRaw = ($("npCoins") ? $("npCoins").value : "") || "";
   const primaryCoin = coinRaw.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean)[0] || "";
   const tf = ($("npTf") ? $("npTf").value : "") || "";
   const stratId = ($("npStrategy") ? $("npStrategy").value : "") || "";
   const spec = findStrategySpec(stratId);
   const shortStrat = _cleanStrategyShortName(spec);
-  const label = [primaryCoin, tf, shortStrat].filter(Boolean).join(" ");
-  return `${num}号仓 - ${label || "新独立仓"}`;
+  return [primaryCoin, tf, shortStrat].filter(Boolean).join(" · ") || "新币种策略";
 }
 
 function syncAutoNewPodName(force = false) {
@@ -1279,15 +1339,22 @@ $("btnAddPod").addEventListener("click", () => {
     panel.style.display = "none";
     return;
   }
+  const existing = getExistingCoinSet();
+  const unadded = getUnaddedInstruments();
+  if (!unadded.length) {
+    setPodsBanner("ok", "当前允许列表内的币种已全部添加卡片，请直接在对应币种卡片内切换策略，或前往「系统设置」添加更多白名单币种。");
+    return;
+  }
   const { remaining } = updateBudgetMeter();
 
   $("npCapital").value = remaining > 0 ? Math.min(100, Math.floor(remaining)) : "";
   if ($("npCoins")) {
-    if ($("npCoins").tagName === "SELECT") $("npCoins").innerHTML = buildCoinSelectOptionsHtml("SOL");
-    $("npCoins").value = "SOL";
+    const defCoin = unadded.some((x) => x.coin === "SOL") ? "SOL" : unadded[0].coin;
+    if ($("npCoins").tagName === "SELECT") $("npCoins").innerHTML = buildCoinSelectOptionsHtml(defCoin, existing);
+    $("npCoins").value = defCoin;
   }
   if ($("npMarginMode")) $("npMarginMode").value = "isolated";
-  $("npTf").value = "1H";
+  $("npTf").value = "4H";
   $("npLev").value = "3";
   $("npStrategy").innerHTML = (state.strategies || [])
     .map((s) => `<option value="${s.strategy_id}">${s.name}</option>`)
@@ -1406,19 +1473,20 @@ $("btnConfirmNewPod").addEventListener("click", async () => {
       strategy_id: stratId,
       timeframe: tf,
       coins,
-      daily_loss_limit_pct: 0.03,
+      daily_loss_limit_pct: 0,
       params: defaultParamsForStrategy(stratId, tf, lev),
     };
     state.podsData = await apiFetch("/api/pods/create", { method: "POST", body: JSON.stringify(newPod) });
     $("newPodPanel").style.display = "none";
-    const totalPods = ((state.podsData && state.podsData.config && state.podsData.config.pods) || []).length;
+    if (typeof refreshPodCoinSelects === "function") refreshPodCoinSelects();
+    const totalCards = document.querySelectorAll("#podsCardGrid .pod-card").length + 1;
     const pageSize = Math.max(1, Number((state.podsFilter && state.podsFilter.pageSize) || 6));
-    if (state.podsFilter) state.podsFilter.page = Math.max(1, Math.ceil(totalPods / pageSize));
+    if (state.podsFilter) state.podsFilter.page = Math.max(1, Math.ceil(totalCards / pageSize));
     renderPodsView({ preserveBudgetDraft: !$("btnSaveBudget").disabled });
     await refreshDeskOverview();
-    setPodsBanner("ok", `已创建并保存「${name}」（本金 ${fmtNum(capital)} U）。`);
+    setPodsBanner("ok", `已添加并保存币种「${coins.join(",")}」(${name} · 资金 ${fmtNum(capital)} U)。`);
   } catch (err) {
-    setPodsBanner("err", `创建失败: ${err.message}`);
+    setPodsBanner("err", `添加失败: ${err.message}`);
   }
 });
 

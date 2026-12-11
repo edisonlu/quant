@@ -44,6 +44,7 @@ const state = {
   authMode: "login",
   currentUser: null,
   okxCaps: null,
+  selectedCoinPod: {},
   workbenchStarted: false,
   charts: {},
   lastIsMobile: window.innerWidth <= 768,
@@ -159,7 +160,7 @@ applyTheme(state.themePref, false);
 
 const VIEW_TITLES = {
   desk: "交易总台",
-  pods: "独立仓管理",
+  pods: "币种管理",
   strategies: "策略工坊",
   research: "历史研究归档",
   settings: "系统设置",
@@ -280,6 +281,7 @@ function resetUserSessionState() {
   state.workshopTab = "library";
   state.lastEvents = [];
   state.fillsPodsMeta = [];
+  state.selectedCoinPod = {};
   state.drawerPodId = "";
   updateCurrentUserUI(null);
   ["inApiKey", "inApiSecret", "inPassphrase", "inProxy", "cpCurrentPass", "cpNewPass", "cpConfirmPass"].forEach((id) => {

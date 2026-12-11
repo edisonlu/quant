@@ -54,7 +54,7 @@ class PodConfig:
     strategy_id: str = "perp_atr_trend"
     timeframe: str = "4H"
     coins: list[str] = field(default_factory=lambda: ["BTC"])
-    daily_loss_limit_pct: float = 0.03
+    daily_loss_limit_pct: float = 0.0
     params: dict[str, Any] = field(default_factory=dict)
 
     def normalized(self) -> PodConfig:
@@ -218,7 +218,7 @@ def default_pods_portfolio() -> PodPortfolioConfig:
                 strategy_id="perp_atr_trend",
                 timeframe="4H",
                 coins=["BTC"],
-                daily_loss_limit_pct=0.03,
+                daily_loss_limit_pct=0.0,
                 params=dict(base_params),
             ),
             PodConfig(
@@ -232,7 +232,7 @@ def default_pods_portfolio() -> PodPortfolioConfig:
                 strategy_id="perp_atr_trend",
                 timeframe="4H",
                 coins=["ETH"],
-                daily_loss_limit_pct=0.03,
+                daily_loss_limit_pct=0.0,
                 params=dict(base_params),
             ),
             PodConfig(
@@ -246,7 +246,7 @@ def default_pods_portfolio() -> PodPortfolioConfig:
                 strategy_id="perp_atr_trend",
                 timeframe="4H",
                 coins=["SOL"],
-                daily_loss_limit_pct=0.03,
+                daily_loss_limit_pct=0.0,
                 params=dict(base_params),
             ),
         ],
@@ -343,14 +343,14 @@ def detect_pod_conflicts(
     for (acct, coin), owners in sorted(coin_owners.items()):
         if len(owners) > 1:
             warnings.append(
-                f"账户 [{acct}] 下有多个启用仓位配置了同一币种 {coin} ({', '.join(owners)})："
-                "单向持仓模式下同币种同时仅允许运行 1 个仓位，启动冲突仓位将被自动拦截（其余可保留为备用配置）。"
+                f"检测到币种 {coin} 存在 {len(owners)} 个历史旧配置 ({', '.join(owners)})："
+                "系统已切换为「按币种卡片管理」，请停止并删除多余旧配置，只保留 1 个主配置。"
             )
 
     if cross_pods:
         warnings.append(
-            f"以下仓位使用「全仓模式」({', '.join(cross_pods)})："
-            "全仓将共享 OKX 账户全部可用保证金，极端插针不再按单仓本金物理隔离强平风险，请确保风控熔断已开启。"
+            f"以下币种使用「全仓模式」({', '.join(cross_pods)})："
+            "全仓将共享 OKX 账户全部可用保证金，极端插针不再按本金物理隔离强平风险。"
         )
 
     return warnings

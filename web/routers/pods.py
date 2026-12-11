@@ -53,7 +53,7 @@ class PodItemPayload(BaseModel):
     strategy_id: str = "perp_atr_trend"
     timeframe: Literal["5M", "15M", "1H", "4H", "1D"] = "4H"
     coins: list[str] = Field(default_factory=lambda: ["BTC"])
-    daily_loss_limit_pct: float = Field(default=0.03, ge=0.0, le=0.5)
+    daily_loss_limit_pct: float = Field(default=0.0, ge=0.0, le=0.5)
     params: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -138,6 +138,13 @@ def api_create_pod(
         cfg = load_pods_config(ws.pods_path, create_if_missing=True)
         new_pod = PodConfig(**payload.model_dump()).normalized()
         st.validate_user_strategy_id(user.id, new_pod.strategy_id)
+        existing_coins = {c for p in cfg.pods if p.account == new_pod.account for c in p.coins}
+        dups = [c for c in new_pod.coins if c in existing_coins]
+        if dups:
+            raise HTTPException(
+                status_code=400,
+                detail=f"币种 {', '.join(dups)} 已有配置卡片，请直接在对应币种卡片内切换策略或调整参数，无需重复添加。",
+            )
         cfg.pods.append(new_pod)
         save_pods_config(cfg, ws.pods_path)
     except ValueError as exc:
@@ -181,6 +188,17 @@ def api_update_single_pod(
         st.validate_user_strategy_id(user.id, new_pod.strategy_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if new_pod.coins != old_pod.coins:
+        other_coins = {
+            c for i, p in enumerate(cfg.pods) if i != idx and p.account == new_pod.account for c in p.coins
+        }
+        dups = [c for c in new_pod.coins if c in other_coins]
+        if dups:
+            raise HTTPException(
+                status_code=400,
+                detail=f"币种 {', '.join(dups)} 已存在配置卡片，请直接在对应币种卡片内修改。",
+            )
 
     is_running = bool(mgr.pod_status(pod_id).get("running"))
     trading_changed = st.trading_fields_changed(old_pod, new_pod)
