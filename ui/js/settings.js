@@ -13,6 +13,7 @@ async function loadCredentials() {
     mask.textContent = "未配置个人密钥";
   }
   $("inProxy").value = creds.proxy_url || "";
+  if ($("inAllowedCoins")) $("inAllowedCoins").value = creds.allowed_coins_text || "";
 }
 
 $("btnSaveCreds").addEventListener("click", async () => {
@@ -25,6 +26,7 @@ $("btnSaveCreds").addEventListener("click", async () => {
         api_secret: $("inApiSecret").value || null,
         api_passphrase: $("inPassphrase").value || null,
         proxy_url: $("inProxy").value,
+        allowed_coins: $("inAllowedCoins") ? $("inAllowedCoins").value : null,
       }),
     });
     $("inApiKey").value = "";

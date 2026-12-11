@@ -596,8 +596,14 @@ function refreshPodCoinSelects() {
     } else {
       badge.className = "badge badge-ok";
       const cnt = Array.isArray(caps.instruments) ? caps.instruments.length : 0;
-      badge.textContent = `OKX ${caps.pos_mode_label || "单向持仓"} · ${caps.acct_lv_label || ""} · ${cnt} 开放币种`;
-      badge.title = caps.warning || "已按当前 Key 权限同步开放可交易 USDT 永续合约";
+      const wl = Array.isArray(caps.allowed_coins) ? caps.allowed_coins : [];
+      if (wl.length) {
+        badge.textContent = `OKX ${caps.pos_mode_label || "单向持仓"} · 白名单 ${cnt} 币种 (${wl.join("/")})`;
+        badge.title = `已按系统设置中配置的 API Key 币种白名单过滤（账户全部可用永续共 ${caps.total_okx_instruments || cnt} 个）`;
+      } else {
+        badge.textContent = `OKX ${caps.pos_mode_label || "单向持仓"} · ${caps.acct_lv_label || ""} · 账户可用 ${cnt} 永续`;
+        badge.title = caps.warning || "OKX API 不返回 Key 级币种白名单，当前展示账户可用 USDT 永续；可在「系统设置」配置白名单过滤";
+      }
     }
   }
   const npSel = $("npCoins");
@@ -817,7 +823,7 @@ function renderPodsView(opts = {}) {
                   <input type="number" class="pod-capital" step="10" min="10" value="${p.initial_capital_usdt}" ${lockTradingAttr} />
                 </div>
                 <div class="field">
-                  <label>交易币种（按 Key 开放）</label>
+                  <label>交易币种</label>
                   <select class="pod-coins" data-cur-coin="${escHtml(coinStr)}" ${lockTradingAttr}>${buildCoinSelectOptionsHtml(coinStr)}</select>
                 </div>
                 <div class="field full">
@@ -1338,7 +1344,7 @@ if ($("btnRefreshOkxCoins")) {
         const cnt = (caps.instruments || []).length;
         if (typeof showToast === "function") {
           showToast(
-            caps.warning ? `已同步 OKX 账户 (${caps.warning})` : `已同步 ${cnt} 个 OKX 开放永续币种 (${caps.pos_mode_label || "单向持仓"})`,
+            caps.warning ? `已同步 OKX 账户 (${caps.warning})` : `已同步 ${(caps.allowed_coins && caps.allowed_coins.length) ? `白名单 ${cnt} 个币种` : `账户可用 ${cnt} 个永续合约`} (${caps.pos_mode_label || "单向持仓"})`,
             caps.warning ? "warn" : "ok"
           );
         }

@@ -44,6 +44,7 @@ from strategies_store import CustomStrategiesDB
 from users_store import TenantWorkspace
 from users_store import UserRecord
 from users_store import UsersDB
+from users_store import normalize_allowed_coins
 from users_store import resolve_tenant_workspace
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -346,6 +347,13 @@ def fetch_okx_account_capabilities(user_id: int, force_refresh: bool = False) ->
                 return dict(cached[1])
 
     raw_creds = users_db.get_raw_credentials(uid)
+    allowed_list = normalize_allowed_coins(raw_creds.get("allowed_coins", ""))
+    allowed_set = set(allowed_list)
+    default_insts = (
+        [x for x in _DEFAULT_CAP_INSTRUMENTS if x["coin"] in allowed_set]
+        if allowed_set
+        else list(_DEFAULT_CAP_INSTRUMENTS)
+    )
     if not (raw_creds["api_key"] and raw_creds["api_secret"] and raw_creds["api_passphrase"]):
         return {
             "configured": False,
@@ -356,8 +364,10 @@ def fetch_okx_account_capabilities(user_id: int, force_refresh: bool = False) ->
             "pos_mode_label": "未知",
             "perm": "",
             "can_trade_swap": False,
-            "warning": "请先在系统设置中配置 OKX API 密钥，即可拉取该 Key 实际开放的可交易币种。",
-            "instruments": list(_DEFAULT_CAP_INSTRUMENTS),
+            "allowed_coins": allowed_list,
+            "total_okx_instruments": len(default_insts),
+            "warning": "请先在系统设置中配置 OKX API 密钥，即可同步账户可交易币种。",
+            "instruments": default_insts,
         }
 
     acct_lv_map = {
@@ -461,6 +471,28 @@ def fetch_okx_account_capabilities(user_id: int, force_refresh: bool = False) ->
         if is_read_only:
             warn_parts.append("当前 API Key 仅为只读权限（缺少 trade 权限），无法实盘下单。")
 
+        total_okx_instruments = len(instruments)
+        if allowed_set:
+            filtered_insts = [x for x in instruments if x["coin"] in allowed_set]
+            # Preserve whitelist coins even if not matched cleanly in public list
+            found_coins = {x["coin"] for x in filtered_insts}
+            for c_wl in allowed_list:
+                if c_wl not in found_coins:
+                    filtered_insts.append(
+                        {
+                            "coin": c_wl,
+                            "inst_id": f"{c_wl}-USDT-SWAP",
+                            "ct_val": get_swap_ct_val(c_wl),
+                            "min_sz": "0.01",
+                            "lot_sz": "0.01",
+                            "max_lever": 50,
+                            "vol_24h_usdt": 0.0,
+                        }
+                    )
+            instruments_out = filtered_insts
+        else:
+            instruments_out = instruments or list(_DEFAULT_CAP_INSTRUMENTS)
+
         payload: dict[str, Any] = {
             "configured": True,
             "source": "okx",
@@ -470,8 +502,10 @@ def fetch_okx_account_capabilities(user_id: int, force_refresh: bool = False) ->
             "pos_mode_label": pos_mode_map.get(pos_mode, pos_mode or "未知"),
             "perm": perm,
             "can_trade_swap": can_trade_swap,
+            "allowed_coins": allowed_list,
+            "total_okx_instruments": total_okx_instruments,
             "warning": " ".join(warn_parts),
-            "instruments": instruments or list(_DEFAULT_CAP_INSTRUMENTS),
+            "instruments": instruments_out,
             "fetched_at": int(now),
         }
         with _OKX_CAP_LOCK:
@@ -489,8 +523,10 @@ def fetch_okx_account_capabilities(user_id: int, force_refresh: bool = False) ->
             "pos_mode_label": "未知",
             "perm": "",
             "can_trade_swap": True,
-            "warning": f"拉取 OKX 开放合约失败，暂用默认币种列表（{detail}）",
-            "instruments": list(_DEFAULT_CAP_INSTRUMENTS),
+            "allowed_coins": allowed_list,
+            "total_okx_instruments": len(default_insts),
+            "warning": f"拉取 OKX 合约失败，暂用默认币种列表（{detail}）",
+            "instruments": default_insts,
         }
 
 
@@ -761,6 +797,21 @@ class DemoProcessManager:
                 status_code=409,
                 detail="当前 OKX 账户为「双向持仓」模式，本系统仅支持「单向持仓（买卖模式）」；请在 OKX 合约设置中切换为单向持仓后再启动。",
             )
+
+        allowed_list = normalize_allowed_coins(
+            self._users_db.get_raw_credentials(self._ws.user_id).get("allowed_coins", "")
+        )
+        if allowed_list:
+            allowed_set = set(allowed_list)
+            disallowed = [c for c in pod.coins if c not in allowed_set]
+            if disallowed:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"币种 {', '.join(disallowed)} 不在您「系统设置」配置的 API Key 允许交易币种白名单"
+                        f" ({', '.join(allowed_list)}) 内，请先更新白名单或更换币种。"
+                    ),
+                )
 
         mode_cn = "逐仓" if pod.margin_mode == "isolated" else "全仓"
         for coin in pod.coins:

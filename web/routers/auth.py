@@ -56,6 +56,7 @@ class CredentialsPayload(BaseModel):
     api_secret: str | None = None
     api_passphrase: str | None = None
     proxy_url: str | None = None
+    allowed_coins: str | None = None
 
 
 @router.get("/api/auth/status")
@@ -272,6 +273,7 @@ def api_save_credentials(
         api_secret=payload.api_secret,
         api_passphrase=payload.api_passphrase,
         proxy_url=payload.proxy_url,
+        allowed_coins=payload.allowed_coins,
     )
     st.invalidate_okx_capabilities_cache(user.id)
     return res

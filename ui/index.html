@@ -684,7 +684,7 @@
                 <input type="number" id="npCapital" min="10" step="10" placeholder="自行输入金额" />
               </div>
               <div class="field">
-                <label for="npCoins">交易币种（按 Key 开放）</label>
+                <label for="npCoins">交易币种</label>
                 <select id="npCoins">
                   <option value="BTC">BTC</option>
                   <option value="ETH">ETH</option>
@@ -1062,6 +1062,10 @@
                 <label for="inProxy">网络代理（可选，留空不使用个人代理）</label>
                 <input type="text" id="inProxy" placeholder="如 http://127.0.0.1:10808" />
               </div>
+              <div class="field full">
+                <label for="inAllowedCoins">Key 允许交易币种白名单（可选，留空=显示账户全部可用永续）</label>
+                <input type="text" id="inAllowedCoins" placeholder="例如：BTC, ETH, SOL（对应 OKX API Key 勾选的交易币种，自动忽略结算币 USDT）" />
+              </div>
             </div>
             <div class="btn-row" style="margin-top: 12px;">
               <button class="btn btn-primary" id="btnSaveCreds">保存个人密钥</button>
@@ -1243,10 +1247,10 @@
   <div class="toast-stack" id="toastStack" aria-live="polite"></div>
 
   <script src="/static/js/core.js?v=13"></script>
-  <script src="/static/js/settings.js?v=6"></script>
+  <script src="/static/js/settings.js?v=7"></script>
   <script src="/static/js/desk.js?v=11"></script>
   <script src="/static/js/backtest.js?v=5"></script>
-  <script src="/static/js/pods.js?v=11"></script>
+  <script src="/static/js/pods.js?v=12"></script>
   <script src="/static/js/workshop.js?v=11"></script>
   <script src="/static/js/app.js?v=8"></script>
 </body>

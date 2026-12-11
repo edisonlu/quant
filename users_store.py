@@ -41,6 +41,32 @@ def _mask_secret(val: str) -> str:
     return f"{clean[:4]}****{clean[-4:]}"
 
 
+_COIN_SEP_RE = re.compile(r"[\s,;，；、]+")
+_SKIP_SETTLE_COINS = frozenset({"USDT", "USDC", "USD"})
+
+
+def normalize_allowed_coins(raw: str | list[str] | None) -> list[str]:
+    """Normalize user-specified API key coin whitelist, dropping quote/settlement coins."""
+    if raw is None:
+        return []
+    tokens = raw if isinstance(raw, list) else _COIN_SEP_RE.split(str(raw))
+    out: list[str] = []
+    seen: set[str] = set()
+    for tok in tokens:
+        s = str(tok or "").strip().upper()
+        if not s:
+            continue
+        if s.endswith("-USDT-SWAP"):
+            s = s[:-10]
+        elif s.endswith("-USDT"):
+            s = s[:-5]
+        if not s or s in _SKIP_SETTLE_COINS or s in seen:
+            continue
+        seen.add(s)
+        out.append(s)
+    return out
+
+
 def hash_password(password: str) -> str:
     """Hash a plaintext password using PBKDF2-HMAC-SHA256 with a random 16-byte salt."""
     salt = secrets.token_bytes(16)
@@ -182,11 +208,20 @@ class UsersDB:
                     api_secret TEXT NOT NULL DEFAULT '',
                     api_passphrase TEXT NOT NULL DEFAULT '',
                     proxy_url TEXT NOT NULL DEFAULT '',
+                    allowed_coins TEXT NOT NULL DEFAULT '',
                     updated_at TEXT NOT NULL,
                     FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
                 );
                 """
             )
+            cred_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(user_credentials);").fetchall()
+            }
+            if "allowed_coins" not in cred_cols:
+                conn.execute(
+                    "ALTER TABLE user_credentials ADD COLUMN allowed_coins TEXT NOT NULL DEFAULT '';"
+                )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS app_meta (
@@ -508,16 +543,17 @@ class UsersDB:
         self.init_db()
         with self._session() as conn:
             row = conn.execute(
-                "SELECT api_key, api_secret, api_passphrase, proxy_url FROM user_credentials WHERE user_id = ?;",
+                "SELECT api_key, api_secret, api_passphrase, proxy_url, allowed_coins FROM user_credentials WHERE user_id = ?;",
                 (int(user_id),),
             ).fetchone()
         if row is None:
-            return {"api_key": "", "api_secret": "", "api_passphrase": "", "proxy_url": ""}
+            return {"api_key": "", "api_secret": "", "api_passphrase": "", "proxy_url": "", "allowed_coins": ""}
         return {
             "api_key": str(row["api_key"] or ""),
             "api_secret": str(row["api_secret"] or ""),
             "api_passphrase": str(row["api_passphrase"] or ""),
             "proxy_url": str(row["proxy_url"] or ""),
+            "allowed_coins": str(row["allowed_coins"] or ""),
         }
 
     def get_masked_credentials(self, user_id: int) -> dict[str, Any]:
@@ -526,6 +562,7 @@ class UsersDB:
         has_secret = bool(raw["api_secret"])
         has_pass = bool(raw["api_passphrase"])
         proxy = raw["proxy_url"]
+        allowed = normalize_allowed_coins(raw.get("allowed_coins", ""))
         return {
             "has_api_key": has_key,
             "api_key_masked": _mask_secret(raw["api_key"]),
@@ -533,6 +570,8 @@ class UsersDB:
             "has_passphrase": has_pass,
             "proxy_url": proxy,
             "proxy_source": "user_db" if proxy else "none",
+            "allowed_coins": allowed,
+            "allowed_coins_text": ", ".join(allowed),
             "all_configured": has_key and has_secret and has_pass,
         }
 
@@ -543,13 +582,14 @@ class UsersDB:
         api_secret: str | None = None,
         api_passphrase: str | None = None,
         proxy_url: str | None = None,
+        allowed_coins: str | None = None,
     ) -> dict[str, Any]:
         self.init_db()
         now_iso = _utc_now_iso()
         with self._session() as conn:
             conn.execute("BEGIN IMMEDIATE;")
             row = conn.execute(
-                "SELECT api_key, api_secret, api_passphrase, proxy_url FROM user_credentials WHERE user_id = ?;",
+                "SELECT api_key, api_secret, api_passphrase, proxy_url, allowed_coins FROM user_credentials WHERE user_id = ?;",
                 (int(user_id),),
             ).fetchone()
             cur = (
@@ -558,9 +598,10 @@ class UsersDB:
                     "api_secret": str(row["api_secret"] or ""),
                     "api_passphrase": str(row["api_passphrase"] or ""),
                     "proxy_url": str(row["proxy_url"] or ""),
+                    "allowed_coins": str(row["allowed_coins"] or ""),
                 }
                 if row is not None
-                else {"api_key": "", "api_secret": "", "api_passphrase": "", "proxy_url": ""}
+                else {"api_key": "", "api_secret": "", "api_passphrase": "", "proxy_url": "", "allowed_coins": ""}
             )
             next_key = api_key.strip() if api_key is not None and api_key.strip() else cur["api_key"]
             next_secret = api_secret.strip() if api_secret is not None and api_secret.strip() else cur["api_secret"]
@@ -570,18 +611,24 @@ class UsersDB:
                 else cur["api_passphrase"]
             )
             next_proxy = proxy_url.strip() if proxy_url is not None else cur["proxy_url"]
+            next_allowed = (
+                ",".join(normalize_allowed_coins(allowed_coins))
+                if allowed_coins is not None
+                else cur["allowed_coins"]
+            )
             conn.execute(
                 """
-                INSERT INTO user_credentials (user_id, api_key, api_secret, api_passphrase, proxy_url, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO user_credentials (user_id, api_key, api_secret, api_passphrase, proxy_url, allowed_coins, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(user_id) DO UPDATE SET
                     api_key = excluded.api_key,
                     api_secret = excluded.api_secret,
                     api_passphrase = excluded.api_passphrase,
                     proxy_url = excluded.proxy_url,
+                    allowed_coins = excluded.allowed_coins,
                     updated_at = excluded.updated_at;
                 """,
-                (int(user_id), next_key, next_secret, next_pass, next_proxy, now_iso),
+                (int(user_id), next_key, next_secret, next_pass, next_proxy, next_allowed, now_iso),
             )
             conn.commit()
         return self.get_masked_credentials(user_id)
