@@ -1931,6 +1931,90 @@ details.raw-drawer .terminal {
 }
 .liq-maker { background: rgba(16, 185, 129, 0.14); color: var(--profit); }
 .liq-taker { background: rgba(245, 158, 11, 0.14); color: var(--warn); }
+.liq-mixed { background: rgba(59, 130, 246, 0.14); color: var(--accent); }
+.fill-act-cell {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.fill-merge-toggle {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--ink-muted);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+.fill-merge-toggle:hover,
+.fill-merge-toggle.open {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: rgba(59, 130, 246, 0.08);
+}
+.fill-sub-row > td {
+  padding: 0 12px 10px 32px !important;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+}
+.fill-sub-wrap {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.fill-sub-hdr {
+  font-size: 11px;
+  color: var(--ink-muted);
+  margin-bottom: 6px;
+}
+.fill-sub-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+.fill-sub-table th {
+  font-weight: 500;
+  color: var(--ink-muted);
+  text-align: left;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+}
+.fill-sub-table th.num,
+.fill-sub-table td.num { text-align: right; }
+.fill-sub-table td {
+  padding: 4px 6px;
+  border-bottom: 1px dashed var(--border);
+}
+.fill-sub-table tbody tr:last-child td { border-bottom: none; }
+.fill-mobile-sub,
+.drawer-fill-sub {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.fill-sub-item {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 11.5px;
+}
+.fill-sub-item-top,
+.fill-sub-item-mid {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.fill-sub-item-mid { margin-top: 3px; }
 .fill-mobile-cards {
   display: none;
   flex-direction: column;

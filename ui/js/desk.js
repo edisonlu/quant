@@ -403,6 +403,12 @@ function _fillPriceDigits(coin) {
   return 2;
 }
 
+function _fmtFillQty(q) {
+  const n = Number(q || 0);
+  if (!Number.isFinite(n)) return "0";
+  return String(Number(n.toFixed(6)));
+}
+
 function _fmtPosQty(q) {
   const n = Number(q || 0);
   if (Math.abs(n) <= 1e-9) return "0";
@@ -417,8 +423,94 @@ function _renderActionBadge(action) {
 function _renderLiqBadge(liq) {
   const u = String(liq || "").toUpperCase();
   if (!u) return "";
+  if (u === "MIXED") {
+    return `<span class="liq-badge liq-mixed" title="含 Maker 与 Taker 混合撮合">M/T</span>`;
+  }
   const cls = u === "MAKER" ? "liq-maker" : "liq-taker";
   return `<span class="liq-badge ${cls}">${u === "MAKER" ? "M" : "T"}</span>`;
+}
+
+function _renderMergeToggleBtn(f, mergeKey) {
+  if (!f || Number(f.fill_count || 1) <= 1 || !Array.isArray(f.sub_fills) || f.sub_fills.length <= 1) {
+    return "";
+  }
+  const n = Number(f.fill_count);
+  return `<button type="button" class="fill-merge-toggle" data-merge-toggle="${escHtml(mergeKey)}" data-count="${n}" aria-expanded="false" title="同一订单被交易所拆分为 ${n} 笔部分成交，点击展开/收起明细">含 ${n} 笔撮合 ▾</button>`;
+}
+
+function _buildSubFillsTableHtml(subFills, digits) {
+  if (!Array.isArray(subFills) || !subFills.length) return "";
+  const rowsHtml = subFills.map((sf, idx) => {
+    const pnlVal = sf.net_pnl_usdt;
+    const pnlStr = pnlVal !== null && pnlVal !== undefined
+      ? `<span class="${clsSigned(pnlVal)} tabular">${fmtNum(pnlVal, 2, true)} U</span>`
+      : `<span class="muted">-</span>`;
+    const notional = sf.notional_usdt ? `${fmtNum(sf.notional_usdt, 1)} U` : "";
+    const posStr = `${_fmtPosQty(sf.pos_before)} → ${_fmtPosQty(sf.pos_after)}`;
+    return `
+      <tr>
+        <td class="muted tabular">#${idx + 1}</td>
+        <td class="muted tabular">${escHtml(sf.ts_bj || "")}</td>
+        <td>${_renderActionBadge(sf.action)}</td>
+        <td class="num tabular">${fmtNum(sf.price, digits)} × ${_fmtFillQty(sf.qty)} <span class="muted">(${notional})</span></td>
+        <td class="num">${pnlStr}</td>
+        <td class="num tabular">-${fmtNum(sf.fee_usdt, 4)} ${_renderLiqBadge(sf.liquidity)}</td>
+        <td class="num muted tabular">${posStr}</td>
+      </tr>
+    `;
+  }).join("");
+  return `
+    <div class="fill-sub-wrap">
+      <div class="fill-sub-hdr">同订单分笔撮合明细（共 ${subFills.length} 笔，主行已按数量加权汇总均价、手续费与净盈亏）</div>
+      <table class="fill-sub-table">
+        <thead>
+          <tr><th>#</th><th>时间</th><th>拆分动作</th><th class="num">成交价 × 数量</th><th class="num">分笔净盈亏</th><th class="num">手续费</th><th class="num">仓位推进</th></tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>
+  `;
+}
+
+function _buildSubFillsListHtml(subFills, digits) {
+  if (!Array.isArray(subFills) || !subFills.length) return "";
+  return subFills.map((sf, idx) => {
+    const pnlVal = sf.net_pnl_usdt;
+    const pnlStr = pnlVal !== null && pnlVal !== undefined
+      ? `<span class="${clsSigned(pnlVal)} tabular">${fmtNum(pnlVal, 2, true)} U</span>`
+      : `<span class="muted">-</span>`;
+    return `
+      <div class="fill-sub-item">
+        <div class="fill-sub-item-top">
+          <span><b class="muted tabular">#${idx + 1}</b> ${_renderActionBadge(sf.action)}</span>
+          <span class="muted tabular">${escHtml(sf.ts_bj || "")}</span>
+        </div>
+        <div class="fill-sub-item-mid tabular">
+          <span>${fmtNum(sf.price, digits)} × ${_fmtFillQty(sf.qty)}</span>
+          <span>${pnlStr} · -${fmtNum(sf.fee_usdt, 4)} ${_renderLiqBadge(sf.liquidity)}</span>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+function _toggleMergePanel(container, toggleBtn) {
+  if (!container || !toggleBtn) return;
+  const key = toggleBtn.dataset.mergeToggle;
+  if (!key) return;
+  let panel = null;
+  container.querySelectorAll("[data-merge-panel]").forEach((el) => {
+    if (el.dataset.mergePanel === key) panel = el;
+  });
+  if (!panel) return;
+  const expanded = toggleBtn.getAttribute("aria-expanded") === "true";
+  const next = !expanded;
+  const isTr = panel.tagName === "TR";
+  panel.style.display = next ? (isTr ? "table-row" : "flex") : "none";
+  toggleBtn.setAttribute("aria-expanded", next ? "true" : "false");
+  toggleBtn.classList.toggle("open", next);
+  const cnt = Number(toggleBtn.dataset.count || 0);
+  toggleBtn.textContent = `含 ${cnt} 笔撮合 ${next ? "▴" : "▾"}`;
 }
 
 function _profileStatusSuffix(m) {
@@ -496,8 +588,11 @@ function renderFillsTable(data) {
   if (strip) {
     const wrTxt = sum.win_rate_pct !== null && sum.win_rate_pct !== undefined ? `${fmtNum(sum.win_rate_pct, 0)}%` : "-";
     const mkTxt = sum.maker_ratio_pct !== null && sum.maker_ratio_pct !== undefined ? `${fmtNum(sum.maker_ratio_pct, 0)}%` : "-";
+    const rawSuffix = Number(sum.raw_fills || 0) > Number(sum.total_fills || 0)
+      ? ` · 原始撮合 ${sum.raw_fills}`
+      : "";
     strip.innerHTML = `
-      <div class="fill-kpi-item"><span class="muted">成交笔数</span><b class="tabular">${sum.total_fills || 0}</b><span class="muted">(平仓/减仓 ${sum.closing_fills || 0})</span></div>
+      <div class="fill-kpi-item"><span class="muted">成交笔数</span><b class="tabular">${sum.total_fills || 0}</b><span class="muted">(平仓/减仓 ${sum.closing_fills || 0}${rawSuffix})</span></div>
       <div class="fill-kpi-item"><span class="muted">已实现毛利</span><b class="tabular ${clsSigned(sum.realized_pnl_usdt)}">${fmtNum(sum.realized_pnl_usdt, 2, true)} U</b></div>
       <div class="fill-kpi-item"><span class="muted">累计手续费</span><b class="tabular neg">-${fmtNum(sum.total_fees_usdt, 4)} U</b></div>
       <div class="fill-kpi-item"><span class="muted">净盈亏</span><b class="tabular ${clsSigned(sum.net_pnl_usdt)}">${fmtNum(sum.net_pnl_usdt, 2, true)} U</b></div>
@@ -528,7 +623,7 @@ function renderFillsTable(data) {
   }
 
   const mobHtml = [];
-  tbody.innerHTML = fills.map((f) => {
+  tbody.innerHTML = fills.map((f, idx) => {
     const d = _fillPriceDigits(f.coin);
     const meta = metaMap[f.pod_id];
     const coinTag = String(f.coin || (meta && meta.coin) || "-").toUpperCase();
@@ -539,6 +634,9 @@ function renderFillsTable(data) {
       strategy_id: f.strategy_id || (meta ? meta.strategy_id : ""),
       name: f.pod_name || (meta ? meta.name : ""),
     });
+    const mergeKey = `f_${f.id || idx}_${idx}`;
+    const hasSub = Number(f.fill_count || 1) > 1 && Array.isArray(f.sub_fills) && f.sub_fills.length > 1;
+    const mergeBtn = _renderMergeToggleBtn(f, mergeKey);
     const reasonHtml = f.reason ? `<span class="muted" style="font-size:11.5px; margin-left:6px;">${escHtml(f.reason)}</span>` : "";
     const pnlVal = f.net_pnl_usdt;
     const pnlStr = pnlVal !== null && pnlVal !== undefined
@@ -548,12 +646,14 @@ function renderFillsTable(data) {
     const posChange = `<span class="tabular muted">${_fmtPosQty(f.pos_before)} →</span> <b class="tabular">${_fmtPosQty(f.pos_after)}</b>`;
     const eqStr = f.equity_after !== null && f.equity_after !== undefined ? `${fmtNum(f.equity_after, 2)} U` : "-";
     const notionalStr = f.notional_usdt ? `${fmtNum(f.notional_usdt, 1)} U` : "";
+    const avgTag = hasSub ? `<span class="muted" style="font-size:11px; margin-right:2px;">均价</span>` : "";
 
     mobHtml.push(`
       <div class="fill-mobile-card">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
           <div style="display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:wrap;">
             ${_renderActionBadge(f.action)}
+            ${mergeBtn}
             <button class="fill-coin-drill" type="button" data-pod-drill="${escHtml(f.pod_id)}" title="点击查看该方案详情">
               <span class="fill-coin-tag">${escHtml(coinTag)}</span>
               <span class="fill-strat-sub">${escHtml(stratSub)}</span>
@@ -562,15 +662,20 @@ function renderFillsTable(data) {
           <span class="muted tabular" style="font-size:11.5px; flex-shrink:0;">${escHtml(f.ts_bj)}</span>
         </div>
         <div style="display:flex; justify-content:space-between; align-items:baseline; font-size:12.5px;">
-          <span class="tabular">${fmtNum(f.price, d)} × ${Number(f.qty)} <span class="muted">(${notionalStr})</span></span>
+          <span class="tabular">${avgTag}${fmtNum(f.price, d)} × ${_fmtFillQty(f.qty)} <span class="muted">(${notionalStr})</span></span>
           <span>净盈亏: ${pnlStr}</span>
         </div>
         <div style="display:flex; justify-content:space-between; align-items:center; font-size:11.5px;" class="muted">
           <span>${f.reason ? escHtml(f.reason) + " · " : ""}持仓 ${posChange}</span>
           <span>费 ${feeStr} · 权益 ${eqStr}</span>
         </div>
+        ${hasSub ? `<div class="fill-mobile-sub" data-merge-panel="${escHtml(mergeKey)}" style="display:none;">${_buildSubFillsListHtml(f.sub_fills, d)}</div>` : ""}
       </div>
     `);
+
+    const subRowHtml = hasSub
+      ? `<tr class="fill-sub-row" data-merge-panel="${escHtml(mergeKey)}" style="display:none;"><td colspan="8">${_buildSubFillsTableHtml(f.sub_fills, d)}</td></tr>`
+      : "";
 
     return `
       <tr>
@@ -581,13 +686,13 @@ function renderFillsTable(data) {
             <span class="fill-strat-sub">${escHtml(stratSub)}</span>
           </button>
         </td>
-        <td>${_renderActionBadge(f.action)}${reasonHtml}</td>
-        <td class="num tabular">${fmtNum(f.price, d)} × ${Number(f.qty)} <span class="muted" style="font-size:11px;">(${notionalStr})</span></td>
+        <td><div class="fill-act-cell">${_renderActionBadge(f.action)}${reasonHtml}${mergeBtn}</div></td>
+        <td class="num tabular">${avgTag}${fmtNum(f.price, d)} × ${_fmtFillQty(f.qty)} <span class="muted" style="font-size:11px;">(${notionalStr})</span></td>
         <td class="num">${pnlStr}</td>
         <td class="num">${feeStr}</td>
         <td class="num">${posChange}</td>
         <td class="num tabular">${eqStr}</td>
-      </tr>
+      </tr>${subRowHtml}
     `;
   }).join("");
   if (mobBox) mobBox.innerHTML = mobHtml.join("");
@@ -830,26 +935,31 @@ async function openPodFillsDrawer(podId) {
     $("drawerFillsList").innerHTML = `<div class="muted" style="text-align:center; padding:18px;">该方案暂无成交记录。</div>`;
     return;
   }
-  $("drawerFillsList").innerHTML = fills.map((f) => {
+  $("drawerFillsList").innerHTML = fills.map((f, idx) => {
     const d = _fillPriceDigits(f.coin);
+    const mergeKey = `df_${f.id || idx}_${idx}`;
+    const hasSub = Number(f.fill_count || 1) > 1 && Array.isArray(f.sub_fills) && f.sub_fills.length > 1;
+    const mergeBtn = _renderMergeToggleBtn(f, mergeKey);
     const pnlHtml = f.net_pnl_usdt !== null && f.net_pnl_usdt !== undefined
       ? `<span class="${clsSigned(f.net_pnl_usdt)} tabular" style="font-weight:700;">净盈亏 ${fmtNum(f.net_pnl_usdt, 2, true)} U</span>`
       : `<span class="muted">开/加仓</span>`;
     const eqStr = f.equity_after !== null && f.equity_after !== undefined ? `${fmtNum(f.equity_after, 2)} U` : "-";
+    const avgTag = hasSub ? `<span class="muted" style="font-size:11px; margin-right:2px;">均价</span>` : "";
     return `
       <div class="drawer-fill-item">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-          <div>${_renderActionBadge(f.action)} ${f.reason ? `<span class="muted" style="margin-left:6px;">${escHtml(f.reason)}</span>` : ""}</div>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">${_renderActionBadge(f.action)}${f.reason ? `<span class="muted">${escHtml(f.reason)}</span>` : ""}${mergeBtn}</div>
           <span class="muted tabular" style="font-size:11.5px;">${escHtml(f.ts_bj)}</span>
         </div>
         <div style="display:flex; justify-content:space-between; align-items:baseline; margin-top:6px;">
-          <span class="tabular"><b>${fmtNum(f.price, d)}</b> × ${Number(f.qty)} <span class="muted">(${fmtNum(f.notional_usdt, 1)} U)</span></span>
+          <span class="tabular">${avgTag}<b>${fmtNum(f.price, d)}</b> × ${_fmtFillQty(f.qty)} <span class="muted">(${fmtNum(f.notional_usdt, 1)} U)</span></span>
           ${pnlHtml}
         </div>
         <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px; font-size:11.5px;" class="muted tabular">
           <span>持仓 ${_fmtPosQty(f.pos_before)} → <b style="color:var(--ink-primary);">${_fmtPosQty(f.pos_after)}</b></span>
           <span>费 -${fmtNum(f.fee_usdt, 4)} ${_renderLiqBadge(f.liquidity)} · 权益 ${eqStr}</span>
         </div>
+        ${hasSub ? `<div class="drawer-fill-sub" data-merge-panel="${escHtml(mergeKey)}" style="display:none;">${_buildSubFillsListHtml(f.sub_fills, d)}</div>` : ""}
       </div>
     `;
   }).join("");
@@ -1010,14 +1120,35 @@ if ($("deskPositionsMobile")) {
 }
 if ($("deskFillsBody")) {
   $("deskFillsBody").addEventListener("click", (ev) => {
+    const mergeBtn = ev.target.closest("[data-merge-toggle]");
+    if (mergeBtn) {
+      ev.stopPropagation();
+      _toggleMergePanel($("deskFillsBody"), mergeBtn);
+      return;
+    }
     const drillBtn = ev.target.closest("[data-pod-drill]");
     if (drillBtn) openPodFillsDrawer(drillBtn.dataset.podDrill).catch(() => {});
   });
 }
 if ($("deskFillsMobile")) {
   $("deskFillsMobile").addEventListener("click", (ev) => {
+    const mergeBtn = ev.target.closest("[data-merge-toggle]");
+    if (mergeBtn) {
+      ev.stopPropagation();
+      _toggleMergePanel($("deskFillsMobile"), mergeBtn);
+      return;
+    }
     const drillBtn = ev.target.closest("[data-pod-drill]");
     if (drillBtn) openPodFillsDrawer(drillBtn.dataset.podDrill).catch(() => {});
+  });
+}
+if ($("drawerFillsList")) {
+  $("drawerFillsList").addEventListener("click", (ev) => {
+    const mergeBtn = ev.target.closest("[data-merge-toggle]");
+    if (mergeBtn) {
+      ev.stopPropagation();
+      _toggleMergePanel($("drawerFillsList"), mergeBtn);
+    }
   });
 }
 if ($("fillsCoinTabs")) {

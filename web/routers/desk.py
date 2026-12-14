@@ -613,6 +613,7 @@ def api_desk_fills(
     category: str = "all",
     limit: int = 80,
     offset: int = 0,
+    group_orders: bool = True,
     user: UserRecord = Depends(st.current_user),
 ) -> dict[str, Any]:
     ws = st.tenant_ws(user)
@@ -646,6 +647,7 @@ def api_desk_fills(
         initial_capital_usdt=init_cap,
         coin=clean_coin,
         days=days,
+        group_orders=group_orders,
     )
     for f in res.get("fills", []):
         meta = pod_meta_map.get(f.get("pod_id", ""))

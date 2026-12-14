@@ -40,6 +40,7 @@ _OPENING_ACTIONS = (
     "ADD_LONG",
     "ADD_SHORT",
 )
+_PLACEHOLDER_ORDER_IDS = {"", "none", "null", "-", "manual", "na", "n/a"}
 
 _LOG_TS_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s+\[(\w+)\]\s+([^:]+):\s*(.*)$")
 _ORDER_FILLED_RE = re.compile(
@@ -108,6 +109,131 @@ def _parse_utc_dt(ts_utc: str) -> datetime | None:
         return dt
     except Exception:
         return None
+
+
+def _is_valid_order_id(venue_order_id: Any) -> bool:
+    if venue_order_id is None:
+        return False
+    return str(venue_order_id).strip().lower() not in _PLACEHOLDER_ORDER_IDS
+
+
+def _resolve_merged_action(pos_before: float, pos_after: float, group: list[dict[str, Any]]) -> str:
+    if any(str(r.get("action") or "") == "MANUAL_CLOSE" for r in group):
+        return "MANUAL_CLOSE"
+    diff = pos_after - pos_before
+    if abs(diff) <= 1e-12:
+        return str(group[-1].get("action") or "")
+    return classify_fill_action(pos_before, diff, manual=False)
+
+
+def _merge_order_fills(rows_asc: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Collapse partial fills sharing a (pod_id, venue_order_id) into order-level rows."""
+    groups: list[list[dict[str, Any]]] = []
+    key_to_idx: dict[tuple[Any, ...], int] = {}
+    for row in rows_asc:
+        raw_oid = str(row.get("venue_order_id") or "").strip()
+        if _is_valid_order_id(raw_oid):
+            key: tuple[Any, ...] = (str(row.get("pod_id") or ""), raw_oid)
+        else:
+            key = ("__raw__", row.get("id"))
+        idx = key_to_idx.get(key)
+        if idx is None:
+            key_to_idx[key] = len(groups)
+            groups.append([row])
+        else:
+            groups[idx].append(row)
+
+    merged: list[dict[str, Any]] = []
+    for grp in groups:
+        first = grp[0]
+        last = grp[-1]
+        if len(grp) == 1:
+            item = dict(last)
+            item["ts_bj"] = _utc_iso_to_bj(str(item.get("ts_utc") or ""))
+            item["fill_count"] = 1
+            item["sub_fills"] = []
+            liq = str(item.get("liquidity") or "").strip().upper()
+            item["_maker_cnt"] = 1 if liq == "MAKER" else 0
+            item["_taker_cnt"] = 1 if liq == "TAKER" else 0
+            merged.append(item)
+            continue
+
+        qty_sum = sum(float(r.get("qty") or 0.0) for r in grp)
+        notional_sum = sum(
+            float(
+                r["notional_usdt"]
+                if r.get("notional_usdt") is not None
+                else (float(r.get("price") or 0.0) * float(r.get("qty") or 0.0))
+            )
+            for r in grp
+        )
+        vwap = (
+            sum(float(r.get("price") or 0.0) * float(r.get("qty") or 0.0) for r in grp) / qty_sum
+            if qty_sum > 0.0
+            else float(last.get("price") or 0.0)
+        )
+        fee_sum = sum(float(r.get("fee_usdt") or 0.0) for r in grp)
+        has_realized = any(r.get("realized_pnl_usdt") is not None for r in grp)
+        realized_sum = (
+            round(sum(float(r.get("realized_pnl_usdt") or 0.0) for r in grp), 6)
+            if has_realized
+            else None
+        )
+        net_sum = round(realized_sum - fee_sum, 6) if realized_sum is not None else None
+        pos_before = float(first.get("pos_before") or 0.0)
+        pos_after = float(last.get("pos_after") or 0.0)
+        action = _resolve_merged_action(pos_before, pos_after, grp)
+        reason = next(
+            (str(r.get("reason") or "").strip() for r in grp if str(r.get("reason") or "").strip()),
+            "",
+        )
+        liqs = [str(r.get("liquidity") or "").strip().upper() for r in grp]
+        liq_set = {x for x in liqs if x}
+        if len(liq_set) == 1:
+            liq_label = next(iter(liq_set))
+        elif len(liq_set) > 1:
+            liq_label = "MIXED"
+        else:
+            liq_label = ""
+
+        sub_fills = [
+            {
+                "id": r.get("id"),
+                "ts_bj": _utc_iso_to_bj(str(r.get("ts_utc") or "")),
+                "action": str(r.get("action") or ""),
+                "price": float(r.get("price") or 0.0),
+                "qty": float(r.get("qty") or 0.0),
+                "notional_usdt": r.get("notional_usdt"),
+                "fee_usdt": float(r.get("fee_usdt") or 0.0),
+                "realized_pnl_usdt": r.get("realized_pnl_usdt"),
+                "net_pnl_usdt": r.get("net_pnl_usdt"),
+                "pos_before": r.get("pos_before"),
+                "pos_after": r.get("pos_after"),
+                "liquidity": str(r.get("liquidity") or "").strip().upper(),
+                "trade_id": r.get("trade_id"),
+            }
+            for r in grp
+        ]
+
+        item = dict(last)
+        item["ts_bj"] = _utc_iso_to_bj(str(last.get("ts_utc") or ""))
+        item["price"] = round(vwap, 8)
+        item["qty"] = round(qty_sum, 8)
+        item["notional_usdt"] = round(notional_sum, 6)
+        item["fee_usdt"] = round(fee_sum, 6)
+        item["realized_pnl_usdt"] = realized_sum
+        item["net_pnl_usdt"] = net_sum
+        item["pos_before"] = pos_before
+        item["pos_after"] = pos_after
+        item["action"] = action
+        item["reason"] = reason
+        item["liquidity"] = liq_label
+        item["fill_count"] = len(grp)
+        item["sub_fills"] = sub_fills
+        item["_maker_cnt"] = sum(1 for x in liqs if x == "MAKER")
+        item["_taker_cnt"] = sum(1 for x in liqs if x == "TAKER")
+        merged.append(item)
+    return merged
 
 
 class FillsDB:
@@ -253,6 +379,7 @@ class FillsDB:
         initial_capital_usdt: float | None = None,
         coin: str | None = None,
         days: int | None = None,
+        group_orders: bool = True,
     ) -> dict[str, Any]:
         """Query fills with coin/pod/days/category filter, aggregate KPI summary, and optional equity curve."""
         self.init_db()
@@ -274,16 +401,22 @@ class FillsDB:
                 cutoff = (datetime.now(timezone.utc) - timedelta(days=d_val)).strftime("%Y-%m-%dT%H:%M:%S")
             clauses.append("ts_utc >= ?")
             args.append(cutoff)
-        if category == "close":
-            placeholders = ",".join("?" for _ in _CLOSING_ACTIONS)
-            clauses.append(f"action IN ({placeholders})")
-            args.extend(_CLOSING_ACTIONS)
-        elif category == "open":
-            placeholders = ",".join("?" for _ in _OPENING_ACTIONS)
-            clauses.append(f"action IN ({placeholders})")
-            args.extend(_OPENING_ACTIONS)
 
-        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        cat = (category or "all").strip().lower()
+        raw_clauses = list(clauses)
+        raw_args = list(args)
+        if not group_orders:
+            if cat == "close":
+                placeholders = ",".join("?" for _ in _CLOSING_ACTIONS)
+                raw_clauses.append(f"action IN ({placeholders})")
+                raw_args.extend(_CLOSING_ACTIONS)
+            elif cat == "open":
+                placeholders = ",".join("?" for _ in _OPENING_ACTIONS)
+                raw_clauses.append(f"action IN ({placeholders})")
+                raw_args.extend(_OPENING_ACTIONS)
+
+        base_where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        raw_where_sql = f"WHERE {' AND '.join(raw_clauses)}" if raw_clauses else ""
         safe_limit = max(1, min(int(limit), 500))
         safe_offset = max(0, int(offset))
 
@@ -291,37 +424,93 @@ class FillsDB:
             coin_rows = conn.execute(
                 "SELECT DISTINCT UPPER(coin) AS coin FROM pod_fills WHERE TRIM(coin) != '' ORDER BY coin ASC;"
             ).fetchall()
-            rows = conn.execute(
-                f"""
-                SELECT * FROM pod_fills
-                {where_sql}
-                ORDER BY ts_utc DESC, id DESC
-                LIMIT ? OFFSET ?;
-                """,
-                [*args, safe_limit, safe_offset],
-            ).fetchall()
 
-            sum_row = conn.execute(
-                f"""
-                SELECT
-                    COUNT(*) AS total_fills,
-                    SUM(CASE WHEN realized_pnl_usdt IS NOT NULL THEN 1 ELSE 0 END) AS closing_fills,
-                    COALESCE(SUM(COALESCE(realized_pnl_usdt, 0.0)), 0.0) AS realized_pnl_usdt,
-                    COALESCE(SUM(fee_usdt), 0.0) AS total_fees_usdt,
-                    SUM(CASE WHEN net_pnl_usdt IS NOT NULL AND net_pnl_usdt > 0 THEN 1 ELSE 0 END) AS wins,
-                    SUM(CASE WHEN UPPER(liquidity) = 'MAKER' THEN 1 ELSE 0 END) AS maker_count,
-                    SUM(CASE WHEN UPPER(liquidity) = 'TAKER' THEN 1 ELSE 0 END) AS taker_count
-                FROM pod_fills
-                {where_sql};
-                """,
-                args,
-            ).fetchone()
+            if group_orders:
+                raw_rows_asc = conn.execute(
+                    f"""
+                    SELECT * FROM pod_fills
+                    {base_where_sql}
+                    ORDER BY ts_utc ASC, id ASC;
+                    """,
+                    args,
+                ).fetchall()
+                merged_orders = _merge_order_fills([dict(r) for r in raw_rows_asc])
+                if cat == "close":
+                    filtered_orders = [o for o in merged_orders if o.get("action") in _CLOSING_ACTIONS]
+                elif cat == "open":
+                    filtered_orders = [o for o in merged_orders if o.get("action") in _OPENING_ACTIONS]
+                else:
+                    filtered_orders = merged_orders
+
+                total_fills = len(filtered_orders)
+                raw_fills = sum(int(o.get("fill_count") or 1) for o in filtered_orders)
+                closing_fills = sum(1 for o in filtered_orders if o.get("realized_pnl_usdt") is not None)
+                realized_sum = sum(float(o.get("realized_pnl_usdt") or 0.0) for o in filtered_orders)
+                fees_sum = sum(float(o.get("fee_usdt") or 0.0) for o in filtered_orders)
+                wins = sum(
+                    1
+                    for o in filtered_orders
+                    if o.get("net_pnl_usdt") is not None and float(o["net_pnl_usdt"]) > 0
+                )
+                maker_cnt = sum(int(o.pop("_maker_cnt", 0)) for o in filtered_orders)
+                taker_cnt = sum(int(o.pop("_taker_cnt", 0)) for o in filtered_orders)
+                # Also pop _maker_cnt/_taker_cnt from unkept orders cleanly? They were not kept.
+
+                filtered_orders.sort(
+                    key=lambda o: (str(o.get("ts_utc") or ""), int(o.get("id") or 0)),
+                    reverse=True,
+                )
+                fills = filtered_orders[safe_offset : safe_offset + safe_limit]
+            else:
+                rows = conn.execute(
+                    f"""
+                    SELECT * FROM pod_fills
+                    {raw_where_sql}
+                    ORDER BY ts_utc DESC, id DESC
+                    LIMIT ? OFFSET ?;
+                    """,
+                    [*raw_args, safe_limit, safe_offset],
+                ).fetchall()
+
+                sum_row = conn.execute(
+                    f"""
+                    SELECT
+                        COUNT(*) AS total_fills,
+                        SUM(CASE WHEN realized_pnl_usdt IS NOT NULL THEN 1 ELSE 0 END) AS closing_fills,
+                        COALESCE(SUM(COALESCE(realized_pnl_usdt, 0.0)), 0.0) AS realized_pnl_usdt,
+                        COALESCE(SUM(fee_usdt), 0.0) AS total_fees_usdt,
+                        SUM(CASE WHEN net_pnl_usdt IS NOT NULL AND net_pnl_usdt > 0 THEN 1 ELSE 0 END) AS wins,
+                        SUM(CASE WHEN UPPER(liquidity) = 'MAKER' THEN 1 ELSE 0 END) AS maker_count,
+                        SUM(CASE WHEN UPPER(liquidity) = 'TAKER' THEN 1 ELSE 0 END) AS taker_count
+                    FROM pod_fills
+                    {raw_where_sql};
+                    """,
+                    raw_args,
+                ).fetchone()
+
+                fills = []
+                for r in rows:
+                    item = dict(r)
+                    item["ts_bj"] = _utc_iso_to_bj(str(item.get("ts_utc") or ""))
+                    item["fill_count"] = 1
+                    item["sub_fills"] = []
+                    fills.append(item)
+
+                total_fills = int(sum_row["total_fills"] or 0) if sum_row else 0
+                raw_fills = total_fills
+                closing_fills = int(sum_row["closing_fills"] or 0) if sum_row else 0
+                realized_sum = float(sum_row["realized_pnl_usdt"] or 0.0) if sum_row else 0.0
+                fees_sum = float(sum_row["total_fees_usdt"] or 0.0) if sum_row else 0.0
+                wins = int(sum_row["wins"] or 0) if sum_row else 0
+                maker_cnt = int(sum_row["maker_count"] or 0) if sum_row else 0
+                taker_cnt = int(sum_row["taker_count"] or 0) if sum_row else 0
 
             equity_curve: list[dict[str, Any]] = []
             if pod_id:
                 eq_rows = conn.execute(
                     """
-                    SELECT ts_utc, equity_after, action, price, net_pnl_usdt
+                    SELECT id, ts_utc, pod_id, equity_after, action, price, qty, fee_usdt,
+                           realized_pnl_usdt, net_pnl_usdt, pos_before, pos_after, venue_order_id, liquidity
                     FROM pod_fills
                     WHERE pod_id = ? AND equity_after IS NOT NULL
                     ORDER BY ts_utc ASC, id ASC;
@@ -338,38 +527,37 @@ class FillsDB:
                             "net_pnl_usdt": None,
                         }
                     )
-                for er in eq_rows:
+                eq_items = (
+                    _merge_order_fills([dict(er) for er in eq_rows])
+                    if group_orders
+                    else [
+                        {
+                            **dict(er),
+                            "ts_bj": _utc_iso_to_bj(str(er["ts_utc"])),
+                        }
+                        for er in eq_rows
+                    ]
+                )
+                for er in eq_items:
                     equity_curve.append(
                         {
-                            "ts_bj": _utc_iso_to_bj(str(er["ts_utc"])),
+                            "ts_bj": er["ts_bj"],
                             "equity_after": round(float(er["equity_after"]), 2),
                             "action": str(er["action"]),
-                            "price": round(float(er["price"]), 4) if er["price"] is not None else None,
+                            "price": round(float(er["price"]), 4) if er.get("price") is not None else None,
                             "net_pnl_usdt": (
                                 round(float(er["net_pnl_usdt"]), 4)
-                                if er["net_pnl_usdt"] is not None
+                                if er.get("net_pnl_usdt") is not None
                                 else None
                             ),
                         }
                     )
 
-        fills: list[dict[str, Any]] = []
-        for r in rows:
-            item = dict(r)
-            item["ts_bj"] = _utc_iso_to_bj(str(item.get("ts_utc") or ""))
-            fills.append(item)
-
-        total_fills = int(sum_row["total_fills"] or 0) if sum_row else 0
-        closing_fills = int(sum_row["closing_fills"] or 0) if sum_row else 0
-        realized_sum = float(sum_row["realized_pnl_usdt"] or 0.0) if sum_row else 0.0
-        fees_sum = float(sum_row["total_fees_usdt"] or 0.0) if sum_row else 0.0
-        wins = int(sum_row["wins"] or 0) if sum_row else 0
-        maker_cnt = int(sum_row["maker_count"] or 0) if sum_row else 0
-        taker_cnt = int(sum_row["taker_count"] or 0) if sum_row else 0
         liq_total = maker_cnt + taker_cnt
 
         summary = {
             "total_fills": total_fills,
+            "raw_fills": raw_fills,
             "closing_fills": closing_fills,
             "realized_pnl_usdt": round(realized_sum, 4),
             "total_fees_usdt": round(fees_sum, 4),
@@ -392,15 +580,28 @@ class FillsDB:
         return out
 
     def count_by_pod(self) -> dict[str, dict[str, Any]]:
-        """Return fill counts and aggregated realized/fee stats keyed by pod_id."""
+        """Return order-level fill counts and aggregated realized/fee stats keyed by pod_id."""
         self.init_db()
+        placeholders = ",".join(f"'{p}'" for p in sorted(_PLACEHOLDER_ORDER_IDS))
         with self._connect() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT
                     pod_id,
-                    COUNT(*) AS fill_count,
-                    SUM(CASE WHEN realized_pnl_usdt IS NOT NULL THEN 1 ELSE 0 END) AS closing_count,
+                    COUNT(DISTINCT CASE
+                        WHEN LOWER(TRIM(COALESCE(venue_order_id, ''))) NOT IN ({placeholders})
+                        THEN TRIM(venue_order_id)
+                        ELSE '__raw_' || id
+                    END) AS fill_count,
+                    COUNT(DISTINCT CASE
+                        WHEN realized_pnl_usdt IS NOT NULL THEN (
+                            CASE
+                                WHEN LOWER(TRIM(COALESCE(venue_order_id, ''))) NOT IN ({placeholders})
+                                THEN TRIM(venue_order_id)
+                                ELSE '__raw_' || id
+                            END
+                        )
+                    END) AS closing_count,
                     COALESCE(SUM(COALESCE(realized_pnl_usdt, 0.0)), 0.0) AS realized_pnl_usdt,
                     COALESCE(SUM(fee_usdt), 0.0) AS total_fees_usdt
                 FROM pod_fills
