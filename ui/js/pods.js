@@ -76,11 +76,16 @@ function defaultParamsForStrategy(strategyId, timeframe, leverage) {
     : { donchian_period: 25, er_threshold: 0.28, trail_atr_mult: 3.0, risk_per_trade: 0.012, max_leverage: maxLev };
 }
 
+function _customDefaultMaxLev(strategyId) {
+  const spec = findStrategySpec(strategyId);
+  return Number(spec && spec.default_params ? (spec.default_params.max_leverage ?? 1.5) : 1.5);
+}
+
 function renderStrategyParamFields(strategyId, params = {}, dll = 0, lockTradingAttr = "") {
   if (isCustomStrategyId(strategyId)) {
     const spec = findStrategySpec(strategyId);
     const summary = spec ? (spec.summary || spec.description || "") : "自定义策略";
-    const defaultLev = spec && spec.default_params ? (spec.default_params.max_leverage ?? 1.5) : 1.5;
+    const defaultLev = _customDefaultMaxLev(strategyId);
     return `
       <div class="custom-strat-note">
         <div style="font-weight:600; color:var(--text-main); margin-bottom:2px;">自定义策略规则摘要</div>
@@ -205,9 +210,10 @@ function collectPodFromCard(card, base = {}) {
     const spec = findStrategySpec(strategyId);
     const baseParams = base.strategy_id === strategyId ? (base.params || {}) : ((spec && spec.default_params) || {});
     const maxLevEl = card.querySelector(".pod-maxlev");
+    const specDefLev = _customDefaultMaxLev(strategyId);
     params = {
       ...baseParams,
-      max_leverage: maxLevEl ? Number(maxLevEl.value) : Number(baseParams.max_leverage ?? 1.5),
+      max_leverage: maxLevEl ? Number(maxLevEl.value) : Number(baseParams.max_leverage ?? specDefLev),
     };
   } else if (strategyId === "perp_trend_grid") {
     params = {
@@ -289,7 +295,7 @@ function diffPodCard(card, origPod) {
   let paramsChanged = cur.strategy_id !== (origPod.strategy_id || "perp_atr_trend");
   if (!paramsChanged) {
     if (isCustomStrategyId(cur.strategy_id)) {
-      const defLev = Number(op.max_leverage ?? 1.5);
+      const defLev = Number(op.max_leverage ?? _customDefaultMaxLev(origPod.strategy_id || cur.strategy_id));
       paramsChanged = Math.abs((Number.isFinite(cp.max_leverage) ? cp.max_leverage : -1) - defLev) > 1e-6;
     } else if (cur.strategy_id === "perp_candle_flip") {
       paramsChanged = (
