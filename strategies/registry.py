@@ -281,7 +281,11 @@ def get_strategy_spec(strategy_id: str, db_path: Path | None = None) -> Strategy
     raise KeyError(f"Unknown strategy_id {strategy_id!r}. Built-in: {available}")
 
 
-def _estimate_custom_min_bars(defn: dict[str, Any], exec_tf: str = "1H") -> int:
+def _estimate_custom_min_bars(
+    defn: dict[str, Any],
+    exec_tf: str = "1H",
+    include_htf: bool = True,
+) -> int:
     need = int(defn.get("atr_period", 14)) + 20
     exec_min = _TF_TO_MINUTES.get(exec_tf.upper(), 60)
     for c in defn.get("conditions") or []:
@@ -291,14 +295,15 @@ def _estimate_custom_min_bars(defn: dict[str, Any], exec_tf: str = "1H") -> int:
         elif ct in ("price_ema", "rsi", "bollinger", "donchian", "er_filter"):
             need = max(need, int(c.get("period", 20)) + 30)
         elif ct == "htf_ema_regime":
-            htf_min = _TF_TO_MINUTES.get(str(c.get("htf_tf", "1D")).upper(), 1440)
-            ratio = max(1, math.ceil(htf_min / exec_min))
-            need = max(need, (int(c.get("slow_period", 30)) + 10) * ratio)
+            if include_htf:
+                htf_min = _TF_TO_MINUTES.get(str(c.get("htf_tf", "1D")).upper(), 1440)
+                ratio = max(1, math.ceil(htf_min / exec_min))
+                need = max(need, (int(c.get("slow_period", 30)) + 10) * ratio)
         elif ct == "neural_momentum":
             long_len = int(c.get("long_len", 25))
             sig_len = int(c.get("signal_len", 9))
             need = max(need, long_len + sig_len + 20)
-            if bool(c.get("use_mtf", True)):
+            if include_htf and bool(c.get("use_mtf", True)):
                 htf_min = _TF_TO_MINUTES.get(str(c.get("htf_tf", "1D")).upper(), 1440)
                 ratio = max(1, math.ceil(htf_min / exec_min))
                 need = max(need, (long_len + 10) * ratio)
@@ -331,7 +336,10 @@ def build_pod_strategies(
 
     min_bars = max(250, int(merged_params.get("ema_period", 0)) + 50)
     if spec.is_custom and spec.definition:
-        min_bars = max(min_bars, _estimate_custom_min_bars(spec.definition, exec_tf=tf))
+        min_bars = max(
+            min_bars,
+            _estimate_custom_min_bars(spec.definition, exec_tf=tf, include_htf=not live),
+        )
     warmup_hours = max(
         _TF_TO_WARMUP_HOURS[tf],
         math.ceil(min_bars * _TF_TO_MINUTES[tf] / 60),

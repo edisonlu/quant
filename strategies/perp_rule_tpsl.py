@@ -8,6 +8,7 @@ import math
 from typing import Any
 
 from nautilus_trader.model.data import Bar
+from nautilus_trader.model.data import BarType
 from nautilus_trader.model.enums import OrderSide
 from nautilus_trader.model.enums import TimeInForce
 from nautilus_trader.model.events import OrderFilled
@@ -18,6 +19,11 @@ from strategies.base import floor_order_qty
 
 
 _HTF_TO_SECONDS = {"1H": 3600, "4H": 14400, "1D": 86400}
+_HTF_TO_SPEC = {
+    "1H": "1-HOUR-LAST-EXTERNAL",
+    "4H": "4-HOUR-LAST-EXTERNAL",
+    "1D": "1-DAY-LAST-EXTERNAL",
+}
 
 
 def _compute_ema_series(values: list[float], period: int) -> list[float]:
@@ -432,7 +438,10 @@ class PerpRuleTPSL(BasePodStrategy):
         )
         self._bar_period_ns_val: int = max(1, int(config.bar_type.spec.timedelta.total_seconds())) * 1_000_000_000
 
-        self._min_bars_needed = self._compute_min_bars_needed()
+        self._min_bars_needed = self._compute_min_bars_needed(
+            include_htf=not bool(config.request_historical_bars)
+        )
+        self._htf_requirements: dict[str, int] = self._compute_htf_requirements()
         hist_maxlen = max(600, self._min_bars_needed + 200)
         self._history: deque[tuple[int, float, float, float, float]] = deque(
             maxlen=hist_maxlen
@@ -452,6 +461,27 @@ class PerpRuleTPSL(BasePodStrategy):
         self._pending_entry_risk_dist: float = 0.0
         self._last_fill_reason: str = ""
         self._htf_cache: dict[tuple[str, int], list[tuple[int, float, float, float, float]]] = {}
+        self._htf_seed_bars: dict[str, list[tuple[int, float, float, float, float]]] = {}
+        self._htf_bar_types: dict[str, BarType] = {}
+        self._base_hist_ready: bool = not bool(config.request_historical_bars)
+        self._htf_hist_ready: dict[str, bool] = {}
+
+    def _compute_htf_requirements(self) -> dict[str, int]:
+        req: dict[str, int] = {}
+        for c in self._conditions:
+            ct = c.get("type")
+            if ct == "htf_ema_regime":
+                htf_tf = str(c.get("htf_tf", "1D")).upper()
+                htf_sec = _HTF_TO_SECONDS.get(htf_tf)
+                if htf_sec and htf_sec * 1_000_000_000 > self._bar_period_ns_val:
+                    req[htf_tf] = max(req.get(htf_tf, 0), int(c.get("slow_period", 30)) + 2)
+            elif ct == "neural_momentum" and bool(c.get("use_mtf", True)):
+                htf_tf = str(c.get("htf_tf", "1D")).upper()
+                htf_sec = _HTF_TO_SECONDS.get(htf_tf)
+                if htf_sec and htf_sec * 1_000_000_000 > self._bar_period_ns_val:
+                    long_len = int(c.get("long_len", 25))
+                    req[htf_tf] = max(req.get(htf_tf, 0), max(long_len, 15) + 2)
+        return req
 
     def _get_closed_htf_bars(
         self,
@@ -478,12 +508,35 @@ class PerpRuleTPSL(BasePodStrategy):
             ts_is_open=ts_is_open,
             cutoff_close_ns=now_close_ns,
         )
+        seed = self._htf_seed_bars.get(htf_tf_u)
+        if seed and ts_is_open:
+            # Exchange-fetched HTF bars give full OHLC for days before base history started;
+            # newer closed HTF buckets resampled completely from base bars are appended after seed.
+            eligible_seed = [b for b in seed if b[0] + htf_ns <= now_close_ns]
+            last_seed_ts = eligible_seed[-1][0] if eligible_seed else -1
+            first_bar_open_ns = bars[0][0]
+            tail_new = [
+                b for b in res
+                if b[0] > last_seed_ts and b[0] >= first_bar_open_ns
+            ]
+            # Promote newly completed closed buckets to seed when evaluating the live bar series
+            # so seed continuity survives rolling base deque eviction over long runs.
+            if tail_new and len(bars) == len(self._history) and bars[-1][0] == self._history[-1][0]:
+                merged_seed = list(seed)
+                existing_ts = {b[0] for b in merged_seed}
+                for nb in tail_new:
+                    if nb[0] not in existing_ts:
+                        merged_seed.append(nb)
+                if len(merged_seed) > 250:
+                    merged_seed = merged_seed[-250:]
+                self._htf_seed_bars[htf_tf_u] = merged_seed
+            res = eligible_seed + tail_new
         for old_k in [k for k in self._htf_cache if k[0] == htf_tf_u]:
             del self._htf_cache[old_k]
         self._htf_cache[bucket_key] = res
         return res
 
-    def _compute_min_bars_needed(self) -> int:
+    def _compute_min_bars_needed(self, include_htf: bool = True) -> int:
         need = self._atr_period + 2
         exec_sec = max(1, int(self._bar_period_ns_val // 1_000_000_000))
         for c in self._conditions:
@@ -493,14 +546,15 @@ class PerpRuleTPSL(BasePodStrategy):
             elif ct in ("price_ema", "rsi", "bollinger", "donchian", "er_filter"):
                 need = max(need, int(c.get("period", 20)) + 5)
             elif ct == "htf_ema_regime":
-                htf_sec = _HTF_TO_SECONDS.get(str(c.get("htf_tf", "1D")).upper(), 86400)
-                ratio = max(1, math.ceil(htf_sec / exec_sec))
-                need = max(need, (int(c.get("slow_period", 30)) + 2) * ratio)
+                if include_htf:
+                    htf_sec = _HTF_TO_SECONDS.get(str(c.get("htf_tf", "1D")).upper(), 86400)
+                    ratio = max(1, math.ceil(htf_sec / exec_sec))
+                    need = max(need, (int(c.get("slow_period", 30)) + 2) * ratio)
             elif ct == "neural_momentum":
                 long_len = int(c.get("long_len", 25))
                 sig_len = int(c.get("signal_len", 9))
                 need = max(need, long_len + sig_len + 5)
-                if bool(c.get("use_mtf", True)):
+                if include_htf and bool(c.get("use_mtf", True)):
                     htf_sec = _HTF_TO_SECONDS.get(str(c.get("htf_tf", "1D")).upper(), 86400)
                     ratio = max(1, math.ceil(htf_sec / exec_sec))
                     need = max(need, (max(long_len, 15) + 2) * ratio)
@@ -509,6 +563,18 @@ class PerpRuleTPSL(BasePodStrategy):
                 min_vl = float(c.get("min_vol_level", 40.0))
                 need = max(need, vol_lb if min_vl > 0.0 else 40)
         return need
+
+    def _htf_warmup_missing(
+        self,
+        bars: list[tuple[int, float, float, float, float]],
+    ) -> tuple[str, int, int] | None:
+        if not self._htf_requirements:
+            return None
+        for htf_tf, req_count in self._htf_requirements.items():
+            have = len(self._get_closed_htf_bars(bars, htf_tf))
+            if have < req_count:
+                return (htf_tf, have, req_count)
+        return None
 
     def on_start(self) -> None:
         self.instrument = self.cache.instrument(self.config.instrument_id)
@@ -529,14 +595,62 @@ class PerpRuleTPSL(BasePodStrategy):
         if self.config.request_historical_bars:
             import pandas as pd
 
-            start_dt = self.clock.utc_now() - pd.Timedelta(hours=self.config.warmup_lookback_hours)
+            now_ts = self.clock.utc_now()
+            start_dt = now_ts - pd.Timedelta(hours=self.config.warmup_lookback_hours)
+            self._base_hist_ready = False
+            self._htf_bar_types.clear()
+            self._htf_hist_ready.clear()
+            for htf_tf in self._htf_requirements:
+                spec_str = _HTF_TO_SPEC.get(htf_tf)
+                if spec_str:
+                    self._htf_bar_types[htf_tf] = BarType.from_str(
+                        f"{self.config.instrument_id}-{spec_str}"
+                    )
+                    self._htf_hist_ready[htf_tf] = False
+
             self.request_bars(
                 self.config.bar_type,
                 start=start_dt,
                 callback=self._on_historical_bars_loaded,
             )
+            for htf_tf, htf_bar_type in self._htf_bar_types.items():
+                htf_need = self._htf_requirements[htf_tf]
+                htf_hours = max(48, math.ceil((htf_need + 15) * _HTF_TO_SECONDS[htf_tf] / 3600))
+                htf_start = now_ts - pd.Timedelta(hours=htf_hours)
+                self.request_bars(
+                    htf_bar_type,
+                    start=htf_start,
+                    callback=lambda req_id, tf=htf_tf: self._on_htf_bars_loaded(req_id, tf),
+                )
         else:
             self.subscribe_bars(self.config.bar_type)
+
+    def _on_htf_bars_loaded(self, _request_id: object, htf_tf: str) -> None:
+        htf_bar_type = self._htf_bar_types.get(htf_tf)
+        if htf_bar_type is not None:
+            htf_sec = _HTF_TO_SECONDS.get(htf_tf, 86400)
+            htf_ns = htf_sec * 1_000_000_000
+            cur_open_sec = (int(self.clock.utc_now().timestamp()) // htf_sec) * htf_sec
+            cutoff_open_ns = (cur_open_sec - htf_sec) * 1_000_000_000
+            by_bucket: dict[int, tuple[int, float, float, float, float]] = {}
+            for bar in self.cache.bars(htf_bar_type):
+                if bar.is_single_price():
+                    continue
+                ts_ns = int(bar.ts_event)
+                b_idx = ts_ns // htf_ns
+                b_open_ns = b_idx * htf_ns
+                if b_open_ns <= cutoff_open_ns:
+                    by_bucket[b_idx] = (
+                        b_open_ns,
+                        float(bar.open),
+                        float(bar.high),
+                        float(bar.low),
+                        float(bar.close),
+                    )
+            self._htf_seed_bars[htf_tf] = [by_bucket[idx] for idx in sorted(by_bucket)][-250:]
+            self._htf_cache.clear()
+        self._htf_hist_ready[htf_tf] = True
+        self._maybe_finish_live_warmup()
 
     def _on_historical_bars_loaded(self, _request_id: object) -> None:
         closed_bars = self._closed_cached_bars()
@@ -557,12 +671,24 @@ class PerpRuleTPSL(BasePodStrategy):
             self._init_risk_dist = dist
             self._stop_price = self._entry_price - self._pos_dir * dist
 
+        self._base_hist_ready = True
+        self._maybe_finish_live_warmup()
+
+    def _maybe_finish_live_warmup(self) -> None:
+        if not self._base_hist_ready or not all(self._htf_hist_ready.values()):
+            return
         if self.config.live_logging:
+            htf_summary = ", ".join(
+                f"{tf}:{len(self._htf_seed_bars.get(tf, []))}"
+                for tf in sorted(self._htf_bar_types)
+            )
+            htf_suffix = f", htf=[{htf_summary}]" if htf_summary else ""
             self.log.info(
                 f"{self.log_prefix} Historical warmup finished "
-                f"(bars={len(self._history)}, min_needed={self._min_bars_needed})."
+                f"(bars={len(self._history)}, min_needed={self._min_bars_needed}{htf_suffix})."
             )
         self.subscribe_bars(self.config.bar_type)
+        closed_bars = self._closed_cached_bars()
         if closed_bars:
             self._start_bar_watchdog(int(closed_bars[-1].ts_event))
 
@@ -1051,8 +1177,16 @@ class PerpRuleTPSL(BasePodStrategy):
                 )
 
         elif self.pod_is_flat() and not has_open_orders:
+            htf_missing = (
+                self._htf_warmup_missing(bars_list)
+                if self.config.request_historical_bars
+                else None
+            )
             if len(bars_list) < self._min_bars_needed:
                 action = f"WARMUP({len(bars_list)}/{self._min_bars_needed})"
+            elif htf_missing is not None:
+                htf_tf, htf_have, htf_need = htf_missing
+                action = f"WARMUP_HTF({htf_tf}:{htf_have}/{htf_need})"
             elif self._cooldown_left > 0:
                 self._cooldown_left -= 1
                 action = f"COOLDOWN({self._cooldown_left})"
