@@ -35,6 +35,8 @@ router = APIRouter()
 _HTTP_SESSION = requests.Session()
 _TICKER_CACHE: dict[str, Any] = {"ts": 0.0, "data": {}}
 _TICKER_LOCK = threading.Lock()
+_OKX_BAL_CACHE: dict[int, dict[str, Any]] = {}
+_OKX_BAL_LOCK = threading.Lock()
 _TZ_BJ = timezone(timedelta(hours=8))
 
 _BAL_RE = re.compile(
@@ -175,6 +177,58 @@ def _fetch_okx_swap_tickers(coins: list[str]) -> dict[str, dict[str, float]]:
         return out
     with _TICKER_LOCK:
         return {c: _TICKER_CACHE["data"][c] for c in wanted_coins if c in _TICKER_CACHE["data"]}
+
+
+def _fetch_okx_usdt_balance(user_id: int) -> dict[str, float] | None:
+    """Fetch live OKX Demo USDT equity/available/frozen breakdown with 8s per-user cache."""
+    now = time.time()
+    with _OKX_BAL_LOCK:
+        entry = _OKX_BAL_CACHE.get(user_id)
+        if entry and (now - float(entry.get("ts") or 0.0)) < 8.0:
+            return dict(entry["data"])
+
+    out: dict[str, float] | None = None
+    try:
+        res = st.okx_demo_signed_request(
+            user_id,
+            "GET",
+            "/api/v5/account/balance?ccy=USDT",
+            None,
+            timeout=6.0,
+        )
+        for row in res.get("data") or []:
+            for det in row.get("details") or []:
+                if str(det.get("ccy") or "").upper() != "USDT":
+                    continue
+                eq = float(det.get("eq") or 0.0)
+                free = float(det.get("availBal") or 0.0)
+                raw_frozen = det.get("frozenBal")
+                frozen = float(raw_frozen) if raw_frozen not in (None, "") else max(0.0, eq - free)
+                ord_frozen = float(det.get("ordFrozen") or 0.0)
+                upl = float(det.get("upl") or 0.0)
+                out = {
+                    "equity": eq,
+                    "free": free,
+                    "frozen": frozen,
+                    "ord_frozen": ord_frozen,
+                    "upl": upl,
+                }
+                break
+            if out is not None:
+                break
+    except Exception:
+        out = None
+
+    if out is not None:
+        with _OKX_BAL_LOCK:
+            _OKX_BAL_CACHE[user_id] = {"ts": now, "data": dict(out)}
+        return out
+
+    with _OKX_BAL_LOCK:
+        entry = _OKX_BAL_CACHE.get(user_id)
+        if entry and (now - float(entry.get("ts") or 0.0)) < 60.0:
+            return dict(entry["data"])
+    return None
 
 
 def _utc_str_to_bj(ts_iso: str) -> str:
@@ -489,7 +543,10 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
 
     all_coins = [c for p in cfg.pods for c in p.coins]
     pod_tf_map = {p.pod_id: p.timeframe for p in cfg.pods}
-    tickers = await asyncio.to_thread(_fetch_okx_swap_tickers, all_coins)
+    tickers, okx_bal = await asyncio.gather(
+        asyncio.to_thread(_fetch_okx_swap_tickers, all_coins),
+        asyncio.to_thread(_fetch_okx_usdt_balance, user.id),
+    )
     balances, events, latest_bar_eval = _parse_console_telemetry(
         ws.logs_dir,
         pod_tf_map,
@@ -581,6 +638,18 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
                 }
             )
 
+    log_usdt = balances.get("USDT")
+    okx_usdt = okx_bal or (
+        {
+            "equity": float(log_usdt.get("total", 0.0)),
+            "free": float(log_usdt.get("free", 0.0)),
+            "frozen": float(log_usdt.get("locked", 0.0)),
+            "ord_frozen": 0.0,
+            "upl": 0.0,
+        }
+        if log_usdt
+        else None
+    )
     running_ids = {pid for pid, s in pods_proc_map.items() if s.get("running")}
     return {
         "node_status": node_status,
@@ -597,7 +666,11 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
             "total_pnl_usdt": round(total_equity - total_initial, 2),
             "total_return_pct": round(((total_equity / total_initial - 1.0) * 100.0), 2) if total_initial > 0 else 0.0,
             "total_unrealized_usdt": round(total_unrealized, 2),
-            "okx_usdt_free": round(balances.get("USDT", {}).get("free", 0.0), 2) if "USDT" in balances else None,
+            "okx_usdt_free": round(okx_usdt["free"], 2) if okx_usdt else None,
+            "okx_usdt_equity": round(okx_usdt["equity"], 2) if okx_usdt else None,
+            "okx_usdt_frozen": round(okx_usdt["frozen"], 2) if okx_usdt else None,
+            "okx_usdt_ord_frozen": round(okx_usdt.get("ord_frozen", 0.0), 2) if okx_usdt else None,
+            "okx_usdt_upl": round(okx_usdt.get("upl", 0.0), 2) if okx_usdt else None,
         },
         "pods": pod_rows,
         "tickers": tickers,

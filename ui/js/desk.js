@@ -136,9 +136,24 @@ async function refreshDeskOverview() {
   }
 
   $("deskKpiPos").textContent = `${sum.active_positions || 0} 持仓 / ${sum.running_pods || 0} 币运行`;
-  $("deskKpiOkxUsdt").textContent = sum.okx_usdt_free !== null && sum.okx_usdt_free !== undefined
-    ? `${fmtNum(sum.okx_usdt_free)} U`
+  const okxEq = sum.okx_usdt_equity !== null && sum.okx_usdt_equity !== undefined
+    ? sum.okx_usdt_equity
+    : sum.okx_usdt_free;
+  $("deskKpiOkxUsdt").textContent = okxEq !== null && okxEq !== undefined
+    ? `${fmtNum(okxEq)} U`
     : "待连接同步";
+  const okxSubEl = $("deskKpiOkxSub");
+  if (okxSubEl) {
+    if (sum.okx_usdt_free !== null && sum.okx_usdt_free !== undefined && sum.okx_usdt_frozen !== null && sum.okx_usdt_frozen !== undefined) {
+      okxSubEl.textContent = `可用 ${fmtNum(sum.okx_usdt_free)} · 冻结 ${fmtNum(sum.okx_usdt_frozen)} U`;
+      const ordFrozen = Number(sum.okx_usdt_ord_frozen || 0);
+      const accUpl = Number(sum.okx_usdt_upl || 0);
+      okxSubEl.title = `挂单冻结 ${fmtNum(ordFrozen)} U · 持仓浮盈 ${fmtNum(accUpl, 2, true)} U（各策略按分配本金下单）`;
+    } else {
+      okxSubEl.textContent = "按分配本金下单";
+      okxSubEl.title = "";
+    }
+  }
 
   const warns = ov.warnings || [];
   state.deskWarnings = warns;
