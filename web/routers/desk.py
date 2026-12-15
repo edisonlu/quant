@@ -63,9 +63,82 @@ _GRID_BAR_CLOSE_RE = re.compile(
 _RULE_BAR_CLOSE_RE = re.compile(
     r"\[(?:([^|\]]+)\|)?([A-Z0-9\-]+\.OKX)\]\s+BarClose\s+close=([0-9.]+)\s+\|\s+"
     r"ATR=([0-9.]+)\s+\|\s+SL=([^\s|]+)\s+\|\s+"
-    r"pos=([A-Z]+)\s+\|\s+eq=([0-9.]+)\s+\|\s+(.+)$"
+    r"pos=([A-Z]+)\s+\|\s+eq=([0-9.]+)\s+\|\s+([^|]+?)(?:\s*\|\s*detail=(.+))?$"
+)
+_POD_FILL_TELEM_RE = re.compile(
+    r"\[(?:([^|\]]+)\|)?([A-Z0-9\-]+\.OKX)\]\s+Fill\s+(BUY|SELL)\s+qty=([0-9.]+)\s+@\s+([0-9.]+)\s*\|\s*"
+    r"pod_qty=([+-]?[0-9.]+)\s*\|\s*pod_eq=([+-]?[0-9.]+)\s+USDT"
+)
+_POD_WARMUP_DONE_RE = re.compile(
+    r"\[(?:([^|\]]+)\|)?([A-Z0-9\-]+\.OKX)\]\s+Historical warmup finished\s*\((.+)\)"
+)
+_POD_LEDGER_READY_RE = re.compile(
+    r"\[(?:([^|\]]+)\|)?([A-Z0-9\-]+\.OKX)\]\s+Pod ledger ready:\s*qty=([+-]?[0-9.]+),\s*entry=([^,\s]+),\s*trades=(\d+)"
 )
 _TS_PREFIX_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?Z\s+\[([A-Z]+)\]\s+([^:]+):\s+(.*)$")
+
+
+def _fmt_telem_px(px: float) -> str:
+    val = abs(float(px))
+    if val >= 1000.0:
+        return f"{px:.1f}"
+    if val >= 10.0:
+        return f"{px:.2f}"
+    return f"{px:.4f}"
+
+
+def _format_pod_label(pod_id: str, inst_id: str, pod_meta_map: dict[str, dict[str, str]]) -> str:
+    meta = pod_meta_map.get(pod_id or "")
+    if meta:
+        label = str(meta.get("label") or "").strip()
+        if label:
+            return label
+    if inst_id:
+        return inst_id.replace("-USDT-SWAP.OKX", "").replace(".OKX", "")
+    return pod_id or "-"
+
+
+def _translate_bar_action(action: str) -> tuple[str, str]:
+    """Translate raw engine BarClose action token into (Chinese label, event level)."""
+    act = str(action or "").strip()
+    if not act or act == "HOLD":
+        return "收线观望", "INFO"
+    if act.startswith("WARMUP_HTF("):
+        inner = act[len("WARMUP_HTF("):-1]
+        return f"高周期预热({inner})", "INFO"
+    if act.startswith("WARMUP("):
+        inner = act[len("WARMUP("):-1]
+        return f"K线预热({inner})", "INFO"
+    if act.startswith("COOLDOWN("):
+        inner = act[len("COOLDOWN("):-1]
+        return f"冷却期(余{inner}根)", "INFO"
+    if act == "HALTED_TODAY":
+        return "当日已熔断暂停", "WARN"
+    if act == "SKIP_SMALL_QTY":
+        return "信号达标但低于最小下单量", "WARN"
+    if act.startswith("OPEN_BUY"):
+        return "触发开多", "SIGNAL"
+    if act.startswith("OPEN_SHORT") or act.startswith("OPEN_SELL"):
+        return "触发开空", "SIGNAL"
+    if act.startswith("TP_PARTIAL("):
+        inner = act[len("TP_PARTIAL("):-1]
+        return f"分批止盈({inner})", "SIGNAL"
+    if act.startswith("TP_FULL("):
+        inner = act[len("TP_FULL("):-1]
+        return f"全平止盈({inner})", "SIGNAL"
+    if act == "TP_BB_MID":
+        return "回归布林中轨止盈", "SIGNAL"
+    if act == "TIME_STOP":
+        return "超时平仓", "SIGNAL"
+    if act == "REGIME_FLIP_CLOSE":
+        return "宏观趋势反转平仓", "SIGNAL"
+    if act == "REVERSE_CLOSE":
+        return "反向信号平仓", "SIGNAL"
+    if act in ("TRIGGERED_SL", "SL") or "止损" in act or "止盈" in act:
+        return act, "SIGNAL"
+    if act.startswith(("ENTRY_", "FLIP_", "EXIT_", "STOP_", "TP_", "CLOSE_")):
+        return act, "SIGNAL"
+    return act, "INFO"
 
 
 class DemoStartPayload(BaseModel):
@@ -285,10 +358,12 @@ def _parse_console_telemetry(
     logs_dir: Path,
     pod_tf_map: dict[str, str] | None = None,
     include_legacy_console: bool = False,
+    pod_meta_map: dict[str, dict[str, str]] | None = None,
 ) -> tuple[dict[str, dict[str, float]], list[dict[str, str]], dict[str, dict[str, Any]]]:
     """Parse latest OKX balances, chronological structured events, and latest BarClose snapshots."""
     tagged_lines = _collect_console_lines(logs_dir, include_legacy_console=include_legacy_console)
     tf_map = pod_tf_map or {}
+    meta_map = pod_meta_map or {}
 
     balances: dict[str, dict[str, float]] = {}
     latest_bal_ts = ""
@@ -356,8 +431,17 @@ def _parse_console_telemetry(
                 )
             continue
 
-        def _push_event(level: str, tag: str, title: str, detail: str, pod_id: str = "") -> None:
-            k = (ts_iso, tag, title)
+        def _push_event(
+            level: str,
+            tag: str,
+            title: str,
+            detail: str,
+            pod_id: str = "",
+            pod_label: str = "",
+            action_cn: str = "",
+        ) -> None:
+            pid = pod_id or pod_hint
+            k = (ts_iso, pid, tag, title)
             if k in seen_event_keys:
                 return
             seen_event_keys.add(k)
@@ -369,25 +453,39 @@ def _parse_console_telemetry(
                     "tag": tag,
                     "title": title,
                     "detail": detail,
-                    "pod_id": pod_id or pod_hint,
+                    "pod_id": pid,
+                    "pod_label": pod_label or _format_pod_label(pid, "", meta_map),
+                    "action_cn": action_cn,
                 }
             )
 
         m_bc = _BAR_CLOSE_RE.search(msg)
         if m_bc:
             pod_id, inst_id = m_bc.group(1) or pod_hint, m_bc.group(2)
+            act_raw = m_bc.group(10).strip()
+            act_cn, ev_level = _translate_bar_action(act_raw)
+            pod_lbl = _format_pod_label(pod_id, inst_id, meta_map)
+            close_v = float(m_bc.group(3))
+            dc_lo = float(m_bc.group(4))
+            dc_hi = float(m_bc.group(5))
+            ema_v = float(m_bc.group(6))
+            er_v = float(m_bc.group(7))
+            detail_txt = f"唐奇安通道[{_fmt_telem_px(dc_lo)}~{_fmt_telem_px(dc_hi)}] · EMA={_fmt_telem_px(ema_v)} · 效率比ER={er_v:.2f}"
             bar_info = {
                 "ts_bj": _utc_str_to_bj(ts_iso),
                 "pod_id": pod_id,
                 "instrument_id": inst_id,
-                "close": float(m_bc.group(3)),
-                "dc_lower": float(m_bc.group(4)),
-                "dc_upper": float(m_bc.group(5)),
-                "ema": float(m_bc.group(6)),
-                "er": float(m_bc.group(7)),
+                "close": close_v,
+                "dc_lower": dc_lo,
+                "dc_upper": dc_hi,
+                "ema": ema_v,
+                "er": er_v,
                 "pos": m_bc.group(8),
                 "eq": float(m_bc.group(9)),
-                "action": m_bc.group(10).strip(),
+                "action": act_raw,
+                "action_cn": act_cn,
+                "detail": detail_txt,
+                "summary": detail_txt,
             }
             for k_eval in ([f"{pod_id}::{inst_id}"] if pod_id else []) + [inst_id]:
                 if ts_iso >= latest_bar_ts.get(k_eval, ""):
@@ -396,32 +494,41 @@ def _parse_console_telemetry(
             tf_label = tf_map.get(pod_id, "")
             ev_tag = f"{tf_label}判定" if tf_label else "收线判定"
             _push_event(
-                "SIGNAL" if not bar_info["action"].startswith("HOLD") else "INFO",
+                ev_level,
                 ev_tag,
-                f"{pod_id or inst_id} 收盘 {bar_info['close']:.2f} → {bar_info['action']}",
-                f"DC=[{bar_info['dc_lower']:.2f}, {bar_info['dc_upper']:.2f}] | EMA={bar_info['ema']:.2f} | ER={bar_info['er']:.3f}",
+                f"{pod_lbl} · 收盘 {_fmt_telem_px(close_v)}",
+                detail_txt,
                 pod_id=pod_id,
+                pod_label=pod_lbl,
+                action_cn=act_cn,
             )
             continue
 
         m_flip = _FLIP_BAR_CLOSE_RE.search(msg)
         if m_flip:
             pod_id, inst_id = m_flip.group(1) or pod_hint, m_flip.group(2)
+            act_raw = m_flip.group(9).strip()
+            act_cn, ev_level = _translate_bar_action(act_raw)
+            pod_lbl = _format_pod_label(pod_id, inst_id, meta_map)
+            close_v = float(m_flip.group(3))
             ema_v = float(m_flip.group(4))
             body_atr_v = float(m_flip.group(5))
             streak_v = int(m_flip.group(6))
+            detail_txt = f"EMA={_fmt_telem_px(ema_v)} · 实体={body_atr_v:.2f}ATR · 连根={streak_v}"
             bar_info = {
                 "ts_bj": _utc_str_to_bj(ts_iso),
                 "pod_id": pod_id,
                 "instrument_id": inst_id,
-                "close": float(m_flip.group(3)),
+                "close": close_v,
                 "ema": ema_v,
                 "body_atr": body_atr_v,
                 "streak": streak_v,
-                "summary": f"EMA={ema_v:.2f} · 实体={body_atr_v:.2f}ATR",
+                "summary": detail_txt,
+                "detail": detail_txt,
                 "pos": m_flip.group(7),
                 "eq": float(m_flip.group(8)),
-                "action": m_flip.group(9).strip(),
+                "action": act_raw,
+                "action_cn": act_cn,
             }
             for k_eval in ([f"{pod_id}::{inst_id}"] if pod_id else []) + [inst_id]:
                 if ts_iso >= latest_bar_ts.get(k_eval, ""):
@@ -430,35 +537,45 @@ def _parse_console_telemetry(
             tf_label = tf_map.get(pod_id, "")
             ev_tag = f"{tf_label}判定" if tf_label else "收线判定"
             _push_event(
-                "SIGNAL" if not bar_info["action"].startswith("HOLD") else "INFO",
+                ev_level,
                 ev_tag,
-                f"{pod_id or inst_id} 收盘 {bar_info['close']:.2f} → {bar_info['action']}",
-                f"EMA={ema_v:.2f} | 实体={body_atr_v:.2f}ATR | 连根={streak_v}",
+                f"{pod_lbl} · 收盘 {_fmt_telem_px(close_v)}",
+                detail_txt,
                 pod_id=pod_id,
+                pod_label=pod_lbl,
+                action_cn=act_cn,
             )
             continue
 
         m_grid = _GRID_BAR_CLOSE_RE.search(msg)
         if m_grid:
             pod_id, inst_id = m_grid.group(1) or pod_hint, m_grid.group(2)
+            act_raw = m_grid.group(12).strip()
+            act_cn, ev_level = _translate_bar_action(act_raw)
+            pod_lbl = _format_pod_label(pod_id, inst_id, meta_map)
+            close_v = float(m_grid.group(3))
             ema_v = float(m_grid.group(4))
             er_v = float(m_grid.group(5))
             step_pct = float(m_grid.group(6))
             dir_str = m_grid.group(7)
+            dir_cn = "做多" if dir_str == "LONG" else ("做空" if dir_str == "SHORT" else dir_str)
             filled_n = int(m_grid.group(8))
             total_n = int(m_grid.group(9))
+            detail_txt = f"{dir_cn}网格 {filled_n}/{total_n}格 · 间距 {step_pct:.2f}% · ER={er_v:.2f}"
             bar_info = {
                 "ts_bj": _utc_str_to_bj(ts_iso),
                 "pod_id": pod_id,
                 "instrument_id": inst_id,
-                "close": float(m_grid.group(3)),
+                "close": close_v,
                 "ema": ema_v,
                 "er": er_v,
                 "step_pct": step_pct,
-                "summary": f"{dir_str} {filled_n}/{total_n}格 · step={step_pct:.2f}%",
+                "summary": detail_txt,
+                "detail": detail_txt,
                 "pos": m_grid.group(10),
                 "eq": float(m_grid.group(11)),
-                "action": m_grid.group(12).strip(),
+                "action": act_raw,
+                "action_cn": act_cn,
             }
             for k_eval in ([f"{pod_id}::{inst_id}"] if pod_id else []) + [inst_id]:
                 if ts_iso >= latest_bar_ts.get(k_eval, ""):
@@ -467,30 +584,49 @@ def _parse_console_telemetry(
             tf_label = tf_map.get(pod_id, "")
             ev_tag = f"{tf_label}判定" if tf_label else "收线判定"
             _push_event(
-                "SIGNAL" if not bar_info["action"].startswith("HOLD") else "INFO",
+                ev_level,
                 ev_tag,
-                f"{pod_id or inst_id} 收盘 {bar_info['close']:.2f} → {bar_info['action']}",
-                f"网格 {dir_str} {filled_n}/{total_n} 格 | 间距={step_pct:.2f}% | EMA={ema_v:.2f} | ER={er_v:.3f}",
+                f"{pod_lbl} · 收盘 {_fmt_telem_px(close_v)}",
+                detail_txt,
                 pod_id=pod_id,
+                pod_label=pod_lbl,
+                action_cn=act_cn,
             )
             continue
 
         m_rule = _RULE_BAR_CLOSE_RE.search(msg)
         if m_rule:
             pod_id, inst_id = m_rule.group(1) or pod_hint, m_rule.group(2)
+            pod_lbl = _format_pod_label(pod_id, inst_id, meta_map)
+            close_v = float(m_rule.group(3))
             atr_v = float(m_rule.group(4))
             sl_s = m_rule.group(5)
+            pos_raw = m_rule.group(6)
+            act_raw = m_rule.group(8).strip()
+            detail_raw = (m_rule.group(9) or "").strip()
+            act_cn, ev_level = _translate_bar_action(act_raw)
+            if detail_raw:
+                detail_txt = detail_raw
+            elif sl_s != "-" and pos_raw != "FLAT":
+                detail_txt = f"当前止损 {sl_s} · ATR={_fmt_telem_px(atr_v)}"
+            elif act_raw.startswith("WARMUP"):
+                detail_txt = "正在补充历史K线数据"
+            else:
+                detail_txt = "当前空仓观望，等待条件触发"
+
             bar_info = {
                 "ts_bj": _utc_str_to_bj(ts_iso),
                 "pod_id": pod_id,
                 "instrument_id": inst_id,
-                "close": float(m_rule.group(3)),
+                "close": close_v,
                 "atr": atr_v,
                 "sl": sl_s,
-                "summary": f"ATR={atr_v:.2f} · SL={sl_s}",
-                "pos": m_rule.group(6),
+                "summary": detail_txt,
+                "detail": detail_txt,
+                "pos": pos_raw,
                 "eq": float(m_rule.group(7)),
-                "action": m_rule.group(8).strip(),
+                "action": act_raw,
+                "action_cn": act_cn,
             }
             for k_eval in ([f"{pod_id}::{inst_id}"] if pod_id else []) + [inst_id]:
                 if ts_iso >= latest_bar_ts.get(k_eval, ""):
@@ -499,37 +635,72 @@ def _parse_console_telemetry(
             tf_label = tf_map.get(pod_id, "")
             ev_tag = f"{tf_label}判定" if tf_label else "收线判定"
             _push_event(
-                "SIGNAL" if not bar_info["action"].startswith(("HOLD", "WARMUP")) else "INFO",
+                ev_level,
                 ev_tag,
-                f"{pod_id or inst_id} 收盘 {bar_info['close']:.2f} → {bar_info['action']}",
-                f"ATR={atr_v:.2f} | SL={sl_s}",
+                f"{pod_lbl} · 收盘 {_fmt_telem_px(close_v)}",
+                detail_txt,
                 pod_id=pod_id,
+                pod_label=pod_lbl,
+                action_cn=act_cn,
             )
             continue
 
-        if "Fill " in msg and "pod_qty=" in msg:
-            _push_event("FILL", "成交", msg, src)
+        m_fill = _POD_FILL_TELEM_RE.search(msg)
+        if m_fill:
+            pod_id = m_fill.group(1) or pod_hint
+            inst_id = m_fill.group(2)
+            pod_lbl = _format_pod_label(pod_id, inst_id, meta_map)
+            side_cn = "买入" if m_fill.group(3) == "BUY" else "卖出"
+            qty_s = m_fill.group(4)
+            px_v = float(m_fill.group(5))
+            pos_after_s = m_fill.group(6)
+            eq_s = m_fill.group(7)
+            _push_event(
+                "FILL",
+                "成交",
+                f"{pod_lbl} · 成交 {side_cn} {qty_s} 张 @ {_fmt_telem_px(px_v)}",
+                f"成交后持仓 {pos_after_s} 张 · 本仓权益 {eq_s} U",
+                pod_id=pod_id,
+                pod_label=pod_lbl,
+            )
+        elif "Fill " in msg and "pod_qty=" in msg:
+            _push_event("FILL", "成交", msg, "")
         elif "Grid entry filled" in msg or "Grid TP filled" in msg:
-            _push_event("FILL", "网格", msg, src)
+            _push_event("FILL", "网格", msg, "")
         elif "Grid initialized:" in msg or "Grid reset" in msg:
-            _push_event("SIGNAL", "网格", msg, src)
-        elif "Submitting " in msg or "trailing stop triggered" in msg or "TP/SL triggered" in msg:
-            _push_event("SIGNAL", "下单", msg, src)
+            _push_event("SIGNAL", "网格", msg, "")
+        elif "Submitting " in msg:
+            continue
+        elif "trailing stop triggered" in msg or "TP/SL triggered" in msg:
+            continue
         elif "OrderRejected(" in msg or "OrderDenied(" in msg or "OrderRejected:" in msg or "OrderDenied:" in msg:
-            _push_event("ERROR", "拒单", msg, src)
+            pod_lbl = _format_pod_label(pod_hint, "", meta_map)
+            _push_event("ERROR", "拒单", f"{pod_lbl} · 下单被交易所拒绝", msg)
         elif "Cannot open NETTING position" in msg and "from reduce-only fill" in msg:
             continue
         elif "Daily loss limit hit" in msg or lvl == "ERROR":
-            _push_event("ERROR", "告警", msg, src)
-        elif "Historical warmup finished" in msg:
-            _push_event("INFO", "预热", msg, "")
+            pod_lbl = _format_pod_label(pod_hint, "", meta_map)
+            _push_event("ERROR", "告警", f"{pod_lbl} · 运行异常提醒", msg)
+        elif _POD_WARMUP_DONE_RE.search(msg):
+            m_wd = _POD_WARMUP_DONE_RE.search(msg)
+            pid = (m_wd.group(1) if m_wd else "") or pod_hint
+            inst_id = m_wd.group(2) if m_wd else ""
+            pod_lbl = _format_pod_label(pid, inst_id, meta_map)
+            _push_event("INFO", "预热", f"{pod_lbl} · 历史K线预热完成", m_wd.group(3) if m_wd else "", pod_id=pid, pod_label=pod_lbl)
         elif "Reconciliation for OKX succeeded" in msg:
-            label = f"OKX 账户与持仓对账完成 ({pod_hint})" if pod_hint else "OKX 账户与持仓对账完成"
-            _push_event("INFO", "对账", label, "")
-        elif "Pod ledger ready:" in msg:
-            _push_event("INFO", "账本", msg, "")
+            pod_lbl = _format_pod_label(pod_hint, "", meta_map)
+            _push_event("INFO", "对账", f"{pod_lbl} · OKX 账户与持仓同步完成", "")
+        elif _POD_LEDGER_READY_RE.search(msg):
+            m_lr = _POD_LEDGER_READY_RE.search(msg)
+            pid = (m_lr.group(1) if m_lr else "") or pod_hint
+            inst_id = m_lr.group(2) if m_lr else ""
+            pod_lbl = _format_pod_label(pid, inst_id, meta_map)
+            qty_s = m_lr.group(3) if m_lr else "0"
+            tr_s = m_lr.group(5) if m_lr else "0"
+            _push_event("INFO", "账本", f"{pod_lbl} · 账本状态已恢复", f"当前持仓 {qty_s} 张 · 历史成交 {tr_s} 笔", pod_id=pid, pod_label=pod_lbl)
         elif "启动独立仓节点" in msg or "进程已退出" in msg:
-            _push_event("INFO", "节点", msg, src)
+            pod_lbl = _format_pod_label(pod_hint, "", meta_map)
+            _push_event("INFO", "节点", f"{pod_lbl} · {msg}", "")
 
     raw_events.sort(key=lambda e: e["_ts"], reverse=True)
     cleaned_events = [{k: v for k, v in e.items() if k != "_ts"} for e in raw_events[:200]]
@@ -546,6 +717,15 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
 
     all_coins = [c for p in cfg.pods for c in p.coins]
     pod_tf_map = {p.pod_id: p.timeframe for p in cfg.pods}
+    pod_meta_map: dict[str, dict[str, str]] = {}
+    for p in cfg.pods:
+        coin_s = "/".join(p.coins) if p.coins else ""
+        clean_name = re.sub(r"^\s*\d+号仓\s*[-—·:：]?\s*", "", str(p.name or "")).strip()
+        if clean_name and coin_s and clean_name.upper().startswith(coin_s.upper()):
+            label = clean_name
+        else:
+            label = " · ".join(x for x in (coin_s, p.timeframe, clean_name) if x) or p.pod_id
+        pod_meta_map[p.pod_id] = {"label": label, "coin": coin_s, "timeframe": p.timeframe}
     tickers, okx_bal = await asyncio.gather(
         asyncio.to_thread(_fetch_okx_swap_tickers, all_coins),
         asyncio.to_thread(_fetch_okx_usdt_balance, user.id),
@@ -554,6 +734,7 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
         ws.logs_dir,
         pod_tf_map,
         include_legacy_console=ws.is_legacy_owner,
+        pod_meta_map=pod_meta_map,
     )
     fill_counts = FillsDB(ws.fills_db_path).count_by_pod()
 

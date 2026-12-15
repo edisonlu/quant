@@ -259,15 +259,25 @@ def _compute_smma_series(values: list[float], period: int) -> list[float]:
     return out
 
 
+def _fmt_px(px: float) -> str:
+    val = abs(float(px))
+    if val >= 1000.0:
+        return f"{px:.1f}"
+    if val >= 10.0:
+        return f"{px:.2f}"
+    return f"{px:.4f}"
+
+
 def _eval_fractal_alligator_signal(
     bars: list[tuple[int, float, float, float, float]],
     volumes: list[float],
     cond: dict[str, Any],
-) -> str:
+    return_detail: bool = False,
+) -> str | tuple[str, str]:
     """Evaluate non-repainting AFDSA flat-top fractal breakout + Alligator + volumeLevel."""
     n_bars = len(bars)
     if n_bars < 15 or len(volumes) < n_bars:
-        return "NONE"
+        return ("NONE", "碎形预热中") if return_detail else "NONE"
 
     strict = str(cond.get("strict_fractal", "high")).lower()
     trigger = str(cond.get("fractal_trigger", "close")).lower()
@@ -276,12 +286,13 @@ def _eval_fractal_alligator_signal(
     vol_lookback = max(20, int(cond.get("vol_lookback", 141)))
 
     if min_vol_level > 0.0 and n_bars < vol_lookback:
-        return "NONE"
+        return ("NONE", f"量能样本不足({n_bars}/{vol_lookback})") if return_detail else "NONE"
+    vol_level = 0.0
     if min_vol_level > 0.0:
         med_vol = sum(volumes[-vol_lookback:]) / float(vol_lookback)
         cur_vol = volumes[-1]
         vol_level = (100.0 - med_vol * 100.0 / cur_vol) if (med_vol > 0.0 and cur_vol > med_vol) else 0.0
-        if vol_level < min_vol_level:
+        if not return_detail and vol_level < min_vol_level:
             return "NONE"
     win_cap = max(350, vol_lookback + 150)
     if n_bars > win_cap:
@@ -353,6 +364,8 @@ def _eval_fractal_alligator_signal(
 
     last_up = 0.0
     last_dn = 0.0
+    trig_up_px = 0.0
+    trig_dn_px = 0.0
     trig_long = False
     trig_short = False
     use_hl = trigger == "high_low"
@@ -372,33 +385,56 @@ def _eval_fractal_alligator_signal(
         if last_up > 0.0 and px_hi_prev <= last_up < px_hi_curr:
             if idx == n_bars - 1:
                 trig_long = True
+                trig_up_px = last_up
             last_up = 0.0
 
         if last_dn > 0.0 and px_lo_prev >= last_dn > px_lo_curr:
             if idx == n_bars - 1:
                 trig_short = True
+                trig_dn_px = last_dn
             last_dn = 0.0
 
+    vol_ok = min_vol_level <= 0.0 or vol_level >= min_vol_level
+    vol_tag = f"量{vol_level:.0f}/{min_vol_level:.0f}" if min_vol_level > 0.0 else ""
+
     if not trig_long and not trig_short:
-        return "NONE"
+        if not return_detail:
+            return "NONE"
+        up_s = _fmt_px(last_up) if last_up > 0.0 else "-"
+        dn_s = _fmt_px(last_dn) if last_dn > 0.0 else "-"
+        wait_txt = f"待破碎形 上{up_s}/下{dn_s}"
+        if vol_tag:
+            wait_txt += f" · {'✓' if vol_ok else '✗'}{vol_tag}"
+        return "NONE", wait_txt
 
     if require_mouth:
         l_now, t_now, j_now = lips_s[-1], teeth_s[-1], jaw_s[-1]
         c_now = closes[-1]
         if l_now is None or t_now is None or j_now is None:
-            return "NONE"
+            return ("NONE", "鳄鱼均线预热中") if return_detail else "NONE"
         if trig_long and not (l_now > t_now > j_now and c_now > l_now):
             trig_long = False
         if trig_short and not (l_now < t_now < j_now and c_now < l_now):
             trig_short = False
         if not trig_long and not trig_short:
-            return "NONE"
+            return ("NONE", "突破碎形但鳄鱼未张口") if return_detail else "NONE"
+
+    if not vol_ok:
+        if trig_long:
+            return "NONE", f"上破{_fmt_px(trig_up_px)}但量能不足({vol_level:.0f}<{min_vol_level:.0f})"
+        return "NONE", f"下破{_fmt_px(trig_dn_px)}但量能不足({vol_level:.0f}<{min_vol_level:.0f})"
 
     if trig_long:
-        return "LONG"
+        if not return_detail:
+            return "LONG"
+        v_txt = f"(量{vol_level:.0f}≥{min_vol_level:.0f})" if min_vol_level > 0.0 else ""
+        return "LONG", f"突破上碎形 {_fmt_px(trig_up_px)}{v_txt}"
     if trig_short:
-        return "SHORT"
-    return "NONE"
+        if not return_detail:
+            return "SHORT"
+        v_txt = f"(量{vol_level:.0f}≥{min_vol_level:.0f})" if min_vol_level > 0.0 else ""
+        return "SHORT", f"跌破下碎形 {_fmt_px(trig_dn_px)}{v_txt}"
+    return ("NONE", "待触发碎形") if return_detail else "NONE"
 
 
 class PerpRuleTPSLConfig(BasePodStrategyConfig, kw_only=True, frozen=True):
@@ -961,6 +997,275 @@ class PerpRuleTPSL(BasePodStrategy):
 
         return "NONE"
 
+    def _eval_condition_detail(
+        self,
+        cond: dict[str, Any],
+        bars: list[tuple[int, float, float, float, float]],
+    ) -> tuple[str, str]:
+        """Evaluate one condition and return (vote, concise Chinese live telemetry)."""
+        closes = [b[-1] for b in bars]
+        highs = [b[-3] for b in bars]
+        lows = [b[-2] for b in bars]
+        ct = str(cond.get("type") or "")
+
+        if ct == "ema_cross":
+            fast_p = int(cond.get("fast_period", 12))
+            slow_p = int(cond.get("slow_period", 26))
+            if len(closes) < slow_p + 2:
+                return "NONE", f"EMA({fast_p}/{slow_p})预热中"
+            ef = _compute_ema_series(closes, fast_p)
+            es = _compute_ema_series(closes, slow_p)
+            if ef[-2] <= es[-2] and ef[-1] > es[-1]:
+                return "LONG", f"EMA{fast_p}上穿EMA{slow_p}({_fmt_px(ef[-1])}>{_fmt_px(es[-1])})"
+            if ef[-2] >= es[-2] and ef[-1] < es[-1]:
+                return "SHORT", f"EMA{fast_p}下穿EMA{slow_p}({_fmt_px(ef[-1])}<{_fmt_px(es[-1])})"
+            rel = ">" if ef[-1] >= es[-1] else "<"
+            return "NONE", f"EMA{fast_p}{rel}EMA{slow_p}(未交叉)"
+
+        if ct == "price_ema":
+            p = int(cond.get("period", 200))
+            if len(closes) < p + 1:
+                return "NONE", f"EMA({p})预热中"
+            ema_val = _compute_ema_series(closes, p)[-1]
+            if closes[-1] > ema_val:
+                return "LONG", f"收盘{_fmt_px(closes[-1])}>EMA{p}({_fmt_px(ema_val)})"
+            if closes[-1] < ema_val:
+                return "SHORT", f"收盘{_fmt_px(closes[-1])}<EMA{p}({_fmt_px(ema_val)})"
+            return "NONE", f"贴近EMA{p}({_fmt_px(ema_val)})"
+
+        if ct == "rsi":
+            p = int(cond.get("period", 14))
+            oversold = float(cond.get("oversold", 30.0))
+            overbought = float(cond.get("overbought", 70.0))
+            rsi_val = _compute_wilder_rsi(closes, p)
+            if rsi_val is None:
+                return "NONE", f"RSI({p})预热中"
+            if rsi_val <= oversold:
+                return "LONG", f"RSI({p})={rsi_val:.1f}≤{oversold:g}(超卖做多)"
+            if rsi_val >= overbought:
+                return "SHORT", f"RSI({p})={rsi_val:.1f}≥{overbought:g}(超买做空)"
+            return "NONE", f"RSI({p})={rsi_val:.1f}(多≤{oversold:g}/空≥{overbought:g})"
+
+        if ct == "bollinger":
+            p = int(cond.get("period", 20))
+            sm = float(cond.get("std_mult", 2.0))
+            mode = str(cond.get("mode", "reversion"))
+            bb = _compute_bollinger(closes, p, sm)
+            if bb is None:
+                return "NONE", f"布林({p})预热中"
+            upper, _, lower = bb
+            c = closes[-1]
+            if mode == "breakout":
+                if c > upper:
+                    return "LONG", f"突破布林上轨{_fmt_px(upper)}"
+                if c < lower:
+                    return "SHORT", f"跌破布林下轨{_fmt_px(lower)}"
+                return "NONE", f"布林通道[{_fmt_px(lower)}~{_fmt_px(upper)}]"
+            if c <= lower:
+                return "LONG", f"触及布林下轨{_fmt_px(lower)}"
+            if c >= upper:
+                return "SHORT", f"触及布林上轨{_fmt_px(upper)}"
+            return "NONE", f"布林通道[{_fmt_px(lower)}~{_fmt_px(upper)}]"
+
+        if ct == "donchian":
+            p = int(cond.get("period", 20))
+            if len(bars) < p + 1:
+                return "NONE", f"DC({p})预热中"
+            prev_high = max(highs[-1 - p : -1])
+            prev_low = min(lows[-1 - p : -1])
+            if closes[-1] > prev_high:
+                return "LONG", f"突破{p}K高点{_fmt_px(prev_high)}"
+            if closes[-1] < prev_low:
+                return "SHORT", f"跌破{p}K低点{_fmt_px(prev_low)}"
+            return "NONE", f"通道[{_fmt_px(prev_low)}~{_fmt_px(prev_high)}]"
+
+        if ct == "er_filter":
+            p = int(cond.get("period", 14))
+            th = float(cond.get("threshold", 0.28))
+            mode = str(cond.get("mode", "trend"))
+            er_val = _compute_er(closes, p)
+            if er_val is None:
+                return "FAIL", f"ER({p})预热中"
+            if mode == "trend":
+                ok = er_val >= th
+                return ("PASS" if ok else "FAIL"), f"ER={er_val:.2f}{('≥' if ok else '<')}{th:g}"
+            ok = er_val <= th
+            return ("PASS" if ok else "FAIL"), f"ER={er_val:.2f}{('≤' if ok else '>')}{th:g}"
+
+        if ct == "htf_ema_regime":
+            htf_tf = str(cond.get("htf_tf", "1D")).upper()
+            fast_p = int(cond.get("fast_period", 10))
+            slow_p = int(cond.get("slow_period", 30))
+            htf_bars = self._get_closed_htf_bars(bars, htf_tf)
+            if len(htf_bars) < slow_p + 1:
+                return "NONE", f"{htf_tf}趋势预热中({len(htf_bars)}/{slow_p + 1})"
+            htf_closes = [b[-1] for b in htf_bars]
+            ef = _compute_ema_adjust_false(htf_closes, fast_p)[-1]
+            es = _compute_ema_adjust_false(htf_closes, slow_p)[-1]
+            if ef > es:
+                return "LONG", f"{htf_tf}顺多(EMA{fast_p} {_fmt_px(ef)}>{_fmt_px(es)})"
+            if ef < es:
+                return "SHORT", f"{htf_tf}顺空(EMA{fast_p} {_fmt_px(ef)}<{_fmt_px(es)})"
+            return "NONE", f"{htf_tf}EMA走平"
+
+        if ct == "neural_momentum":
+            short_len = int(cond.get("short_len", 10))
+            long_len = int(cond.get("long_len", 25))
+            signal_len = int(cond.get("signal_len", 9))
+            w_cross = float(cond.get("w_cross", 12.0))
+            w_trend = float(cond.get("w_trend", 10.0))
+            w_accel = float(cond.get("w_accel", 4.0))
+            deadband = float(cond.get("deadband", 1.0))
+            use_mtf = bool(cond.get("use_mtf", True))
+            htf_tf = str(cond.get("htf_tf", "1D")).upper()
+            entry_mode = str(cond.get("entry_mode", "pullback_resume")).lower()
+
+            if len(bars) < max(long_len, 15) + 2:
+                return "NONE", "神经动量预热中"
+
+            nm_slice = bars[-max(300, (long_len + signal_len) * 8):]
+            curr_scores = _compute_neural_score_series(
+                nm_slice, short_len, long_len, signal_len, w_cross, w_trend, w_accel
+            )
+            mtf_note = ""
+            if use_mtf:
+                htf_curr = self._get_closed_htf_bars(bars, htf_tf)
+                htf_prev = self._get_closed_htf_bars(bars[:-1], htf_tf)
+                if len(htf_prev) < max(long_len, 15) + 1:
+                    return "NONE", f"神经动量{htf_tf}预热中"
+                htf_scores_curr = _compute_neural_score_series(
+                    htf_curr, short_len, long_len, signal_len, w_cross, w_trend, w_accel
+                )
+                if len(htf_curr) == len(htf_prev) and htf_curr[-1][0] == htf_prev[-1][0]:
+                    htf_score_curr = htf_scores_curr[-1]
+                    htf_score_prev = htf_scores_curr[-1]
+                else:
+                    htf_score_curr = htf_scores_curr[-1]
+                    htf_score_prev = _compute_neural_score_series(
+                        htf_prev, short_len, long_len, signal_len, w_cross, w_trend, w_accel
+                    )[-1]
+                final_curr = 0.4 * curr_scores[-1] + 0.6 * htf_score_curr
+                final_prev = 0.4 * curr_scores[-2] + 0.6 * htf_score_prev
+                mtf_note = f"{htf_tf}={htf_score_curr:+.2f}/本={curr_scores[-1]:+.2f}"
+            else:
+                final_curr = curr_scores[-1]
+                final_prev = curr_scores[-2]
+                mtf_note = f"上根={final_prev:+.2f}"
+
+            raw_long = (final_curr > deadband) and (final_prev <= deadband)
+            raw_short = (final_curr < -deadband) and (final_prev >= -deadband)
+            pb_long = False
+            pb_short = False
+            if entry_mode == "pullback_resume":
+                pb_long = (curr_scores[-1] > deadband) and (curr_scores[-2] <= deadband) and (final_curr > 0.0)
+                pb_short = (curr_scores[-1] < -deadband) and (curr_scores[-2] >= -deadband) and (final_curr < 0.0)
+                trig_long = raw_long or pb_long
+                trig_short = raw_short or pb_short
+            else:
+                trig_long = raw_long
+                trig_short = raw_short
+
+            if trig_long:
+                tag = "突破死区翻多" if raw_long else "顺多回调再上车"
+                return "LONG", f"神经{final_curr:+.2f}>+{deadband:g}({tag}, {mtf_note})"
+            if trig_short:
+                tag = "突破死区翻空" if raw_short else "顺空反弹再上车"
+                return "SHORT", f"神经{final_curr:+.2f}<-{deadband:g}({tag}, {mtf_note})"
+            if abs(final_curr) > deadband:
+                return "NONE", f"神经{final_curr:+.2f}(同向已运行未新穿±{deadband:g}, {mtf_note})"
+            return "NONE", f"神经{final_curr:+.2f}(死区±{deadband:g}内观望, {mtf_note})"
+
+        if ct == "fractal_alligator":
+            vote, desc = _eval_fractal_alligator_signal(bars, list(self._vol_history), cond, return_detail=True)
+            return str(vote), str(desc)
+
+        return "NONE", ct
+
+    def _build_signal_headline_and_detail(
+        self,
+        bars: list[tuple[int, float, float, float, float]],
+        sig: int,
+    ) -> tuple[str, str]:
+        dir_cn = "多" if sig == 1 else "空"
+        ctypes = [str(c.get("type") or "") for c in self._conditions]
+        if "neural_momentum" in ctypes:
+            headline = f"神经动量开{dir_cn}"
+        elif "fractal_alligator" in ctypes:
+            headline = f"鳄鱼碎形开{dir_cn}"
+        elif "rsi" in ctypes:
+            headline = f"RSI回调开{dir_cn}"
+        elif "donchian" in ctypes:
+            headline = f"唐奇安突破开{dir_cn}"
+        elif "bollinger" in ctypes:
+            headline = f"布林信号开{dir_cn}"
+        elif "ema_cross" in ctypes:
+            headline = f"双均线交叉开{dir_cn}"
+        else:
+            headline = f"规则信号开{dir_cn}"
+
+        parts = [self._eval_condition_detail(cond, bars)[1] for cond in self._conditions]
+        detail = ("触发: " + " · ".join(p for p in parts if p)).replace("|", "·")
+        return headline, detail
+
+    def _build_bar_status_detail(
+        self,
+        bars: list[tuple[int, float, float, float, float]],
+        close: float,
+        pos_dir: int,
+        entry_px: float | None,
+    ) -> str:
+        if pos_dir != 0 and entry_px is not None:
+            parts: list[str] = []
+            if self._stop_price is not None:
+                if self._breakeven_armed and abs(self._stop_price - entry_px) <= entry_px * 1e-4:
+                    sl_lbl = "保本止损"
+                elif self._tp_mode == "atr_trail" or (self._trail_after_tp1 and self._tp_hit_flags and self._tp_hit_flags[0]):
+                    sl_lbl = "追踪止损"
+                else:
+                    sl_lbl = "初始止损"
+                sl_dist_pct = abs(close - self._stop_price) / close * 100.0 if close > 0 else 0.0
+                parts.append(f"{sl_lbl}{_fmt_px(self._stop_price)}(距{sl_dist_pct:.1f}%)")
+
+            if self._tp_mode in ("rr", "price_pct", "roi_pct") and self._tp_tiers:
+                for idx, tier in enumerate(self._tp_tiers):
+                    if idx < len(self._tp_hit_flags) and self._tp_hit_flags[idx]:
+                        continue
+                    tgt = self._tier_target_price(entry_px, pos_dir, float(tier["target"]))
+                    tp_dist_pct = abs(tgt - close) / close * 100.0 if close > 0 else 0.0
+                    unit = "R" if self._tp_mode == "rr" else ("%" if self._tp_mode == "price_pct" else "%ROI")
+                    parts.append(f"下档T{idx + 1} {_fmt_px(tgt)}(+{float(tier['target']):g}{unit},距{tp_dist_pct:.1f}%)")
+                    break
+            elif self._tp_mode == "atr_trail" and self._extreme_price is not None:
+                parts.append(f"极值{_fmt_px(self._extreme_price)}")
+
+            if self._init_risk_dist > 0.0:
+                r_now = (pos_dir * (close - entry_px)) / self._init_risk_dist
+                pnl_tag = "浮盈" if r_now >= 0.0 else "浮亏"
+                parts.append(f"{pnl_tag}{r_now:+.2f}R")
+            return " · ".join(parts).replace("|", "·")
+
+        if not self._conditions:
+            return ""
+        evals = [self._eval_condition_detail(c, bars) for c in self._conditions]
+        dir_votes = {v for v, _ in evals if v in ("LONG", "SHORT")}
+        conflict = len(dir_votes) > 1
+        tokens: list[str] = []
+        for v, desc in evals:
+            if v == "PASS":
+                tokens.append(f"✓ {desc}")
+            elif v in ("LONG", "SHORT"):
+                if self._direction_mode == "long_only" and v == "SHORT":
+                    tokens.append(f"✗ 限做多({desc})")
+                elif self._direction_mode == "short_only" and v == "LONG":
+                    tokens.append(f"✗ 限做空({desc})")
+                elif conflict:
+                    tokens.append(f"✗ 方向未同步({desc})")
+                else:
+                    tokens.append(f"✓ {desc}")
+            else:
+                tokens.append(f"✗ {desc}")
+        return " · ".join(tokens).replace("|", "·")
+
     def _check_regime_flip_exit(self, bars: list[tuple[int, float, float, float, float]], pos_dir: int) -> bool:
         for cond in self._conditions:
             if cond.get("type") == "htf_ema_regime":
@@ -996,7 +1301,13 @@ class PerpRuleTPSL(BasePodStrategy):
             return 0
         return sig
 
-    def _submit_entry(self, sig: int, price: float, atr_val: float) -> float | None:
+    def _submit_entry(
+        self,
+        sig: int,
+        price: float,
+        atr_val: float,
+        bars: list[tuple[int, float, float, float, float]] | None = None,
+    ) -> float | None:
         if self.instrument is None or price <= 0.0:
             return None
         equity = self.pod_equity_usdt(mark_price=price)
@@ -1044,7 +1355,11 @@ class PerpRuleTPSL(BasePodStrategy):
             time_in_force=TimeInForce.IOC,
         )
         self._pending_entry_risk_dist = risk_dist
-        self._last_fill_reason = f"规则信号开{'多' if sig == 1 else '空'} | {sizing_note}"
+        if self.config.live_logging and bars:
+            headline, trig_detail = self._build_signal_headline_and_detail(bars, sig)
+            self._last_fill_reason = f"{headline} | {trig_detail} | {sizing_note}"
+        else:
+            self._last_fill_reason = f"规则信号开{'多' if sig == 1 else '空'} | {sizing_note}"
         if self.config.live_logging:
             self.log.info(
                 f"{self.log_prefix} Submitting {side.name} qty={qty_dec} "
@@ -1085,6 +1400,8 @@ class PerpRuleTPSL(BasePodStrategy):
             self._clear_position_state(set_cooldown=False)
 
         action = "HOLD"
+        exit_detail = ""
+        entry_detail = ""
         has_open_orders = bool(self.cache.orders_open(instrument_id=self.config.instrument_id))
 
         if self._halted_today:
@@ -1115,21 +1432,31 @@ class PerpRuleTPSL(BasePodStrategy):
                 or (pos_dir == -1 and high >= self._stop_price)
             )
             if stop_hit:
+                bar_ext = low if pos_dir == 1 else high
+                ext_cmp = "≤" if pos_dir == 1 else "≥"
+                ext_lbl = "最低" if pos_dir == 1 else "最高"
                 if self._breakeven_armed and abs(self._stop_price - entry_px) <= entry_px * 1e-4:
                     reason = "保本止损"
+                    trig = f"触发: {ext_lbl}{_fmt_px(bar_ext)}{ext_cmp}保本线{_fmt_px(self._stop_price)}(开仓均价{_fmt_px(entry_px)})"
                 elif self._tp_mode == "atr_trail" or (self._trail_after_tp1 and self._tp_hit_flags and self._tp_hit_flags[0]):
                     reason = "移动止盈止损"
+                    ext_px_s = _fmt_px(self._extreme_price) if self._extreme_price is not None else "-"
+                    trig = f"触发: {ext_lbl}{_fmt_px(bar_ext)}{ext_cmp}追踪止损{_fmt_px(self._stop_price)}(极值{ext_px_s}回吐{self._trail_atr_mult:g}×ATR, 均价{_fmt_px(entry_px)})"
                 else:
                     reason = "触发止损"
-                self._last_fill_reason = reason
+                    trig = f"触发: {ext_lbl}{_fmt_px(bar_ext)}{ext_cmp}止损线{_fmt_px(self._stop_price)}(开仓均价{_fmt_px(entry_px)})"
+                self._last_fill_reason = f"{reason} | {trig}" if self.config.live_logging else reason
                 self.close_pod_position(close)
                 closed_all = True
                 action = reason
+                exit_detail = trig.removeprefix("触发: ")
             else:
                 # 2. Check Partial Take-Profit tiers (when tp_mode is rr / price_pct / roi_pct)
                 if self._tp_mode in ("rr", "price_pct", "roi_pct") and self._tp_tiers:
                     hit_indices: list[int] = []
                     pct_to_close = 0.0
+                    hit_tgt_desc: list[str] = []
+                    unit_lbl = "R" if self._tp_mode == "rr" else ("%" if self._tp_mode == "price_pct" else "%ROI")
                     for idx, tier in enumerate(self._tp_tiers):
                         if idx < len(self._tp_hit_flags) and self._tp_hit_flags[idx]:
                             continue
@@ -1138,6 +1465,7 @@ class PerpRuleTPSL(BasePodStrategy):
                         if reached:
                             hit_indices.append(idx)
                             pct_to_close += float(tier["close_pct"])
+                            hit_tgt_desc.append(f"{_fmt_px(tgt_px)}(+{float(tier['target']):g}{unit_lbl})")
 
                     if hit_indices:
                         for idx in hit_indices:
@@ -1146,23 +1474,35 @@ class PerpRuleTPSL(BasePodStrategy):
                         all_tiers_done = all(self._tp_hit_flags)
                         total_cfg_pct = sum(float(t["close_pct"]) for t in self._tp_tiers)
                         tag = "+".join(f"T{i + 1}" for i in hit_indices)
-                        self._last_fill_reason = f"分批止盈 {tag}"
+                        bar_tp_ext = high if pos_dir == 1 else low
+                        tp_cmp = "≥" if pos_dir == 1 else "≤"
+                        tp_lbl = "最高" if pos_dir == 1 else "最低"
 
                         if all_tiers_done and total_cfg_pct >= 99.9:
+                            trig = f"触发: {tp_lbl}{_fmt_px(bar_tp_ext)}{tp_cmp}目标{'+'.join(hit_tgt_desc)} 全平(均价{_fmt_px(entry_px)})"
+                            self._last_fill_reason = f"分批止盈 {tag} | {trig}" if self.config.live_logging else f"分批止盈 {tag}"
                             self.close_pod_position(close)
                             closed_all = True
                             action = f"TP_FULL({tag})"
+                            exit_detail = trig.removeprefix("触发: ")
                         else:
-                            qty_part = self._initial_qty * (pct_to_close / 100.0)
-                            self.reduce_pod_position(qty_part, close)
-                            action = f"TP_PARTIAL({tag},{pct_to_close:.0f}%)"
+                            be_moved = False
                             if self._tp_hit_flags and self._tp_hit_flags[0] and self._breakeven_after_tp1:
                                 if pos_dir == 1 and self._stop_price < entry_px:
                                     self._stop_price = entry_px
                                     self._breakeven_armed = True
+                                    be_moved = True
                                 elif pos_dir == -1 and self._stop_price > entry_px:
                                     self._stop_price = entry_px
                                     self._breakeven_armed = True
+                                    be_moved = True
+                            be_txt = f"，止损移至保本{_fmt_px(entry_px)}" if be_moved else ""
+                            trig = f"触发: {tp_lbl}{_fmt_px(bar_tp_ext)}{tp_cmp}目标{'+'.join(hit_tgt_desc)} 平{pct_to_close:.0f}%{be_txt}"
+                            self._last_fill_reason = f"分批止盈 {tag} | {trig}" if self.config.live_logging else f"分批止盈 {tag}"
+                            qty_part = self._initial_qty * (pct_to_close / 100.0)
+                            self.reduce_pod_position(qty_part, close)
+                            action = f"TP_PARTIAL({tag},{pct_to_close:.0f}%)"
+                            exit_detail = trig.removeprefix("触发: ")
 
                 # 3. Check Bollinger Mean-Reversion TP if still holding
                 if not closed_all and self._tp_mode == "bb_mid":
@@ -1170,10 +1510,12 @@ class PerpRuleTPSL(BasePodStrategy):
                     if bb_mid is not None and (
                         (pos_dir == 1 and close >= bb_mid) or (pos_dir == -1 and close <= bb_mid)
                     ):
-                        self._last_fill_reason = "回归中轨止盈"
+                        trig = f"触发: 收盘{_fmt_px(close)}回归布林中轨{_fmt_px(bb_mid)}"
+                        self._last_fill_reason = f"回归中轨止盈 | {trig}" if self.config.live_logging else "回归中轨止盈"
                         self.close_pod_position(close)
                         closed_all = True
                         action = "TP_BB_MID"
+                        exit_detail = trig.removeprefix("触发: ")
 
                 # 4. Update ATR trailing stop for next bar
                 if not closed_all and (
@@ -1191,26 +1533,34 @@ class PerpRuleTPSL(BasePodStrategy):
 
                 # 5. Check Time Stop
                 if not closed_all and self._max_hold_bars > 0 and self._bars_held >= self._max_hold_bars:
-                    self._last_fill_reason = "时间止损"
+                    trig = f"触发: 持仓满{self._bars_held}/{self._max_hold_bars}根K线超时平仓"
+                    self._last_fill_reason = f"时间止损 | {trig}" if self.config.live_logging else "时间止损"
                     self.close_pod_position(close)
                     closed_all = True
                     action = "TIME_STOP"
+                    exit_detail = trig.removeprefix("触发: ")
 
                 # 5.5 Check Macro HTF Regime Flip Exit
                 if not closed_all and self._exit_on_regime_flip and self._check_regime_flip_exit(bars_list, pos_dir):
-                    self._last_fill_reason = "宏观趋势反转平仓"
+                    flip_cn = "翻空" if pos_dir == 1 else "翻多"
+                    trig = f"触发: 大周期宏观均线趋势{flip_cn}"
+                    self._last_fill_reason = f"宏观趋势反转平仓 | {trig}" if self.config.live_logging else "宏观趋势反转平仓"
                     self.close_pod_position(close)
                     closed_all = True
                     action = "REGIME_FLIP_CLOSE"
+                    exit_detail = trig.removeprefix("触发: ")
 
                 # 6. Check Reverse Signal
                 if not closed_all and self._reverse_on_signal and len(bars_list) >= self._min_bars_needed:
                     sig = self._evaluate_signal(bars_list)
                     if sig == -pos_dir:
-                        self._last_fill_reason = "反向信号平仓"
+                        rev_cn = "做空" if sig == -1 else "做多"
+                        trig = f"触发: 出现反向{rev_cn}信号"
+                        self._last_fill_reason = f"反向信号平仓 | {trig}" if self.config.live_logging else "反向信号平仓"
                         self.close_pod_position(close)
                         closed_all = True
                         action = "REVERSE_CLOSE"
+                        exit_detail = trig.removeprefix("触发: ")
 
             if closed_all and self.config.live_logging:
                 self.log.info(
@@ -1235,21 +1585,31 @@ class PerpRuleTPSL(BasePodStrategy):
             else:
                 sig = self._evaluate_signal(bars_list)
                 if sig != 0:
-                    qty_sent = self._submit_entry(sig, close, atr_val)
+                    qty_sent = self._submit_entry(sig, close, atr_val, bars=bars_list)
                     action = (
                         f"OPEN_{'BUY' if sig == 1 else 'SELL'}(qty={qty_sent})"
                         if qty_sent is not None
                         else "SKIP_SMALL_QTY"
                     )
+                    if self.config.live_logging and qty_sent is not None:
+                        _, entry_trig = self._build_signal_headline_and_detail(bars_list, sig)
+                        entry_detail = entry_trig.removeprefix("触发: ")
 
         if self.config.live_logging:
             eq_now = self.pod_equity_usdt(mark_price=close)
             pos_str = "LONG" if self.pod_is_long() else ("SHORT" if self.pod_is_short() else "FLAT")
             sl_str = f"{self._stop_price:.4f}" if self._stop_price is not None else "-"
+            status_detail = exit_detail or entry_detail
+            if not status_detail and not action.startswith(("WARMUP", "HALTED")):
+                cur_vqty = self.pod_virtual_qty()
+                cur_dir = (self._pos_dir or (1 if cur_vqty > 0 else -1)) if abs(cur_vqty) > 1e-12 else 0
+                cur_entry = self._entry_price or (self._ledger.entry_price if self._ledger else None)
+                status_detail = self._build_bar_status_detail(bars_list, close, cur_dir, cur_entry)
+            detail_suffix = f" | detail={status_detail.replace('|', '·')}" if status_detail else ""
             self.log.info(
                 f"{self.log_prefix} BarClose close={close:.4f} | "
                 f"ATR={atr_val:.4f} | SL={sl_str} | "
-                f"pos={pos_str} | eq={eq_now:.2f} | {action}"
+                f"pos={pos_str} | eq={eq_now:.2f} | {action}{detail_suffix}"
             )
 
     def on_stop(self) -> None:

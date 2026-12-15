@@ -227,10 +227,14 @@ async function refreshDeskOverview() {
       const markStr = p.mark_price !== null ? fmtNum(p.mark_price, p.coin === "BTC" ? 1 : 2) : "-";
       const entryStr = p.entry_price !== null ? fmtNum(p.entry_price, p.coin === "BTC" ? 1 : 2) : "-";
       const ev = p.latest_eval;
+      const evActTxt = ev ? (ev.action_cn || ev.action || "收线观望") : "";
+      const evDetailTxt = ev ? (ev.detail || ev.summary || (ev.er !== undefined ? `ER=${ev.er.toFixed(2)}` : "")) : "";
+      const evIsActive = ev && ev.action && !String(ev.action).startsWith("HOLD") && !String(ev.action).startsWith("WARMUP") && !String(ev.action).startsWith("COOLDOWN");
       const evalHtml = ev
-        ? (ev.summary
-            ? `<span class="tabular" style="font-size:11.5px;">${ev.summary} · <b>${ev.action}</b></span>`
-            : `<span class="tabular" style="font-size:11.5px;">ER=${ev.er.toFixed(2)} · <b>${ev.action}</b></span>`)
+        ? `<div class="desk-eval-cell">
+             <span class="ev-action-pill ${evIsActive ? "SIGNAL" : "INFO"}">${escHtml(evActTxt)}</span>
+             ${evDetailTxt ? `<span class="tabular muted" style="font-size:11.5px; line-height:1.4;">${_formatEventDetailHtml(evDetailTxt)}</span>` : ""}
+           </div>`
         : `<span class="muted" style="font-size:11.5px;">等待 ${p.timeframe} 收线</span>`;
       const fillCnt = (p.fill_count !== null && p.fill_count !== undefined) ? p.fill_count : p.trades;
       const wrPart = p.win_rate_pct !== null && p.win_rate_pct !== undefined ? ` · 胜率 ${fmtNum(p.win_rate_pct, 0)}%` : "";
@@ -490,13 +494,60 @@ function _inferContractFaceValue(fill, coinTag) {
 
 function _splitFillReason(reason) {
   const raw = String(reason || "").trim();
-  if (!raw) return { main: "", formula: "" };
-  const sep = raw.indexOf(" | ");
-  if (sep < 0) return { main: raw, formula: "" };
+  if (!raw) return { main: "", trigger: "", formula: "" };
+  const parts = raw.split(" | ").map((s) => s.trim()).filter(Boolean);
+  if (parts.length <= 1) return { main: raw, trigger: "", formula: "" };
+  const main = parts[0];
+  let trigger = "";
+  let formula = "";
+  for (let i = 1; i < parts.length; i += 1) {
+    const p = parts[i];
+    if (/^触发[:：]/.test(p)) {
+      trigger = p.replace(/^触发[:：]\s*/, "").trim();
+    } else if (/^(风险定仓|保证金定仓)[:：]/.test(p)) {
+      formula = p;
+    } else if (!trigger) {
+      trigger = p;
+    } else {
+      formula = formula ? `${formula} · ${p}` : p;
+    }
+  }
+  return { main, trigger, formula };
+}
+
+function _renderFormulaCollapsible(formula, key) {
+  if (!formula) return { btnHtml: "", panelHtml: "" };
   return {
-    main: raw.slice(0, sep).trim(),
-    formula: raw.slice(sep + 3).trim(),
+    btnHtml: `<button type="button" class="fill-formula-toggle" data-formula-toggle="${escHtml(key)}" aria-expanded="false" title="查看本次下单数量的具体计算公式">算量 ▾</button>`,
+    panelHtml: `<div class="fill-sizing-note tabular" data-formula-panel="${escHtml(key)}" style="display:none;">${escHtml(formula)}</div>`,
   };
+}
+
+function _toggleFormulaPanel(container, toggleBtn) {
+  if (!container || !toggleBtn) return;
+  const key = toggleBtn.dataset.formulaToggle;
+  if (!key) return;
+  let panel = null;
+  container.querySelectorAll("[data-formula-panel]").forEach((el) => {
+    if (el.dataset.formulaPanel === key) panel = el;
+  });
+  if (!panel) return;
+  const next = toggleBtn.getAttribute("aria-expanded") !== "true";
+  panel.style.display = next ? "block" : "none";
+  toggleBtn.setAttribute("aria-expanded", next ? "true" : "false");
+  toggleBtn.classList.toggle("open", next);
+  toggleBtn.textContent = `算量 ${next ? "▴" : "▾"}`;
+}
+
+function _formatEventDetailHtml(detail) {
+  const txt = String(detail || "").trim();
+  if (!txt) return "";
+  return txt.split(/\s+·\s+/).map((seg) => {
+    const t = seg.trim();
+    if (t.startsWith("✓")) return `<span class="ev-cond-ok">${escHtml(t)}</span>`;
+    if (t.startsWith("✗")) return `<span class="ev-cond-wait">${escHtml(t)}</span>`;
+    return escHtml(t);
+  }).join(` <span class="muted">·</span> `);
 }
 
 function _formatQtyDetail(fill, coinTag, digits, hasSub, showFaceInline = true) {
@@ -745,9 +796,11 @@ function renderFillsTable(data) {
     const mergeKey = `f_${f.id || idx}_${idx}`;
     const hasSub = !isNonTrade && Number(f.fill_count || 1) > 1 && Array.isArray(f.sub_fills) && f.sub_fills.length > 1;
     const mergeBtn = hasSub ? _renderMergeToggleBtn(f, mergeKey) : "";
-    const { main: reasonMain, formula: sizingFormula } = _splitFillReason(f.reason);
-    const reasonHtml = reasonMain ? `<span class="muted" style="font-size:11.5px; margin-left:6px;">${escHtml(reasonMain)}</span>` : "";
-    const formulaHtml = sizingFormula ? `<div class="fill-sizing-note tabular">${escHtml(sizingFormula)}</div>` : "";
+    const { main: reasonMain, trigger: reasonTrigger, formula: sizingFormula } = _splitFillReason(f.reason);
+    const reasonHtml = reasonMain ? `<span class="muted" style="font-size:11.5px; margin-left:4px;">${escHtml(reasonMain)}</span>` : "";
+    const triggerHtml = reasonTrigger ? `<div class="fill-trigger-note tabular">${escHtml(reasonTrigger)}</div>` : "";
+    const fTbl = _renderFormulaCollapsible(sizingFormula, `tbl_${mergeKey}`);
+    const fMob = _renderFormulaCollapsible(sizingFormula, `mob_${mergeKey}`);
     const pnlVal = f.net_pnl_usdt;
     const pnlStr = pnlVal !== null && pnlVal !== undefined
       ? `<span class="${clsSigned(pnlVal)} tabular" style="font-weight:600;">${fmtNum(pnlVal, isNonTrade ? 4 : 2, true)} U</span>`
@@ -780,9 +833,10 @@ function renderFillsTable(data) {
           <div class="tabular">${qtyDetail.primaryHtml}${qtyDetail.subHtml}</div>
           <span style="flex-shrink:0;">净盈亏: ${pnlStr}</span>
         </div>
-        ${formulaHtml}
-        <div style="display:flex; justify-content:space-between; align-items:center; font-size:11.5px;" class="muted">
-          <span>${reasonMain ? escHtml(reasonMain) + (isNonTrade ? "" : " · ") : ""}${isNonTrade ? "" : `持仓 ${posChange}`}</span>
+        ${triggerHtml}
+        ${fMob.panelHtml}
+        <div style="display:flex; justify-content:space-between; align-items:center; font-size:11.5px; gap:6px; flex-wrap:wrap;" class="muted">
+          <span style="display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap;">${reasonMain ? escHtml(reasonMain) + (isNonTrade ? "" : " · ") : ""}${isNonTrade ? "" : `持仓 ${posChange}`}${fMob.btnHtml}</span>
           <span>${isNonTrade ? `权益 ${eqStr}` : `费 ${feeStr} · 权益 ${eqStr}`}</span>
         </div>
         ${hasSub ? `<div class="fill-mobile-sub" data-merge-panel="${escHtml(mergeKey)}" style="display:none;">${_buildSubFillsListHtml(f.sub_fills, d, coinTag)}</div>` : ""}
@@ -797,7 +851,7 @@ function renderFillsTable(data) {
       <tr>
         <td class="tabular muted" style="font-size:12px;">${escHtml(f.ts_bj)}</td>
         <td>${coinCellHtml}</td>
-        <td><div class="fill-act-cell">${_renderActionBadge(f.action)}${reasonHtml}${mergeBtn}</div>${formulaHtml}</td>
+        <td><div class="fill-act-cell">${_renderActionBadge(f.action)}${reasonHtml}${mergeBtn}${fTbl.btnHtml}</div>${triggerHtml}${fTbl.panelHtml}</td>
         <td class="num tabular">${qtyDetail.primaryHtml}${qtyDetail.subHtml}</td>
         <td class="num">${pnlStr}</td>
         <td class="num">${feeStr}</td>
@@ -941,16 +995,26 @@ function renderDeskEvents() {
   const start = (page - 1) * pageSize;
   const slice = filtered.slice(start, start + pageSize);
 
-  evBox.innerHTML = slice.map((e) => `
+  evBox.innerHTML = slice.map((e) => {
+    const actPill = e.action_cn
+      ? `<span class="ev-action-pill ${escHtml(e.level)}">${escHtml(e.action_cn)}</span>`
+      : "";
+    const detailHtml = e.detail
+      ? `<div class="ev-detail-line tabular">${_formatEventDetailHtml(e.detail)}</div>`
+      : "";
+    return `
     <div class="event-row">
       <span class="muted tabular">${escHtml(e.ts_bj)}</span>
       <span class="event-tag ${escHtml(e.level)}">${escHtml(e.tag)}</span>
       <div>
-        <div style="color:var(--ink-primary); word-break:break-word;">${escHtml(e.title)}</div>
-        ${e.detail ? `<div class="muted tabular" style="font-size:11.5px; margin-top:2px;">${escHtml(e.detail)}</div>` : ""}
+        <div class="ev-head-line">
+          <span class="ev-title-txt">${escHtml(e.title)}</span>
+          ${actPill}
+        </div>
+        ${detailHtml}
       </div>
-    </div>
-  `).join("");
+    </div>`;
+  }).join("");
 
   if (pagerBar) {
     renderPaginationBar(pagerBar, {
@@ -1052,8 +1116,9 @@ async function openPodFillsDrawer(podId) {
     const mergeKey = `df_${f.id || idx}_${idx}`;
     const hasSub = Number(f.fill_count || 1) > 1 && Array.isArray(f.sub_fills) && f.sub_fills.length > 1;
     const mergeBtn = _renderMergeToggleBtn(f, mergeKey);
-    const { main: reasonMain, formula: sizingFormula } = _splitFillReason(f.reason);
-    const formulaHtml = sizingFormula ? `<div class="fill-sizing-note tabular">${escHtml(sizingFormula)}</div>` : "";
+    const { main: reasonMain, trigger: reasonTrigger, formula: sizingFormula } = _splitFillReason(f.reason);
+    const triggerHtml = reasonTrigger ? `<div class="fill-trigger-note tabular">${escHtml(reasonTrigger)}</div>` : "";
+    const fDr = _renderFormulaCollapsible(sizingFormula, `dr_${mergeKey}`);
     const pnlHtml = f.net_pnl_usdt !== null && f.net_pnl_usdt !== undefined
       ? `<span class="${clsSigned(f.net_pnl_usdt)} tabular" style="font-weight:700;">净盈亏 ${fmtNum(f.net_pnl_usdt, 2, true)} U</span>`
       : `<span class="muted">开/加仓</span>`;
@@ -1062,14 +1127,15 @@ async function openPodFillsDrawer(podId) {
     return `
       <div class="drawer-fill-item">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">${_renderActionBadge(f.action)}${reasonMain ? `<span class="muted">${escHtml(reasonMain)}</span>` : ""}${mergeBtn}</div>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">${_renderActionBadge(f.action)}${reasonMain ? `<span class="muted">${escHtml(reasonMain)}</span>` : ""}${mergeBtn}${fDr.btnHtml}</div>
           <span class="muted tabular" style="font-size:11.5px;">${escHtml(f.ts_bj)}</span>
         </div>
         <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-top:6px;">
           <div class="tabular"><b>${qtyDetail.primaryHtml}</b>${qtyDetail.subHtml}</div>
           ${pnlHtml}
         </div>
-        ${formulaHtml}
+        ${triggerHtml}
+        ${fDr.panelHtml}
         <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px; font-size:11.5px;" class="muted tabular">
           <span>持仓 ${_fmtPosQty(f.pos_before)} → <b style="color:var(--ink-primary);">${_fmtPosQty(f.pos_after)}</b></span>
           <span>费 -${fmtNum(f.fee_usdt, 4)} ${_renderLiqBadge(f.liquidity)} · 权益 ${eqStr}</span>
@@ -1241,6 +1307,12 @@ if ($("deskFillsBody")) {
       _toggleMergePanel($("deskFillsBody"), mergeBtn);
       return;
     }
+    const formulaBtn = ev.target.closest("[data-formula-toggle]");
+    if (formulaBtn) {
+      ev.stopPropagation();
+      _toggleFormulaPanel($("deskFillsBody"), formulaBtn);
+      return;
+    }
     const drillBtn = ev.target.closest("[data-pod-drill]");
     if (drillBtn) openPodFillsDrawer(drillBtn.dataset.podDrill).catch(() => {});
   });
@@ -1253,6 +1325,12 @@ if ($("deskFillsMobile")) {
       _toggleMergePanel($("deskFillsMobile"), mergeBtn);
       return;
     }
+    const formulaBtn = ev.target.closest("[data-formula-toggle]");
+    if (formulaBtn) {
+      ev.stopPropagation();
+      _toggleFormulaPanel($("deskFillsMobile"), formulaBtn);
+      return;
+    }
     const drillBtn = ev.target.closest("[data-pod-drill]");
     if (drillBtn) openPodFillsDrawer(drillBtn.dataset.podDrill).catch(() => {});
   });
@@ -1263,6 +1341,12 @@ if ($("drawerFillsList")) {
     if (mergeBtn) {
       ev.stopPropagation();
       _toggleMergePanel($("drawerFillsList"), mergeBtn);
+      return;
+    }
+    const formulaBtn = ev.target.closest("[data-formula-toggle]");
+    if (formulaBtn) {
+      ev.stopPropagation();
+      _toggleFormulaPanel($("drawerFillsList"), formulaBtn);
     }
   });
 }

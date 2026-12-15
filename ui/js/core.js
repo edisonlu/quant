@@ -955,56 +955,252 @@ function _sgChip(txt) {
   return `<span class="sg-chip tabular">${escHtml(txt)}</span>`;
 }
 
-function _translateCustomCondition(c) {
+const _SG_FACE_VALUES = {
+  BTC: 0.01, ETH: 0.1, SOL: 1, XAU: 0.001,
+  DOGE: 1000, XRP: 100, ADA: 100, SUI: 1, BNB: 0.01, LINK: 1, AVAX: 1,
+};
+
+function _sgContractFaceValue(coin) {
+  return _SG_FACE_VALUES[String(coin || "").toUpperCase()] || 1;
+}
+
+function _sgFmtPx(px) {
+  const n = Number(px || 0);
+  if (!Number.isFinite(n)) return "-";
+  const a = Math.abs(n);
+  if (a >= 1000) return fmtNum(n, 1);
+  if (a >= 10) return fmtNum(n, 2);
+  return fmtNum(n, 4);
+}
+
+function _buildConditionLongShortRules(c, tf) {
   const ct = String(c.type || "");
   if (ct === "ema_cross") {
-    return `<b>双均线交叉</b>：当 ${_sgChip(c.fast_period + "期")} 快线由下往上穿过 ${_sgChip(c.slow_period + "期")} 慢线时做多，反之下穿时做空。`;
+    const f = c.fast_period ?? 12;
+    const s = c.slow_period ?? 26;
+    return {
+      longRules: [`<b>双均线金叉</b>：${_sgChip(f + "期 EMA")} 由下向上穿过 ${_sgChip(s + "期 EMA")}`],
+      shortRules: [`<b>双均线死叉</b>：${_sgChip(f + "期 EMA")} 由上向下跌破 ${_sgChip(s + "期 EMA")}`],
+      techNote: `双均线交叉参数：快线 EMA(${f}) / 慢线 EMA(${s})。`,
+    };
   }
   if (ct === "price_ema") {
-    return `<b>均线顺势过滤</b>：收盘价位于 ${_sgChip("EMA(" + c.period + ")")} 上方时只允许做多，下方时只允许做空。`;
+    const p = c.period ?? 200;
+    return {
+      longRules: [`<b>价格站上均线</b>：收盘价位于 ${_sgChip("EMA(" + p + ")")} 上方`],
+      shortRules: [`<b>价格跌破均线</b>：收盘价位于 ${_sgChip("EMA(" + p + ")")} 下方`],
+      techNote: `价格过滤均线：收盘价对比 EMA(${p})。`,
+    };
   }
   if (ct === "rsi") {
-    return `<b>RSI 超买超卖</b>：${_sgChip(c.period + "期 RSI")} 跌到 ${_sgChip("≤ " + c.oversold)}（超卖）时抄底做多；涨到 ${_sgChip("≥ " + c.overbought)}（超买）时做空。`;
+    const p = c.period ?? 14;
+    const os = c.oversold ?? 30;
+    const ob = c.overbought ?? 70;
+    return {
+      longRules: [`<b>RSI 超卖抄底</b>：${_sgChip(p + "期 RSI ≤ " + os)}`],
+      shortRules: [`<b>RSI 超买做空</b>：${_sgChip(p + "期 RSI ≥ " + ob)}`],
+      techNote: `动量超买超卖指标：${p} 周期 Wilder RSI（超卖线 ${os} / 超买线 ${ob}）。`,
+    };
   }
   if (ct === "bollinger") {
+    const p = c.period ?? 20;
+    const sm = c.std_mult ?? 2.0;
     if (c.mode === "breakout") {
-      return `<b>布林带突破</b>：价格向上突破 ${_sgChip(c.period + "期 / " + c.std_mult + "倍标准差")} 上轨追多，跌破下轨追空。`;
+      return {
+        longRules: [`<b>布林突破上轨</b>：收盘价向上突破 ${_sgChip(p + "期 " + sm + "σ")} 上轨`],
+        shortRules: [`<b>布林跌破下轨</b>：收盘价向下跌破 ${_sgChip(p + "期 " + sm + "σ")} 下轨`],
+        techNote: `布林带突破：周期 ${p}，标准差倍数 ${sm}。`,
+      };
     }
-    return `<b>布林带均值回归</b>：价格触及 ${_sgChip(c.period + "期 / " + c.std_mult + "倍标准差")} 下轨接多，触及上轨接空。`;
+    return {
+      longRules: [`<b>布林触及下轨回买</b>：收盘价跌至或低于 ${_sgChip(p + "期 " + sm + "σ")} 下轨`],
+      shortRules: [`<b>布林触及上轨沽空</b>：收盘价涨至或高于 ${_sgChip(p + "期 " + sm + "σ")} 上轨`],
+      techNote: `布林带回归：周期 ${p}，标准差倍数 ${sm}。`,
+    };
   }
   if (ct === "donchian") {
-    return `<b>唐奇安通道突破</b>：收盘价创近 ${_sgChip(c.period + "根")} K线新高时追多，创近 ${_sgChip(c.period + "根")} 新低时追空。`;
+    const p = c.period ?? 20;
+    return {
+      longRules: [`<b>唐奇安突破新高</b>：收盘价高于前 ${_sgChip(p + "根")} K线最高价`],
+      shortRules: [`<b>唐奇安跌破新低</b>：收盘价低于前 ${_sgChip(p + "根")} K线最低价`],
+      techNote: `唐奇安通道：回看过去 ${p} 根 K 线高低点（不含当根）。`,
+    };
   }
   if (ct === "er_filter") {
-    if (c.mode === "range") {
-      return `<b>震荡效率过滤</b>：近 ${_sgChip(c.period + "根")} K线效率比 ${_sgChip("ER ≤ " + c.threshold)}（确认横盘震荡）才允许入场，避开单边暴走。`;
-    }
-    return `<b>趋势效率过滤</b>：近 ${_sgChip(c.period + "根")} K线效率比 ${_sgChip("ER ≥ " + c.threshold)}（确认趋势流畅、不是乱震荡）才允许开仓。`;
+    const p = c.period ?? 14;
+    const th = c.threshold ?? 0.28;
+    const rule = c.mode === "range"
+      ? `<b>震荡效率过滤</b>：近 ${_sgChip(p + "根")} 效率比 ${_sgChip("ER ≤ " + th)}（横盘区间）`
+      : `<b>趋势效率过滤</b>：近 ${_sgChip(p + "根")} 效率比 ${_sgChip("ER ≥ " + th)}（趋势流畅）`;
+    return {
+      longRules: [rule],
+      shortRules: [rule],
+      techNote: `考夫曼效率比 ER(${p}) 阈值 ${th}（${c.mode === "range" ? "越低越震荡" : "越高趋势越强"}）。`,
+    };
   }
   if (ct === "htf_ema_regime") {
-    return `<b>大周期宏观趋势过滤</b>：只看已收盘的 ${_sgChip(c.htf_tf || "1D")} K线 ${_sgChip("EMA(" + c.fast_period + "/" + c.slow_period + ")")}——大周期多头时只准做多，空头时只准做空，绝不逆大势。`;
+    const htf = String(c.htf_tf || "1D").toUpperCase();
+    const fp = c.fast_period ?? 10;
+    const sp = c.slow_period ?? 30;
+    return {
+      longRules: [`<b>大周期顺多</b>：已收盘 ${_sgChip(htf)} K线 ${_sgChip("EMA(" + fp + ") > EMA(" + sp + ")")}（仅多）`],
+      shortRules: [`<b>大周期顺空</b>：已收盘 ${_sgChip(htf)} K线 ${_sgChip("EMA(" + fp + ") < EMA(" + sp + ")")}（仅空）`],
+      techNote: `宏观方向锁：只读已收盘 ${htf} EMA(${fp}) 与 EMA(${sp})，严格不重绘。`,
+    };
   }
   if (ct === "neural_momentum") {
-    const modeTxt = c.entry_mode === "pullback_resume"
-      ? `并支持<b>顺大势回调再上车</b>（止损后大方向没变，小周期回调拐头可二次进场）`
-      : `在综合得分跨过 ${_sgChip("±" + (c.deadband ?? 1))} 阈值时触发`;
-    const mtfTxt = c.use_mtf !== false ? `并融合 ${_sgChip(c.htf_tf || "1D")} 高周期得分（严格无重绘）` : "仅看当前周期";
-    return `<b>神经动量综合评分</b>：把均线交叉（权重 ${_sgChip(c.w_cross)}）、趋势强弱（权重 ${_sgChip(c.w_trend)}）、价格加速（权重 ${_sgChip(c.w_accel)}）按 ${_sgChip(c.short_len + "/" + c.long_len)} EMA 加权平滑，${mtfTxt}，${modeTxt}。`;
+    const db = Number(c.deadband ?? 1.0);
+    const htf = String(c.htf_tf || "1D").toUpperCase();
+    const useMtf = c.use_mtf !== false;
+    const isPb = c.entry_mode === "pullback_resume";
+    const scoreLbl = useMtf ? `综合得分（40%×${tf} + 60%×已收盘${htf}）` : `${tf} 神经得分`;
+    const longRules = [
+      `<b>① 大势翻多</b>：${scoreLbl}由 ≤ ${_sgChip("+" + db)} 上穿至 ${_sgChip("> +" + db)}`,
+    ];
+    const shortRules = [
+      `<b>① 大势翻空</b>：${scoreLbl}由 ≥ ${_sgChip("-" + db)} 下穿至 ${_sgChip("< -" + db)}`,
+    ];
+    if (isPb) {
+      longRules.push(`<b>② 顺多回调再上车</b>：综合得分仍 ${_sgChip("> 0")}（大势偏多），且 ${_sgChip(tf + " 单周期得分")} 由回调重新上穿 ${_sgChip("> +" + db)}`);
+      shortRules.push(`<b>② 顺空反弹再上车</b>：综合得分仍 ${_sgChip("< 0")}（大势偏空），且 ${_sgChip(tf + " 单周期得分")} 由反弹重新下穿 ${_sgChip("< -" + db)}`);
+    }
+    const techNote = `神经动量计算公式：均线交叉(权重 ${c.w_cross ?? 12}) + 趋势强弱(权重 ${c.w_trend ?? 10}) + 价格加速(权重 ${c.w_accel ?? 4})，经 ${c.short_len ?? 10}/${c.long_len ?? 25} EMA 平滑（信号线 ${c.signal_len ?? 9}），死区阈值 ±${db}，仅单向跨过阈值瞬间触发，避免连续重开。`;
+    return { longRules, shortRules, techNote };
   }
   if (ct === "fractal_alligator") {
-    const strictMap = {
-      high: "碎形顶点必须同时突破鳄鱼唇线、齿线和颚线三线之上/之下",
-      medium: "碎形顶点须位于鳄鱼齿线之外",
-      no: "不限制鳄鱼线位置",
-    };
-    const sDesc = strictMap[c.strict_fractal || "high"] || strictMap.high;
-    const trigDesc = c.fractal_trigger === "high_low" ? "盘中高低点穿透即触发" : "K线收盘确认突破后触发";
-    const mouthDesc = c.require_mouth_open ? "、且要求鳄鱼三线同向开口" : "";
+    const trigDesc = c.fractal_trigger === "high_low" ? "盘中高低点穿透即算" : "K线收盘价有效突破";
+    const mouthDesc = c.require_mouth_open ? "且鳄鱼唇/齿/颚三线同向张口" : "";
     const mvl = Number(c.min_vol_level ?? 40);
-    const volDesc = mvl > 0 ? `、并搭配近 ${_sgChip((c.vol_lookback ?? 141) + "根")} 均量 ${_sgChip("放量阈值 ≥ " + mvl)}` : "";
-    return `<b>鳄鱼碎形突破</b>：先等 5 根 K 线确认高/低碎形（${sDesc}），每个有效碎形<b>只消费一次</b>避免反复假突破，在${trigDesc}${mouthDesc}${volDesc}时入场。`;
+    const volDesc = mvl > 0 ? `并满足放量 ${_sgChip("量能指数 ≥ " + mvl)}` : "";
+    const strictMap = {
+      high: "高过滤（须位于鳄鱼唇、齿、颚三线外侧）",
+      medium: "中过滤（须位于鳄鱼齿线外侧）",
+      no: "无过滤（不限鳄鱼线位置）",
+    };
+    const joinExtra = [mouthDesc, volDesc].filter(Boolean).join("、");
+    return {
+      longRules: [`<b>突破上碎形</b>：${trigDesc}最近确认的向上碎形高点${joinExtra ? `，${joinExtra}` : ""}（每个碎形仅触发 1 次）`],
+      shortRules: [`<b>跌破下碎形</b>：${trigDesc}最近确认的向下碎形低点${joinExtra ? `，${joinExtra}` : ""}（每个碎形仅触发 1 次）`],
+      techNote: `鳄鱼三线 SMMA(13/8/5)，5 根 K 线无重绘确认碎形（${strictMap[c.strict_fractal || "high"] || strictMap.high}），量能指数对比近 ${c.vol_lookback ?? 141} 根均量计算。`,
+    };
   }
-  return `条件：${escHtml(ct)}`;
+  return {
+    longRules: [`满足条件 ${escHtml(ct)} 多头信号`],
+    shortRules: [`满足条件 ${escHtml(ct)} 空头信号`],
+    techNote: "",
+  };
+}
+
+function _buildSizingCalcHtml(opts) {
+  const eq = Number(opts.equity || 1000);
+  const isExample = !opts.isLive;
+  const eqTag = isExample ? `示例本金 ${fmtNum(eq, 0)} U` : `本仓权益 ${fmtNum(eq, 1)} U`;
+  const marginModeLbl = opts.marginMode === "isolated" ? "逐仓" : "全仓";
+  const lev = Math.max(1, Number(opts.lev || 3));
+  const maxLev = Math.max(0.1, Number(opts.maxLev || 1.5));
+  const maxNotional = eq * maxLev;
+  const coin = String(opts.coin || "").toUpperCase();
+  const markPx = Number(opts.markPx || 0);
+  const ctVal = _sgContractFaceValue(coin);
+
+  const qtySuffix = (notionalVal) => {
+    if (!(markPx > 0) || !coin) return "";
+    const rawContracts = notionalVal / (markPx * ctVal);
+    const coinEq = rawContracts * ctVal;
+    const effLev = eq > 0 ? notionalVal / eq : 0;
+    const qtyStr = rawContracts >= 10 ? fmtNum(rawContracts, 1) : fmtNum(rawContracts, 2);
+    const coinStr = coinEq >= 1 ? Number(coinEq.toFixed(3)) : Number(coinEq.toFixed(4));
+    return `<div class="sg-calc-sub tabular">折合合约：${fmtNum(notionalVal, 1)} ÷ (现价 ${_sgFmtPx(markPx)} × 面值 ${ctVal}) ≈ <b>${qtyStr} 张</b>（${coinStr} ${escHtml(coin)}，实效杠杆 <b>${effLev.toFixed(2)}x</b>）</div>`;
+  };
+
+  if (opts.mode === "grid") {
+    const lv = Math.max(1, Number(opts.levels || 5));
+    const perGrid = maxNotional / lv;
+    return `
+      <div class="sg-sizing-calc">
+        <div class="sg-calc-meta tabular">试算基准：${eqTag} · 最高名义杠杆 ${_sgChip(maxLev + "x")} · 网格 ${_sgChip(lv + "层")}</div>
+        <div class="sg-calc-steps tabular">
+          <div class="sg-calc-step"><span class="sg-calc-num">①</span><div><b>全网打满名义上限</b>：${fmtNum(eq, 1)} U × ${maxLev}x = <b>${fmtNum(maxNotional, 1)} U</b></div></div>
+          <div class="sg-calc-step"><span class="sg-calc-num">②</span><div><b>每格预估下单额</b>：${fmtNum(maxNotional, 1)} U ÷ ${lv} 格 = <b>${fmtNum(perGrid, 1)} U / 格</b>${qtySuffix(perGrid)}</div></div>
+        </div>
+      </div>`;
+  }
+
+  if (opts.mode === "margin_pct") {
+    const mf = Number(opts.marginFraction || 0.3);
+    const mfPct = mf * 100;
+    const marginUsed = eq * mf;
+    const rawNotional = marginUsed * lev;
+    const capped = rawNotional > maxNotional + 1e-6;
+    const actualNotional = Math.min(rawNotional, maxNotional);
+    const capNote = capped
+      ? ` <span style="color:var(--warn);">（超上限 ${fmtNum(maxNotional, 1)} U → 截断为 <b>${fmtNum(actualNotional, 1)} U</b>）</span>`
+      : `（未超上限 ${fmtNum(maxNotional, 1)} U）`;
+    let slLossRow = "";
+    if (opts.slMode === "price_pct" && Number(opts.slValue) > 0) {
+      const slPct = Number(opts.slValue);
+      const estLoss = actualNotional * (slPct / 100);
+      const eqLossPct = eq > 0 ? (estLoss / eq * 100) : 0;
+      slLossRow = `<div class="sg-calc-step"><span class="sg-calc-num">③</span><div><b>若触及 -${slPct}% 止损预计亏损</b>：${fmtNum(actualNotional, 1)} U × ${slPct}% = <b>${fmtNum(estLoss, 1)} U</b>（占本仓 ${eqLossPct.toFixed(1)}%）</div></div>`;
+    } else if (opts.slMode === "roi_pct" && Number(opts.slValue) > 0) {
+      const roiPct = Number(opts.slValue);
+      const estLoss = marginUsed * (roiPct / 100);
+      slLossRow = `<div class="sg-calc-step"><span class="sg-calc-num">③</span><div><b>若触及 -${roiPct}% ROI 止损预计亏损</b>：保证金 ${fmtNum(marginUsed, 1)} U × ${roiPct}% = <b>${fmtNum(estLoss, 1)} U</b></div></div>`;
+    }
+    return `
+      <div class="sg-sizing-calc">
+        <div class="sg-calc-meta tabular">试算基准：${eqTag} · ${marginModeLbl} ${_sgChip(lev + "x")} · 保证金占比 ${_sgChip(mfPct.toFixed(0) + "%")} · 名义上限 ${_sgChip(maxLev + "x (" + fmtNum(maxNotional, 0) + " U)")}</div>
+        <div class="sg-calc-steps tabular">
+          <div class="sg-calc-step"><span class="sg-calc-num">①</span><div><b>每次投入保证金</b>：${fmtNum(eq, 1)} U × ${mfPct.toFixed(0)}% = <b>${fmtNum(marginUsed, 1)} U</b></div></div>
+          <div class="sg-calc-step"><span class="sg-calc-num">②</span><div><b>预估名义开仓额</b>：${fmtNum(marginUsed, 1)} U × ${lev}x = <b>${fmtNum(rawNotional, 1)} U</b>${capNote}${qtySuffix(actualNotional)}</div></div>
+          ${slLossRow}
+        </div>
+      </div>`;
+  }
+
+  // Default: risk_pct mode
+  const riskFrac = Number(opts.riskPerTrade || 0.02);
+  const riskPct = riskFrac * 100;
+  const riskUsdt = eq * riskFrac;
+  let slPctDec = 0.02;
+  let step2Html = "";
+  if (opts.slMode === "price_pct" && Number(opts.slValue) > 0) {
+    slPctDec = Number(opts.slValue) / 100;
+    step2Html = `固定价差止损 = <b>${Number(opts.slValue)}%</b>`;
+  } else if (opts.slMode === "roi_pct" && Number(opts.slValue) > 0) {
+    slPctDec = (Number(opts.slValue) / 100) / lev;
+    step2Html = `ROI ${Number(opts.slValue)}% ÷ ${lev}x = <b>${(slPctDec * 100).toFixed(2)}%</b> 价差幅度`;
+  } else {
+    const multAtr = Number(opts.slValue || 2.0);
+    const atrVal = Number(opts.atrVal || 0);
+    if (atrVal > 0 && markPx > 0) {
+      const dist = multAtr * Math.max(atrVal, markPx * 0.002);
+      slPctDec = dist / markPx;
+      step2Html = `${multAtr} × ATR(${_sgFmtPx(atrVal)}) ÷ 现价 ${_sgFmtPx(markPx)} = <b>${(slPctDec * 100).toFixed(2)}%</b>（止损距离约 ${_sgFmtPx(dist)} U）`;
+    } else {
+      slPctDec = 0.02;
+      step2Html = `按开仓时 <b>${multAtr}×ATR ÷ 现价</b> 动态决定（示例按 2.00% 止损幅度测算）`;
+    }
+  }
+  const rawNotional = riskUsdt / Math.max(slPctDec, 0.001);
+  const capped = rawNotional > maxNotional + 1e-6;
+  const actualNotional = Math.min(rawNotional, maxNotional);
+  const capNote = capped
+    ? ` <span style="color:var(--warn);">（超上限 ${fmtNum(maxNotional, 0)} U → 按上限截断为 <b>${fmtNum(actualNotional, 1)} U</b>）</span>`
+    : `（未超上限 ${fmtNum(maxNotional, 0)} U）`;
+  const estMargin = actualNotional / lev;
+  const step2Note = markPx > 0 && opts.atrVal > 0 ? "" : `<div class="sg-calc-sub">实际开仓时，系统会用收线瞬间的最新 ATR 自动计算。</div>`;
+
+  return `
+    <div class="sg-sizing-calc">
+      <div class="sg-calc-meta tabular">试算基准：${eqTag} · ${marginModeLbl} ${_sgChip(lev + "x")} · 单笔风险 ${_sgChip(riskPct.toFixed(1) + "%")} · 名义上限 ${_sgChip(maxLev + "x (" + fmtNum(maxNotional, 0) + " U)")}</div>
+      <div class="sg-calc-steps tabular">
+        <div class="sg-calc-step"><span class="sg-calc-num">①</span><div><b>单笔最多亏</b>：${fmtNum(eq, 1)} U × ${riskPct.toFixed(1)}% = <b>${fmtNum(riskUsdt, 2)} U</b></div></div>
+        <div class="sg-calc-step"><span class="sg-calc-num">②</span><div><b>当前止损幅度</b>：${step2Html}${step2Note}</div></div>
+        <div class="sg-calc-step"><span class="sg-calc-num">③</span><div><b>预估名义开仓额</b>：${fmtNum(riskUsdt, 2)} U ÷ ${(slPctDec * 100).toFixed(2)}% = <b>${fmtNum(rawNotional, 1)} U</b>${capNote}${qtySuffix(actualNotional)}</div></div>
+        <div class="sg-calc-step"><span class="sg-calc-num">④</span><div><b>预估占用保证金</b>：${fmtNum(actualNotional, 1)} U ÷ ${lev}x ≈ <b>${fmtNum(estMargin, 1)} U</b></div></div>
+      </div>
+    </div>`;
 }
 
 function buildStrategyGuideData(strategyId, podCtx = null) {
@@ -1019,11 +1215,37 @@ function buildStrategyGuideData(strategyId, podCtx = null) {
     (cfgPod && cfgPod.params) || {}
   );
   const tf = (cfgPod && cfgPod.timeframe) || (ovPod && ovPod.timeframe) || (spec && spec.default_timeframe) || "4H";
-  const lev = (cfgPod && cfgPod.leverage) || (ovPod && ovPod.leverage) || null;
+  const coin = (ovPod && ovPod.coin) || (cfgPod && Array.isArray(cfgPod.coins) && cfgPod.coins[0]) || "";
+  const lev = Number((cfgPod && cfgPod.leverage) || (ovPod && ovPod.leverage) || 3);
+  const marginMode = (cfgPod && cfgPod.margin_mode) || (ovPod && ovPod.margin_mode) || "cross";
+  const equity = Number((ovPod && ovPod.equity_usdt) || (cfgPod && cfgPod.initial_capital_usdt) || 1000);
+  const markPx = Number((ovPod && ovPod.mark_price) || 0);
+  const latestEv = (ovPod && ovPod.latest_eval) || null;
+  const atrVal = Number((latestEv && latestEv.atr) || 0);
   const dllPct = cfgPod && cfgPod.daily_loss_limit_pct !== undefined
-    ? cfgPod.daily_loss_limit_pct
+    ? Number(cfgPod.daily_loss_limit_pct)
     : null;
   const userNote = spec && spec.description ? String(spec.description).trim() : "";
+
+  const formatDllExit = () => {
+    if (dllPct === null) return null;
+    if (dllPct <= 1e-9) return `<b>日亏损熔断</b>：已关闭（不限制本仓单日亏损）。`;
+    return `<b>日亏损熔断</b>：本仓单日亏损达到 ${_sgChip((dllPct * 100).toFixed(1).replace(/\.0$/, "") + "%")} 自动平仓并暂停当日开新单。`;
+  };
+  const liveAtrSuffix = (mult) => {
+    if (!(atrVal > 0 && markPx > 0)) return "";
+    const dist = Number(mult) * Math.max(atrVal, markPx * 0.002);
+    const pct = (dist / markPx) * 100;
+    return ` <span class="muted tabular">（当前波动约 ±${_sgFmtPx(dist)} U，占现价 ${pct.toFixed(2)}%）</span>`;
+  };
+  const liveCard = latestEv
+    ? {
+        ts: latestEv.ts_bj || "",
+        close: latestEv.close !== undefined ? _sgFmtPx(latestEv.close) : "-",
+        action: latestEv.action_cn || latestEv.action || "收线观望",
+        detail: latestEv.detail || latestEv.summary || "",
+      }
+    : null;
 
   if (strategyId === "perp_atr_trend") {
     const dc = params.donchian_period ?? 25;
@@ -1031,24 +1253,42 @@ function buildStrategyGuideData(strategyId, podCtx = null) {
     const emaP = params.regime_ema_period ?? 100;
     const sl = params.stop_atr_mult ?? 2.5;
     const tr = params.trail_atr_mult ?? 3.0;
-    const risk = Number(params.risk_per_trade ?? 0.012) * 100;
+    const risk = Number(params.risk_per_trade ?? 0.012);
     const maxLev = params.max_leverage ?? 1.5;
     return {
       title: "Strategy A — ATR 趋势突破",
       badge: `${tf} · 趋势跟踪`,
       overview: "经典的「海龟突破 + 震荡过滤」趋势策略。专抓大涨大跌的单边行情，横盘期尽量空仓观望。",
       userNote,
-      entries: [
-        `<b>创新高/新低突破</b>：收盘价突破过去 ${_sgChip(dc + "根")} K线高点做多，跌破低点做空。`,
-        `<b>顺大势过滤</b>：必须在 ${_sgChip("EMA(" + emaP + ")")} 上方才做多、下方才做空，避免逆势接飞刀。`,
-        `<b>防震荡过滤</b>：市场效率比需达到 ${_sgChip("ER ≥ " + er)} 才开仓，过滤掉上下扫盘的垃圾行情。`,
-      ],
+      liveCard,
+      entryGuide: {
+        cadenceText: `仅在每根 ${_sgChip(tf)} K线收盘瞬间判定；空仓且不在冷却期时才会开新单。`,
+        combineNote: "需同时满足以下 3 个条件才会触发开仓：",
+        direction: "both",
+        longRules: [
+          `<b>突破新高</b>：收盘价高于过去 ${_sgChip(dc + "根")} K线最高价`,
+          `<b>顺大势过滤</b>：收盘价在 ${_sgChip("EMA(" + emaP + ")")} 上方`,
+          `<b>趋势效率过滤</b>：效率比 ${_sgChip("ER ≥ " + er)}`,
+        ],
+        shortRules: [
+          `<b>跌破新低</b>：收盘价低于过去 ${_sgChip(dc + "根")} K线最低价`,
+          `<b>顺大势过滤</b>：收盘价在 ${_sgChip("EMA(" + emaP + ")")} 下方`,
+          `<b>趋势效率过滤</b>：效率比 ${_sgChip("ER ≥ " + er)}`,
+        ],
+        techNotes: [`趋势突破参数：Donchian(${dc})、EMA(${emaP})、ER ≥ ${er}。`],
+      },
       exits: [
-        `<b>初始保护止损</b>：开仓即按反方向 ${_sgChip(sl + "倍 ATR")} 设硬止损，控制单笔最大亏损。`,
-        `<b>吊灯移动止盈</b>：不设固定止盈上限，价格顺方向走时，止损线贴着最高/最低价 ${_sgChip(tr + "倍 ATR")} 向上/下移动，直到趋势结束才平仓。`,
-        dllPct !== null ? `<b>日亏损熔断</b>：本仓单日亏损达到 ${_sgChip((dllPct * 100).toFixed(0) + "%")} 自动平仓并暂停当日交易。` : null,
+        `<b>初始保护止损</b>：开仓即按反方向 ${_sgChip(sl + "倍 ATR")} 设硬止损${liveAtrSuffix(sl)}。`,
+        `<b>吊灯移动止盈</b>：不设固定止盈上限，价格顺方向走时，止损线贴着极值 ${_sgChip(tr + "倍 ATR")} 移动追踪${liveAtrSuffix(tr)}。`,
+        formatDllExit(),
       ].filter(Boolean),
-      sizing: `按止损距离反推下单量：若被打止损，最多亏本仓本金的 ${_sgChip(risk.toFixed(1) + "%")}；同时开仓名义价值不超过本金的 ${_sgChip(maxLev + "倍")}。`,
+      sizingIntro: `按止损距离反推下单量：若被打止损，最多亏掉本仓本金的 ${_sgChip((risk * 100).toFixed(1) + "%")}；实际开仓名义价值最高不超过本金的 ${_sgChip(maxLev + "x")}。`,
+      sizingHtml: _buildSizingCalcHtml({
+        mode: "risk_pct",
+        isLive: Boolean(ovPod || cfgPod),
+        equity, coin, markPx, lev, marginMode, maxLev, atrVal,
+        riskPerTrade: risk, slMode: "atr", slValue: sl,
+      }),
       tips: "趋势策略胜率通常在 30%~40% 左右，靠「小亏大赚」取胜。横盘期可能连续出现 2~4 次小止损，属于正常磨损，建议耐心拿住突破单。",
     };
   }
@@ -1056,7 +1296,7 @@ function buildStrategyGuideData(strategyId, podCtx = null) {
   if (strategyId === "perp_candle_flip") {
     const tp = Number(params.tp_roi_pct ?? 0.10) * 100;
     const sl = Number(params.sl_roi_pct ?? 0.15) * 100;
-    const mf = Number(params.margin_fraction ?? 0.35) * 100;
+    const mf = Number(params.margin_fraction ?? 0.35);
     const emaP = Number(params.ema_period ?? 200);
     const bodyAtr = params.min_body_atr ?? 0.5;
     const engulf = params.require_engulfing !== false;
@@ -1065,17 +1305,34 @@ function buildStrategyGuideData(strategyId, podCtx = null) {
       badge: `${tf} · 短线反转`,
       overview: "抓短线「连跌/连涨后突然出现大实体反向 K线」的爆发起点，快进快出。",
       userNote,
-      entries: [
-        emaP > 0 ? `<b>顺大均线方向</b>：只在 ${_sgChip("EMA(" + emaP + ")")} 上方做多、下方做空。` : `<b>无均线限制</b>：多空双向捕捉翻转信号。`,
-        `<b>首根强势翻转</b>：连续 ${_sgChip((params.min_streak ?? 1) + "根")} 反向 K线后，出现实体大于 ${_sgChip(bodyAtr + "倍 ATR")} 的反向大 K线${engulf ? "且吞没前一根实体" : ""}时立即入场。`,
-      ],
+      liveCard,
+      entryGuide: {
+        cadenceText: `仅在每根 ${_sgChip(tf)} K线收盘瞬间判定。`,
+        combineNote: "多空双向触发条件：",
+        direction: "both",
+        longRules: [
+          emaP > 0 ? `收盘价位于 ${_sgChip("EMA(" + emaP + ")")} 上方` : `不限均线位置`,
+          `连续 ${_sgChip((params.min_streak ?? 1) + "根")} 阴线后出现实体 > ${_sgChip(bodyAtr + "×ATR")} 的大阳线${engulf ? "（吞没前根）" : ""}`,
+        ],
+        shortRules: [
+          emaP > 0 ? `收盘价位于 ${_sgChip("EMA(" + emaP + ")")} 下方` : `不限均线位置`,
+          `连续 ${_sgChip((params.min_streak ?? 1) + "根")} 阳线后出现实体 > ${_sgChip(bodyAtr + "×ATR")} 的大阴线${engulf ? "（吞没前根）" : ""}`,
+        ],
+        techNotes: [],
+      },
       exits: [
         `<b>固定 ROI 止盈</b>：保证金盈利达到 ${_sgChip("+" + tp.toFixed(0) + "%")} 立即全部止盈落袋。`,
         `<b>固定 ROI 止损</b>：保证金亏损达到 ${_sgChip("-" + sl.toFixed(0) + "%")} 立即砍仓离场。`,
-        dllPct !== null ? `<b>日亏损熔断</b>：本仓单日亏损达到 ${_sgChip((dllPct * 100).toFixed(0) + "%")} 自动熔断停机。` : null,
+        formatDllExit(),
       ].filter(Boolean),
-      sizing: `每次开仓固定动用本仓权益的 ${_sgChip(mf.toFixed(0) + "%")} 作为保证金${lev ? `（当前逐仓 ${_sgChip(lev + "x")}）` : ""}。`,
-      tips: "短线高频翻转策略对交易手续费比较敏感，建议只跑流动性好的主流币，并配合日亏损熔断防止极端插针连续止损。",
+      sizingIntro: `每次开仓固定动用本仓权益的 ${_sgChip((mf * 100).toFixed(0) + "%")} 作为保证金。`,
+      sizingHtml: _buildSizingCalcHtml({
+        mode: "margin_pct",
+        isLive: Boolean(ovPod || cfgPod),
+        equity, coin, markPx, lev, marginMode, maxLev: lev,
+        marginFraction: mf, slMode: "roi_pct", slValue: sl,
+      }),
+      tips: "短线高频翻转策略对交易手续费比较敏感，建议只跑流动性好的主流币，并注意控制仓位倍数。",
     };
   }
 
@@ -1088,9 +1345,6 @@ function buildStrategyGuideData(strategyId, podCtx = null) {
       : `按波动率动态算格距（${_sgChip((params.atr_mult ?? d.atr_mult ?? 1.2) + "倍 ATR")}，限制在 ${_sgChip(((params.step_min_pct ?? d.step_min_pct ?? 0.012) * 100).toFixed(1) + "% ~ " + ((params.step_max_pct ?? d.step_max_pct ?? 0.035) * 100).toFixed(1) + "%")} 之间）`;
     const dirMode = d.direction_mode || "ema_auto";
     const emaP = params.ema_period ?? d.ema_period ?? 200;
-    const dirDesc = dirMode === "long_only"
-      ? "固定仅做多网格（低买高卖）"
-      : (dirMode === "short_only" ? "固定仅做空网格（高卖低买）" : `顺 ${_sgChip("EMA(" + emaP + ")")} 自动决定做多网或做空网`);
     const erP = params.er_pause_threshold ?? d.er_pause_threshold ?? 0.35;
     const maxLev = params.max_leverage ?? d.max_leverage ?? 1.5;
     const stopExtra = params.stop_extra_levels ?? d.stop_extra_levels ?? 1.5;
@@ -1099,42 +1353,68 @@ function buildStrategyGuideData(strategyId, podCtx = null) {
       badge: `${tf} · 震荡网格`,
       overview: `在震荡区间里分 ${_sgChip(lv + "层")} 自动低吸高抛赚取差价，且全程使用 Post-Only Maker 挂单吃低手续费。`,
       userNote,
-      entries: [
-        `<b>方向机制</b>：${dirDesc}。`,
-        `<b>网格密度</b>：共铺设 ${_sgChip(lv + "层")} 等比网格，${stepDesc}。`,
-        erP < 0.999 ? `<b>单边行情暂停保护</b>：当趋势过强（${_sgChip("ER ≥ " + erP)}）时自动暂停补单，防止单边暴跌/暴涨越套越深。` : `<b>未启用 ER 暂停</b>：全天候按网格间距挂单。`,
-      ],
+      liveCard,
+      entryGuide: {
+        cadenceText: `每根 ${_sgChip(tf)} 收线评估一次方向与暂停状态，网格档位由交易所限价挂单自动成交。`,
+        combineNote: dirMode === "long_only"
+          ? "仅做多网格（低吸高抛）："
+          : (dirMode === "short_only" ? "仅做空网格（高抛低吸）：" : `顺 ${_sgChip("EMA(" + emaP + ")")} 自动切换多/空网格方向：`),
+        direction: dirMode === "long_only" ? "long_only" : (dirMode === "short_only" ? "short_only" : "both"),
+        longRules: [
+          dirMode === "ema_auto" ? `收盘价高于 ${_sgChip("EMA(" + emaP + ")")} 时开启做多网` : `在现价下方分 ${_sgChip(lv + "层")} 梯度挂买单（${stepDesc}）`,
+          erP < 0.999 ? `要求效率比 ${_sgChip("ER < " + erP)}（单边暴走时暂停补网）` : `全天候按格距挂单`,
+        ],
+        shortRules: [
+          dirMode === "ema_auto" ? `收盘价低于 ${_sgChip("EMA(" + emaP + ")")} 时开启做空网` : `在现价上方分 ${_sgChip(lv + "层")} 梯度挂卖单（${stepDesc}）`,
+          erP < 0.999 ? `要求效率比 ${_sgChip("ER < " + erP)}（单边暴走时暂停补网）` : `全天候按格距挂单`,
+        ],
+        techNotes: [],
+      },
       exits: [
         `<b>每格自动止盈</b>：任意一层挂单成交后，自动在相邻下一格挂出反向止盈单，每来回波动一格收割一次利润。`,
         `<b>破位止损</b>：价格跌破/冲破最后一层网格再外延 ${_sgChip(stopExtra + "格")} 时触发全网止损并重置。`,
-        dllPct !== null ? `<b>日亏损熔断</b>：单日亏损达到 ${_sgChip((dllPct * 100).toFixed(0) + "%")} 自动平仓停网。` : null,
+        formatDllExit(),
       ].filter(Boolean),
-      sizing: `把总资金均分到 ${_sgChip(lv + "层")} 网格中，全部格位打满时名义杠杆最高不超过 ${_sgChip(maxLev + "倍")}。`,
-      tips: "网格策略最怕遇到「无回调的极端单边行情」。建议保持较宽的 ATR 格距和适中的杠杆上限（1.0~1.5x），给网格留足抗插针空间。",
+      sizingIntro: `将本仓全部名义资金上限均分到 ${_sgChip(lv + "层")} 网格中，打满全部格位时最高名义杠杆不超过 ${_sgChip(maxLev + "x")}。`,
+      sizingHtml: _buildSizingCalcHtml({
+        mode: "grid",
+        isLive: Boolean(ovPod || cfgPod),
+        equity, coin, markPx, lev, marginMode, maxLev, levels: lv,
+      }),
+      tips: "网格策略最怕遇到「无回调的极端单边行情」。建议保持较宽的 ATR 格距和适中的杠杆上限，给网格留足抗插针空间。",
     };
   }
 
-  // Custom TPSL (including Neural Momentum V2d/V2c and user-created block strategies)
+  // Custom TPSL (including Neural Momentum, Fractal Alligator, TrendDip RSI, etc.)
   if (spec && spec.engine_type === "custom_tpsl") {
     const d = spec.definition || {};
+    const dir = String(d.direction || "both");
     const dirMap = { both: "多空双向（上涨能做多、下跌能做空）", long_only: "仅做多（只买涨）", short_only: "仅做空（只买跌）" };
     const conds = Array.isArray(d.conditions) ? d.conditions : [];
-    const entries = conds.length
-      ? conds.map(_translateCustomCondition)
-      : ["按当前预设技术条件信号触发开仓。"];
-    if (conds.length > 1) {
-      entries.unshift(`需<b>同时满足以下 ${conds.length} 个条件</b>才会开仓（方向：${dirMap[d.direction] || "多空双向"}）：`);
-    } else {
-      entries.unshift(`交易方向为<b>${dirMap[d.direction] || "多空双向"}</b>：`);
-    }
+    const built = conds.map((c) => _buildConditionLongShortRules(c, tf));
+    const longRules = [];
+    const shortRules = [];
+    const techNotes = [];
+    built.forEach((b) => {
+      longRules.push(...b.longRules);
+      shortRules.push(...b.shortRules);
+      if (b.techNote) techNotes.push(b.techNote);
+    });
+    const onlyPullback = conds.length === 1 && conds[0].type === "neural_momentum" && conds[0].entry_mode === "pullback_resume";
+    const combineNote = conds.length > 1
+      ? `需同时满足以下 ${conds.length} 个条件才会触发（方向：${dirMap[dir] || "多空双向"}）：`
+      : (onlyPullback
+          ? `同方向内满足以下任一情况即可触发（方向：${dirMap[dir] || "多空双向"}）：`
+          : `满足以下门槛即触发（方向：${dirMap[dir] || "多空双向"}）：`);
 
     const exits = [];
-    if (d.sl_mode === "atr") exits.push(`<b>初始止损</b>：开仓后向反方向波动 ${_sgChip(d.sl_value + "倍 ATR")} 立即止损保护。`);
+    if (d.sl_mode === "atr") exits.push(`<b>初始止损</b>：开仓后向反方向波动 ${_sgChip(d.sl_value + "倍 ATR")} 立即止损保护${liveAtrSuffix(d.sl_value)}。`);
     else if (d.sl_mode === "price_pct") exits.push(`<b>初始止损</b>：价格反向波动 ${_sgChip(d.sl_value + "%")} 立即止损。`);
     else exits.push(`<b>初始止损</b>：保证金亏损达到 ${_sgChip(d.sl_value + "%")} 立即止损。`);
 
     if (d.tp_mode === "atr_trail") {
-      exits.push(`<b>吊灯移动止盈</b>：不设死上限，让盈利尽量奔跑；止损线贴着持仓期间最有利价格 ${_sgChip((d.trail_atr_mult ?? 2.5) + "倍 ATR")} 跟随移动，回吐超过该距离就止盈离场。`);
+      const tMult = d.trail_atr_mult ?? 2.5;
+      exits.push(`<b>吊灯移动止盈</b>：不设死上限，让盈利尽量奔跑；止损线贴着持仓期间最有利价格 ${_sgChip(tMult + "倍 ATR")} 跟随移动，回吐超过该距离就止盈离场${liveAtrSuffix(tMult)}。`);
     } else if (d.tp_mode === "bb_mid") {
       exits.push(`<b>布林中轨止盈</b>：价格回归到布林带中轨附近时全部平仓落袋。`);
     } else {
@@ -1143,37 +1423,63 @@ function buildStrategyGuideData(strategyId, podCtx = null) {
       const tierTxt = tiers.map((t, i) => `第${i + 1}档达到 ${_sgChip(t.target + unit)} 平掉 ${_sgChip(t.close_pct + "%")}`).join("；");
       exits.push(`<b>分批止盈</b>：${tierTxt || "按目标分批止盈"}。`);
       if (d.breakeven_after_tp1 && tiers.length > 1) exits.push(`<b>保本保护</b>：第 1 档止盈落袋后，剩余仓位止损自动移至开仓保本价。`);
-      if (d.trail_after_tp1) exits.push(`<b>余仓跟踪</b>：第 1 档止盈后剩余仓位开启 ${_sgChip((d.trail_atr_mult ?? 2.5) + "倍 ATR")} 移动止盈。`);
+      if (d.trail_after_tp1) {
+        const tMult = d.trail_atr_mult ?? 2.5;
+        exits.push(`<b>余仓跟踪</b>：第 1 档止盈后剩余仓位开启 ${_sgChip(tMult + "倍 ATR")} 移动止盈${liveAtrSuffix(tMult)}。`);
+      }
     }
     if (d.exit_on_regime_flip) exits.push(`<b>大周期反转平仓</b>：一旦高周期宏观趋势方向反转，不等打到止损直接先平仓避险。`);
     if (d.reverse_on_signal) exits.push(`<b>反向信号平仓</b>：出现相反开仓信号时直接平掉当前方向持仓。`);
     if (Number(d.max_hold_bars) > 0) exits.push(`<b>时间止损</b>：持仓超过 ${_sgChip(d.max_hold_bars + "根")} K线自动平仓。`);
-    if (dllPct !== null) exits.push(`<b>日亏损熔断</b>：本仓单日亏损达 ${_sgChip((dllPct * 100).toFixed(0) + "%")} 自动平仓并暂停当日开新单。`);
+    const dllRow = formatDllExit();
+    if (dllRow) exits.push(dllRow);
 
-    const maxLev = params.max_leverage ?? d.max_leverage ?? 1.5;
-    const sizing = d.sizing_mode === "margin_pct"
-      ? `每次开仓固定动用本仓权益的 ${_sgChip((Number(d.margin_fraction ?? 0.3) * 100).toFixed(0) + "%")} 作为保证金（名义杠杆上限 ${_sgChip(maxLev + "倍")}）。`
-      : `按止损距离自动算仓位：每笔交易若被打止损，最多亏掉本仓本金的 ${_sgChip((Number(d.risk_per_trade ?? 0.012) * 100).toFixed(1) + "%")}；同时实际开仓名义价值最高不超过本金的 ${_sgChip(maxLev + "倍")}（即便逐仓杠杆设得更高，也受此上限保护）。`;
+    const maxLev = Number(params.max_leverage ?? d.max_leverage ?? 1.5);
+    const isMarginMode = d.sizing_mode === "margin_pct";
+    const mf = Number(d.margin_fraction ?? 0.3);
+    const risk = Number(d.risk_per_trade ?? 0.012);
+    const sizingIntro = isMarginMode
+      ? `每次开仓固定动用本仓权益的 ${_sgChip((mf * 100).toFixed(0) + "%")} 作为保证金（受名义上限 ${_sgChip(maxLev + "x")} 约束）。`
+      : `按止损距离反推下单量：若被打止损，最多亏掉本仓本金的 ${_sgChip((risk * 100).toFixed(1) + "%")}；同时实际开仓名义价值最高不超过本金的 ${_sgChip(maxLev + "x")}（并非每单固定开满 ${maxLev} 倍）。`;
+    const sizingHtml = _buildSizingCalcHtml({
+      mode: isMarginMode ? "margin_pct" : "risk_pct",
+      isLive: Boolean(ovPod || cfgPod),
+      equity, coin, markPx, lev, marginMode, maxLev, atrVal,
+      riskPerTrade: risk,
+      marginFraction: mf,
+      slMode: d.sl_mode || "atr",
+      slValue: Number(d.sl_value || 2.0),
+    });
 
     const isNeural = conds.some((c) => c.type === "neural_momentum");
     const isFractal = conds.some((c) => c.type === "fractal_alligator");
     const isReversion = conds.some((c) => c.type === "rsi" || (c.type === "bollinger" && c.mode !== "breakout"));
+    const dllClosed = dllPct !== null && dllPct <= 1e-9;
     const tips = isFractal
-      ? "这是基于「比尔·威廉姆斯鳄鱼线 + 高过滤碎形」的波段突破策略：牛熊双向捕捉趋势启动，每个碎形只突破进场一次、并用放量阈值过滤横盘毛刺；正常胜率在 35%~45%，靠 3.5~4×ATR 移动止盈吃住大波段，建议配合 5% 日亏损熔断。"
+      ? `这是基于「鳄鱼线 + 高过滤碎形」的波段突破策略：牛熊双向捕捉趋势启动，每个碎形只突破进场一次、并用放量阈值过滤横盘毛刺；正常胜率约 35%~45%，靠移动止盈吃住大波段${dllClosed ? "" : "，可按需配置日亏损熔断"}。`
       : (isNeural
-        ? "这是顺大势的波段趋势策略：正常胜率在 30%~45%，靠吃住大单边波段盈利。建议搭配 5% 日亏损熔断（0.05），遇到几笔小止损不要轻易手动关停。"
+        ? `这是顺大势的波段趋势策略：正常胜率在 30%~45%，靠「小亏大赚」拿住单边波段盈利，遇到几笔小止损属于正常磨损，不要因为连亏一两单轻易手动关停。`
         : (isReversion
-            ? "这是偏抄底摸顶的回归型策略：震荡市胜率高，但遇到单边暴走容易连续扛单/止损，务必保留硬止损并控制名义杠杆上限。"
-            : "实盘前建议先在策略工坊用「试跑历史回测」分别测试牛市（2024）和熊市（2026），确认两个周期都能扛住回撤后再开启实盘/模拟盘。"));
+            ? "这是顺大势的震荡回调回归策略：胜率通常较高（65%~85%），但单笔止损偏宽，遇极端单边逆势可能会扛单，务必保留硬止损并控制杠杆上限。"
+            : "实盘前建议先在策略工坊用「试跑历史回测」分别测试不同行情阶段，确认回撤可承受后再上线运行。"));
 
     return {
       title: spec.name.replace(/^\[[^\]]+\]\s*/, ""),
       badge: `${tf} · 自定义策略`,
       overview: userNote || "你在策略工坊自定义的规则化交易策略，回测与实盘使用同一套执行引擎。",
       userNote: "",
-      entries,
+      liveCard,
+      entryGuide: {
+        cadenceText: `仅在每根 ${_sgChip(tf)} K线收盘瞬间判定；空仓且不在冷却期时才开新单。`,
+        combineNote,
+        direction: dir,
+        longRules: longRules.length ? longRules : ["按预设规则触发多头信号"],
+        shortRules: shortRules.length ? shortRules : ["按预设规则触发空头信号"],
+        techNotes,
+      },
       exits,
-      sizing,
+      sizingIntro,
+      sizingHtml,
       tips,
     };
   }
@@ -1183,9 +1489,18 @@ function buildStrategyGuideData(strategyId, podCtx = null) {
     badge: tf,
     overview: userNote || (spec && spec.summary) || "量化交易策略。",
     userNote: "",
-    entries: ["按已配置策略规则触发入场。"],
+    liveCard,
+    entryGuide: {
+      cadenceText: `仅在每根 ${_sgChip(tf)} K线收盘瞬间判定。`,
+      combineNote: "按已配置策略规则触发入场。",
+      direction: "both",
+      longRules: ["满足多头条件开多"],
+      shortRules: ["满足空头条件开空"],
+      techNotes: [],
+    },
     exits: ["按止损/止盈与仓位风控规则平仓。"],
-    sizing: "按仓位资金与杠杆上限控制下单数量。",
+    sizingIntro: "按仓位资金与杠杆上限控制下单数量。",
+    sizingHtml: "",
     tips: "运行前建议在多周期历史数据上做过回测验证。",
   };
 }
@@ -1199,9 +1514,41 @@ function openStrategyGuideModal(strategyId, podId = "") {
     if (cfgPod || ovPod) podCtx = { cfg: cfgPod, ov: ovPod };
   }
   const g = buildStrategyGuideData(strategyId, podCtx);
-  const podTitleSub = podCtx && (podCtx.cfg || podCtx.ov)
-    ? `当前仓位：${(podCtx.cfg || podCtx.ov).name} (${podId})`
+  const refPod = podCtx && (podCtx.ov || podCtx.cfg);
+  const podTitleSub = refPod
+    ? `当前仓位：${formatCoinProfileTitle(refPod)}`
     : "策略原理与实操建议";
+
+  const liveCardHtml = g.liveCard
+    ? `<div class="sg-live-card">
+         <div class="sg-live-head">
+           <span>📡 当前实盘最新判定${g.liveCard.ts ? ` (${escHtml(g.liveCard.ts)})` : ""} · 收盘 ${escHtml(g.liveCard.close)}</span>
+           <span class="sg-chip">${escHtml(g.liveCard.action)}</span>
+         </div>
+         ${g.liveCard.detail ? `<div class="sg-live-body tabular">${escHtml(g.liveCard.detail)}</div>` : ""}
+       </div>`
+    : "";
+
+  const eg = g.entryGuide || {};
+  const showLong = eg.direction !== "short_only";
+  const showShort = eg.direction !== "long_only";
+  const trigGridHtml = `
+    <div class="sg-trig-grid" ${(!showLong || !showShort) ? 'style="grid-template-columns:1fr;"' : ""}>
+      ${showLong ? `
+        <div class="sg-trig-card sg-trig-long">
+          <div class="sg-trig-title">🟢 何时开多</div>
+          <ul class="sg-trig-list">${(eg.longRules || []).map((r) => `<li>${r}</li>`).join("")}</ul>
+        </div>` : ""}
+      ${showShort ? `
+        <div class="sg-trig-card sg-trig-short">
+          <div class="sg-trig-title">🔴 何时开空</div>
+          <ul class="sg-trig-list">${(eg.shortRules || []).map((r) => `<li>${r}</li>`).join("")}</ul>
+        </div>` : ""}
+    </div>
+  `;
+  const techHtml = Array.isArray(eg.techNotes) && eg.techNotes.length
+    ? `<details class="sg-tech-details"><summary>查看底层指标原理与权重参数 ▾</summary><div>${eg.techNotes.map((t) => escHtml(t)).join("<br/>")}</div></details>`
+    : "";
 
   const bodyHtml = `
     <div class="strat-guide">
@@ -1209,9 +1556,13 @@ function openStrategyGuideModal(strategyId, podId = "") {
         <div class="sg-hero-text">${escHtml(g.overview)}</div>
         ${g.userNote ? `<div class="sg-note">备注：${escHtml(g.userNote)}</div>` : ""}
       </div>
+      ${liveCardHtml}
       <div class="sg-section">
         <div class="sg-section-title">1. 什么时候开仓？</div>
-        <ul class="sg-list">${g.entries.map((li) => `<li>${li}</li>`).join("")}</ul>
+        ${eg.cadenceText ? `<div class="sg-cadence">${eg.cadenceText}</div>` : ""}
+        ${eg.combineNote ? `<div class="sg-combine-note">${eg.combineNote}</div>` : ""}
+        ${trigGridHtml}
+        ${techHtml}
       </div>
       <div class="sg-section">
         <div class="sg-section-title">2. 什么时候平仓 / 怎么止损止盈？</div>
@@ -1219,7 +1570,8 @@ function openStrategyGuideModal(strategyId, podId = "") {
       </div>
       <div class="sg-section">
         <div class="sg-section-title">3. 每次下多大仓位？</div>
-        <div class="sg-para">${g.sizing}</div>
+        <div class="sg-para">${g.sizingIntro || g.sizing || ""}</div>
+        ${g.sizingHtml || ""}
       </div>
       <div class="sg-tip">
         <div class="sg-tip-title">实操建议与风险提示</div>
