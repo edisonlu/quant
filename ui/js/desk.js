@@ -410,7 +410,13 @@ const FILL_ACTION_META = {
   FLIP_TO_LONG: { label: "反手多", cls: "fill-act-flip" },
   FLIP_TO_SHORT: { label: "反手空", cls: "fill-act-flip" },
   MANUAL_CLOSE: { label: "手动平仓", cls: "fill-act-manual" },
+  FUNDING: { label: "资金费率", cls: "fill-act-funding" },
+  ADJUSTMENT: { label: "账单校准", cls: "fill-act-adjust" },
 };
+
+function _isNonTradeAction(action) {
+  return action === "FUNDING" || action === "ADJUSTMENT";
+}
 
 function _fillPriceDigits(coin) {
   if (coin === "BTC") return 1;
@@ -684,10 +690,15 @@ function renderFillsTable(data) {
     const rawSuffix = Number(sum.raw_fills || 0) > Number(sum.total_fills || 0)
       ? ` · 原始撮合 ${sum.raw_fills}`
       : "";
+    const hasAdj = Number(sum.adjust_count || 0) > 0 || Math.abs(Number(sum.adjust_pnl_usdt || 0)) > 1e-6;
+    const adjItem = hasAdj
+      ? `<div class="fill-kpi-item"><span class="muted">资金费率/校准</span><b class="tabular ${clsSigned(sum.adjust_pnl_usdt)}">${fmtNum(sum.adjust_pnl_usdt, 2, true)} U</b><span class="muted">(${sum.adjust_count || 0} 笔)</span></div>`
+      : "";
     strip.innerHTML = `
       <div class="fill-kpi-item"><span class="muted">成交笔数</span><b class="tabular">${sum.total_fills || 0}</b><span class="muted">(平仓/减仓 ${sum.closing_fills || 0}${rawSuffix})</span></div>
       <div class="fill-kpi-item"><span class="muted">已实现毛利</span><b class="tabular ${clsSigned(sum.realized_pnl_usdt)}">${fmtNum(sum.realized_pnl_usdt, 2, true)} U</b></div>
       <div class="fill-kpi-item"><span class="muted">累计手续费</span><b class="tabular neg">-${fmtNum(sum.total_fees_usdt, 4)} U</b></div>
+      ${adjItem}
       <div class="fill-kpi-item"><span class="muted">净盈亏</span><b class="tabular ${clsSigned(sum.net_pnl_usdt)}">${fmtNum(sum.net_pnl_usdt, 2, true)} U</b></div>
       <div class="fill-kpi-item"><span class="muted">胜率 / Maker占比</span><b class="tabular">${wrTxt} / ${mkTxt}</b></div>
     `;
@@ -717,30 +728,43 @@ function renderFillsTable(data) {
 
   const mobHtml = [];
   tbody.innerHTML = fills.map((f, idx) => {
+    const isNonTrade = _isNonTradeAction(f.action);
     const d = _fillPriceDigits(f.coin);
     const meta = metaMap[f.pod_id];
-    const coinTag = String(f.coin || (meta && meta.coin) || "-").toUpperCase();
-    const stratSub = formatProfileShort({
-      pod_id: f.pod_id,
-      coin: coinTag,
-      timeframe: meta ? meta.timeframe : "",
-      strategy_id: f.strategy_id || (meta ? meta.strategy_id : ""),
-      name: f.pod_name || (meta ? meta.name : ""),
-    });
+    const rawCoin = String(f.coin || (meta && meta.coin) || "").trim().toUpperCase();
+    const coinTag = rawCoin || (isNonTrade ? "账户" : "-");
+    const stratSub = isNonTrade
+      ? (f.pod_name || (f.action === "FUNDING" ? "OKX 资金费率" : "账户对账校准"))
+      : formatProfileShort({
+          pod_id: f.pod_id,
+          coin: coinTag,
+          timeframe: meta ? meta.timeframe : "",
+          strategy_id: f.strategy_id || (meta ? meta.strategy_id : ""),
+          name: f.pod_name || (meta ? meta.name : ""),
+        });
     const mergeKey = `f_${f.id || idx}_${idx}`;
-    const hasSub = Number(f.fill_count || 1) > 1 && Array.isArray(f.sub_fills) && f.sub_fills.length > 1;
-    const mergeBtn = _renderMergeToggleBtn(f, mergeKey);
+    const hasSub = !isNonTrade && Number(f.fill_count || 1) > 1 && Array.isArray(f.sub_fills) && f.sub_fills.length > 1;
+    const mergeBtn = hasSub ? _renderMergeToggleBtn(f, mergeKey) : "";
     const { main: reasonMain, formula: sizingFormula } = _splitFillReason(f.reason);
     const reasonHtml = reasonMain ? `<span class="muted" style="font-size:11.5px; margin-left:6px;">${escHtml(reasonMain)}</span>` : "";
     const formulaHtml = sizingFormula ? `<div class="fill-sizing-note tabular">${escHtml(sizingFormula)}</div>` : "";
     const pnlVal = f.net_pnl_usdt;
     const pnlStr = pnlVal !== null && pnlVal !== undefined
-      ? `<span class="${clsSigned(pnlVal)} tabular" style="font-weight:600;">${fmtNum(pnlVal, 2, true)} U</span>`
+      ? `<span class="${clsSigned(pnlVal)} tabular" style="font-weight:600;">${fmtNum(pnlVal, isNonTrade ? 4 : 2, true)} U</span>`
       : `<span class="muted">-</span>`;
-    const feeStr = `<span class="tabular">-${fmtNum(f.fee_usdt, 4)}</span> ${_renderLiqBadge(f.liquidity)}`;
-    const posChange = `<span class="tabular muted">${_fmtPosQty(f.pos_before)} →</span> <b class="tabular">${_fmtPosQty(f.pos_after)}</b>`;
+    const feeStr = isNonTrade && Math.abs(Number(f.fee_usdt || 0)) < 1e-9
+      ? `<span class="muted">-</span>`
+      : `<span class="tabular">-${fmtNum(f.fee_usdt, 4)}</span> ${_renderLiqBadge(f.liquidity)}`;
+    const posChange = isNonTrade
+      ? `<span class="muted">-</span>`
+      : `<span class="tabular muted">${_fmtPosQty(f.pos_before)} →</span> <b class="tabular">${_fmtPosQty(f.pos_after)}</b>`;
     const eqStr = f.equity_after !== null && f.equity_after !== undefined ? `${fmtNum(f.equity_after, 2)} U` : "-";
-    const qtyDetail = _formatQtyDetail(f, coinTag, d, hasSub);
+    const qtyDetail = isNonTrade
+      ? { primaryHtml: `<span class="muted">-</span>`, subHtml: "" }
+      : _formatQtyDetail(f, coinTag, d, hasSub);
+    const coinCellHtml = isNonTrade
+      ? `<span class="fill-coin-drill" style="cursor:default;"><span class="fill-coin-tag">${escHtml(coinTag)}</span><span class="fill-strat-sub">${escHtml(stratSub)}</span></span>`
+      : `<button class="fill-coin-drill" type="button" data-pod-drill="${escHtml(f.pod_id)}" title="点击查看 ${escHtml(coinTag + ' · ' + stratSub)} 详情与权益曲线"><span class="fill-coin-tag">${escHtml(coinTag)}</span><span class="fill-strat-sub">${escHtml(stratSub)}</span></button>`;
 
     mobHtml.push(`
       <div class="fill-mobile-card">
@@ -748,10 +772,7 @@ function renderFillsTable(data) {
           <div style="display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:wrap;">
             ${_renderActionBadge(f.action)}
             ${mergeBtn}
-            <button class="fill-coin-drill" type="button" data-pod-drill="${escHtml(f.pod_id)}" title="点击查看该方案详情">
-              <span class="fill-coin-tag">${escHtml(coinTag)}</span>
-              <span class="fill-strat-sub">${escHtml(stratSub)}</span>
-            </button>
+            ${coinCellHtml}
           </div>
           <span class="muted tabular" style="font-size:11.5px; flex-shrink:0;">${escHtml(f.ts_bj)}</span>
         </div>
@@ -761,8 +782,8 @@ function renderFillsTable(data) {
         </div>
         ${formulaHtml}
         <div style="display:flex; justify-content:space-between; align-items:center; font-size:11.5px;" class="muted">
-          <span>${reasonMain ? escHtml(reasonMain) + " · " : ""}持仓 ${posChange}</span>
-          <span>费 ${feeStr} · 权益 ${eqStr}</span>
+          <span>${reasonMain ? escHtml(reasonMain) + (isNonTrade ? "" : " · ") : ""}${isNonTrade ? "" : `持仓 ${posChange}`}</span>
+          <span>${isNonTrade ? `权益 ${eqStr}` : `费 ${feeStr} · 权益 ${eqStr}`}</span>
         </div>
         ${hasSub ? `<div class="fill-mobile-sub" data-merge-panel="${escHtml(mergeKey)}" style="display:none;">${_buildSubFillsListHtml(f.sub_fills, d, coinTag)}</div>` : ""}
       </div>
@@ -775,12 +796,7 @@ function renderFillsTable(data) {
     return `
       <tr>
         <td class="tabular muted" style="font-size:12px;">${escHtml(f.ts_bj)}</td>
-        <td>
-          <button class="fill-coin-drill" type="button" data-pod-drill="${escHtml(f.pod_id)}" title="点击查看 ${escHtml(coinTag + ' · ' + stratSub)} 详情与权益曲线">
-            <span class="fill-coin-tag">${escHtml(coinTag)}</span>
-            <span class="fill-strat-sub">${escHtml(stratSub)}</span>
-          </button>
-        </td>
+        <td>${coinCellHtml}</td>
         <td><div class="fill-act-cell">${_renderActionBadge(f.action)}${reasonHtml}${mergeBtn}</div>${formulaHtml}</td>
         <td class="num tabular">${qtyDetail.primaryHtml}${qtyDetail.subHtml}</td>
         <td class="num">${pnlStr}</td>
@@ -1325,6 +1341,26 @@ if ($("eventsLevelTabs")) {
 if ($("btnRefreshFills")) {
   $("btnRefreshFills").addEventListener("click", () => {
     refreshDeskFills().catch(() => {});
+  });
+}
+if ($("btnSyncFunding")) {
+  $("btnSyncFunding").addEventListener("click", async () => {
+    const btn = $("btnSyncFunding");
+    btn.disabled = true;
+    btn.textContent = "同步中...";
+    try {
+      const res = await apiFetch("/api/desk/fills/sync-funding", { method: "POST" });
+      await Promise.all([refreshDeskFills(), refreshDeskOverview()]);
+      if (typeof showToast === "function") {
+        const pnl = fmtNum(res.inserted_pnl_usdt || 0, 2, true);
+        showToast(`资金费率同步完成：新增 ${res.inserted || 0} 笔（${pnl} U），跳过 ${res.skipped || 0} 笔`, "ok");
+      }
+    } catch (err) {
+      if (typeof showToast === "function") showToast(`同步资金费率失败: ${err.message}`, "err");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "同步资金费率";
+    }
   });
 }
 if ($("btnBackfillFills")) {

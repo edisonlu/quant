@@ -40,6 +40,7 @@ _OPENING_ACTIONS = (
     "ADD_LONG",
     "ADD_SHORT",
 )
+_NON_TRADE_ACTIONS = ("FUNDING", "ADJUSTMENT")
 _PLACEHOLDER_ORDER_IDS = {"", "none", "null", "-", "manual", "na", "n/a"}
 
 _LOG_TS_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s+\[(\w+)\]\s+([^:]+):\s*(.*)$")
@@ -109,6 +110,12 @@ def _parse_utc_dt(ts_utc: str) -> datetime | None:
         return dt
     except Exception:
         return None
+
+
+def _row_net_pnl(row: dict[str, Any]) -> float:
+    if row.get("net_pnl_usdt") is not None:
+        return float(row["net_pnl_usdt"])
+    return float(row.get("realized_pnl_usdt") or 0.0) - float(row.get("fee_usdt") or 0.0)
 
 
 def _is_valid_order_id(venue_order_id: Any) -> bool:
@@ -370,6 +377,23 @@ class FillsDB:
             conn.commit()
             return cur.rowcount > 0
 
+    def upsert_adjustment(self, rec: dict[str, Any]) -> str:
+        """Insert or replace an idempotent adjustment/reconciliation record keyed by (pod_id, trade_id)."""
+        self.init_db()
+        pod_id = str(rec.get("pod_id") or "")
+        trade_id = str(rec.get("trade_id") or "")
+        existed = False
+        if pod_id and trade_id:
+            with self._connect() as conn:
+                cur = conn.execute(
+                    "DELETE FROM pod_fills WHERE pod_id = ? AND trade_id = ?;",
+                    (pod_id, trade_id),
+                )
+                existed = cur.rowcount > 0
+                conn.commit()
+        self.record_fill(rec)
+        return "updated" if existed else "inserted"
+
     def query_fills(
         self,
         pod_id: str | None = None,
@@ -414,6 +438,10 @@ class FillsDB:
                 placeholders = ",".join("?" for _ in _OPENING_ACTIONS)
                 raw_clauses.append(f"action IN ({placeholders})")
                 raw_args.extend(_OPENING_ACTIONS)
+            elif cat == "adjust":
+                placeholders = ",".join("?" for _ in _NON_TRADE_ACTIONS)
+                raw_clauses.append(f"action IN ({placeholders})")
+                raw_args.extend(_NON_TRADE_ACTIONS)
 
         base_where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         raw_where_sql = f"WHERE {' AND '.join(raw_clauses)}" if raw_clauses else ""
@@ -439,22 +467,32 @@ class FillsDB:
                     filtered_orders = [o for o in merged_orders if o.get("action") in _CLOSING_ACTIONS]
                 elif cat == "open":
                     filtered_orders = [o for o in merged_orders if o.get("action") in _OPENING_ACTIONS]
+                elif cat == "adjust":
+                    filtered_orders = [o for o in merged_orders if o.get("action") in _NON_TRADE_ACTIONS]
                 else:
                     filtered_orders = merged_orders
 
-                total_fills = len(filtered_orders)
-                raw_fills = sum(int(o.get("fill_count") or 1) for o in filtered_orders)
-                closing_fills = sum(1 for o in filtered_orders if o.get("realized_pnl_usdt") is not None)
-                realized_sum = sum(float(o.get("realized_pnl_usdt") or 0.0) for o in filtered_orders)
-                fees_sum = sum(float(o.get("fee_usdt") or 0.0) for o in filtered_orders)
+                total_rows = len(filtered_orders)
+                trade_orders = [o for o in filtered_orders if o.get("action") not in _NON_TRADE_ACTIONS]
+                adjust_orders = [o for o in filtered_orders if o.get("action") in _NON_TRADE_ACTIONS]
+
+                trade_fills = len(trade_orders)
+                raw_fills = sum(int(o.get("fill_count") or 1) for o in trade_orders)
+                closing_fills = sum(1 for o in trade_orders if o.get("realized_pnl_usdt") is not None)
+                realized_sum = sum(float(o.get("realized_pnl_usdt") or 0.0) for o in trade_orders)
+                fees_sum = sum(float(o.get("fee_usdt") or 0.0) for o in trade_orders)
                 wins = sum(
                     1
-                    for o in filtered_orders
+                    for o in trade_orders
                     if o.get("net_pnl_usdt") is not None and float(o["net_pnl_usdt"]) > 0
                 )
-                maker_cnt = sum(int(o.pop("_maker_cnt", 0)) for o in filtered_orders)
-                taker_cnt = sum(int(o.pop("_taker_cnt", 0)) for o in filtered_orders)
-                # Also pop _maker_cnt/_taker_cnt from unkept orders cleanly? They were not kept.
+                adjust_count = len(adjust_orders)
+                adjust_pnl_sum = sum(_row_net_pnl(o) for o in adjust_orders)
+                maker_cnt = sum(int(o.pop("_maker_cnt", 0)) for o in trade_orders)
+                taker_cnt = sum(int(o.pop("_taker_cnt", 0)) for o in trade_orders)
+                for o in adjust_orders:
+                    o.pop("_maker_cnt", None)
+                    o.pop("_taker_cnt", None)
 
                 filtered_orders.sort(
                     key=lambda o: (str(o.get("ts_utc") or ""), int(o.get("id") or 0)),
@@ -472,16 +510,20 @@ class FillsDB:
                     [*raw_args, safe_limit, safe_offset],
                 ).fetchall()
 
+                non_trade_ph = ",".join(f"'{a}'" for a in _NON_TRADE_ACTIONS)
                 sum_row = conn.execute(
                     f"""
                     SELECT
-                        COUNT(*) AS total_fills,
-                        SUM(CASE WHEN realized_pnl_usdt IS NOT NULL THEN 1 ELSE 0 END) AS closing_fills,
-                        COALESCE(SUM(COALESCE(realized_pnl_usdt, 0.0)), 0.0) AS realized_pnl_usdt,
-                        COALESCE(SUM(fee_usdt), 0.0) AS total_fees_usdt,
-                        SUM(CASE WHEN net_pnl_usdt IS NOT NULL AND net_pnl_usdt > 0 THEN 1 ELSE 0 END) AS wins,
-                        SUM(CASE WHEN UPPER(liquidity) = 'MAKER' THEN 1 ELSE 0 END) AS maker_count,
-                        SUM(CASE WHEN UPPER(liquidity) = 'TAKER' THEN 1 ELSE 0 END) AS taker_count
+                        COUNT(*) AS total_rows,
+                        SUM(CASE WHEN action NOT IN ({non_trade_ph}) THEN 1 ELSE 0 END) AS trade_fills,
+                        SUM(CASE WHEN action NOT IN ({non_trade_ph}) AND realized_pnl_usdt IS NOT NULL THEN 1 ELSE 0 END) AS closing_fills,
+                        COALESCE(SUM(CASE WHEN action NOT IN ({non_trade_ph}) THEN COALESCE(realized_pnl_usdt, 0.0) ELSE 0.0 END), 0.0) AS realized_pnl_usdt,
+                        COALESCE(SUM(CASE WHEN action NOT IN ({non_trade_ph}) THEN fee_usdt ELSE 0.0 END), 0.0) AS total_fees_usdt,
+                        SUM(CASE WHEN action NOT IN ({non_trade_ph}) AND net_pnl_usdt IS NOT NULL AND net_pnl_usdt > 0 THEN 1 ELSE 0 END) AS wins,
+                        SUM(CASE WHEN action IN ({non_trade_ph}) THEN 1 ELSE 0 END) AS adjust_count,
+                        COALESCE(SUM(CASE WHEN action IN ({non_trade_ph}) THEN COALESCE(net_pnl_usdt, COALESCE(realized_pnl_usdt, 0.0) - fee_usdt) ELSE 0.0 END), 0.0) AS adjust_pnl_usdt,
+                        SUM(CASE WHEN action NOT IN ({non_trade_ph}) AND UPPER(liquidity) = 'MAKER' THEN 1 ELSE 0 END) AS maker_count,
+                        SUM(CASE WHEN action NOT IN ({non_trade_ph}) AND UPPER(liquidity) = 'TAKER' THEN 1 ELSE 0 END) AS taker_count
                     FROM pod_fills
                     {raw_where_sql};
                     """,
@@ -496,12 +538,15 @@ class FillsDB:
                     item["sub_fills"] = []
                     fills.append(item)
 
-                total_fills = int(sum_row["total_fills"] or 0) if sum_row else 0
-                raw_fills = total_fills
+                total_rows = int(sum_row["total_rows"] or 0) if sum_row else 0
+                trade_fills = int(sum_row["trade_fills"] or 0) if sum_row else 0
+                raw_fills = trade_fills
                 closing_fills = int(sum_row["closing_fills"] or 0) if sum_row else 0
                 realized_sum = float(sum_row["realized_pnl_usdt"] or 0.0) if sum_row else 0.0
                 fees_sum = float(sum_row["total_fees_usdt"] or 0.0) if sum_row else 0.0
                 wins = int(sum_row["wins"] or 0) if sum_row else 0
+                adjust_count = int(sum_row["adjust_count"] or 0) if sum_row else 0
+                adjust_pnl_sum = float(sum_row["adjust_pnl_usdt"] or 0.0) if sum_row else 0.0
                 maker_cnt = int(sum_row["maker_count"] or 0) if sum_row else 0
                 taker_cnt = int(sum_row["taker_count"] or 0) if sum_row else 0
 
@@ -556,12 +601,14 @@ class FillsDB:
         liq_total = maker_cnt + taker_cnt
 
         summary = {
-            "total_fills": total_fills,
+            "total_fills": trade_fills,
             "raw_fills": raw_fills,
             "closing_fills": closing_fills,
             "realized_pnl_usdt": round(realized_sum, 4),
             "total_fees_usdt": round(fees_sum, 4),
-            "net_pnl_usdt": round(realized_sum - fees_sum, 4),
+            "adjust_count": adjust_count,
+            "adjust_pnl_usdt": round(adjust_pnl_sum, 4),
+            "net_pnl_usdt": round(realized_sum - fees_sum + adjust_pnl_sum, 4),
             "wins": wins,
             "win_rate_pct": round(wins / closing_fills * 100.0, 1) if closing_fills > 0 else None,
             "maker_count": maker_cnt,
@@ -571,7 +618,7 @@ class FillsDB:
 
         out: dict[str, Any] = {
             "fills": fills,
-            "total": total_fills,
+            "total": total_rows,
             "summary": summary,
             "available_coins": [str(r["coin"]) for r in coin_rows],
         }
@@ -583,6 +630,7 @@ class FillsDB:
         """Return order-level fill counts and aggregated realized/fee stats keyed by pod_id."""
         self.init_db()
         placeholders = ",".join(f"'{p}'" for p in sorted(_PLACEHOLDER_ORDER_IDS))
+        non_trade_ph = ",".join(f"'{a}'" for a in _NON_TRADE_ACTIONS)
         with self._connect() as conn:
             rows = conn.execute(
                 f"""
@@ -605,6 +653,7 @@ class FillsDB:
                     COALESCE(SUM(COALESCE(realized_pnl_usdt, 0.0)), 0.0) AS realized_pnl_usdt,
                     COALESCE(SUM(fee_usdt), 0.0) AS total_fees_usdt
                 FROM pod_fills
+                WHERE action NOT IN ({non_trade_ph})
                 GROUP BY pod_id;
                 """
             ).fetchall()

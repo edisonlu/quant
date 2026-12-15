@@ -17,6 +17,7 @@ from typing import Literal
 
 from fastapi import APIRouter
 from fastapi import Depends
+from fastapi import HTTPException
 from pydantic import BaseModel
 from pydantic import Field
 import requests
@@ -752,4 +753,146 @@ def api_desk_fills_backfill(user: UserRecord = Depends(st.current_user)) -> dict
         cfg,
         ws.fills_db_path,
     )
+    return {"ok": True, **stats}
+
+
+def fetch_okx_funding_bills(user_id: int, max_pages: int = 8) -> list[dict[str, Any]]:
+    """Fetch deduplicated OKX SWAP USDT funding fee bills (type=8) across recent & archive APIs."""
+    endpoints = (
+        ("/api/v5/account/bills", True),
+        ("/api/v5/account/bills-archive", False),
+    )
+    by_bill_id: dict[str, dict[str, Any]] = {}
+    recent_ok = False
+    last_err: Exception | None = None
+
+    for base_path, required in endpoints:
+        after = ""
+        try:
+            for _ in range(max_pages):
+                qs = "instType=SWAP&ccy=USDT&type=8&limit=100"
+                if after:
+                    qs += f"&after={after}"
+                res = st.okx_demo_signed_request(
+                    user_id,
+                    "GET",
+                    f"{base_path}?{qs}",
+                    None,
+                    timeout=8.0,
+                )
+                code = str(res.get("code") or "0")
+                if code != "0":
+                    raise RuntimeError(res.get("msg") or f"OKX bills error code={code}")
+                rows = res.get("data") or []
+                if not rows:
+                    break
+                for row in rows:
+                    bid = str(row.get("billId") or "").strip()
+                    if bid and bid not in by_bill_id:
+                        by_bill_id[bid] = row
+                last_bid = str(rows[-1].get("billId") or "").strip()
+                if len(rows) < 100 or not last_bid or last_bid == after:
+                    break
+                after = last_bid
+            if required:
+                recent_ok = True
+        except Exception as exc:
+            last_err = exc
+            if required and not recent_ok:
+                continue
+
+    if not recent_ok and not by_bill_id and last_err is not None:
+        raise last_err
+
+    bills = list(by_bill_id.values())
+    bills.sort(key=lambda r: int(r.get("ts") or 0))
+    return bills
+
+
+def sync_okx_funding_bills(
+    user_id: int,
+    fills_db_path: Path,
+    max_pages: int = 8,
+) -> dict[str, Any]:
+    """Pull OKX SWAP USDT 8h funding fee bills into pod_fills idempotently."""
+    bills = fetch_okx_funding_bills(user_id, max_pages=max_pages)
+    db = FillsDB(fills_db_path)
+    inserted = 0
+    skipped = 0
+    inserted_pnl = 0.0
+    total_funding = 0.0
+
+    for row in bills:
+        bid = str(row.get("billId") or "").strip()
+        if not bid:
+            continue
+        raw_chg = row.get("balChg")
+        if raw_chg in (None, ""):
+            raw_chg = row.get("pnl")
+        bal_chg = float(raw_chg or 0.0)
+        if abs(bal_chg) <= 1e-9:
+            continue
+
+        total_funding += bal_chg
+        ts_ms = int(row.get("ts") or 0)
+        ts_dt = (
+            datetime.fromtimestamp(ts_ms / 1000.0, tz=timezone.utc)
+            if ts_ms > 0
+            else datetime.now(timezone.utc)
+        )
+        inst_id = str(row.get("instId") or "").strip()
+        coin = inst_id.split("-")[0].upper() if "-" in inst_id else ""
+        reason = "8h 资金费率收入" if bal_chg >= 0 else "8h 资金费率支出"
+
+        added = db.record_fill(
+            {
+                "ts_utc": ts_dt.isoformat(),
+                "ts_ns": ts_ms * 1_000_000,
+                "pod_id": "__okx_funding__",
+                "pod_name": "OKX 资金费率",
+                "coin": coin,
+                "instrument_id": inst_id or "USDT-SWAP",
+                "strategy_id": "okx_funding",
+                "side": "FUNDING",
+                "action": "FUNDING",
+                "reason": reason,
+                "order_type": "BILL",
+                "liquidity": "",
+                "qty": 0.0,
+                "price": 0.0,
+                "notional_usdt": 0.0,
+                "fee_usdt": 0.0,
+                "realized_pnl_usdt": round(bal_chg, 8),
+                "net_pnl_usdt": round(bal_chg, 8),
+                "pos_before": 0.0,
+                "pos_after": 0.0,
+                "entry_price_after": None,
+                "equity_after": None,
+                "venue_order_id": "",
+                "trade_id": f"okx_funding_{bid}",
+                "source": "okx_bill",
+            }
+        )
+        if added:
+            inserted += 1
+            inserted_pnl += bal_chg
+        else:
+            skipped += 1
+
+    return {
+        "fetched": len(bills),
+        "inserted": inserted,
+        "skipped": skipped,
+        "inserted_pnl_usdt": round(inserted_pnl, 4),
+        "total_funding_usdt": round(total_funding, 4),
+    }
+
+
+@router.post("/api/desk/fills/sync-funding")
+def api_desk_fills_sync_funding(user: UserRecord = Depends(st.current_user)) -> dict[str, Any]:
+    ws = st.tenant_ws(user)
+    try:
+        stats = sync_okx_funding_bills(user.id, ws.fills_db_path)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"同步 OKX 资金费率账单失败: {exc}") from exc
     return {"ok": True, **stats}
