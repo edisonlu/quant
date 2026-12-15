@@ -307,6 +307,30 @@ function syncStrategyBuilderVisibility() {
   });
   if ($("sbGridFixedWrap")) $("sbGridFixedWrap").style.display = stepMode === "fixed" ? "flex" : "none";
 
+  const btLevEl = $("sbBtLev");
+  const btLevHint = $("sbBtLevHint");
+  const isRoiMode = eng === "custom_tpsl" && (slMode === "roi_pct" || tpMode === "roi_pct");
+  const isMarginSizing = eng === "custom_tpsl" && sizingMode === "margin_pct";
+  if (btLevEl && btLevHint) {
+    if (isMarginSizing) {
+      btLevHint.textContent = "参与算量：名义开仓额 = 投入保证金 × 此杠杆";
+      btLevHint.style.color = "var(--accent)";
+    } else if (isRoiMode) {
+      btLevHint.textContent = "参与计算：ROI 止盈/止损按此杠杆折算价差";
+      btLevHint.style.color = "var(--accent)";
+    } else if (eng === "custom_grid") {
+      const ceilLev = Math.max(1, Math.min(100, Math.ceil(Number($("sbGridMaxLev")?.value || 3))));
+      btLevEl.value = String(ceilLev);
+      btLevHint.textContent = "仅用于保证金测算，单格下单量由左侧网格上限控制（已自动同步）";
+      btLevHint.style.color = "";
+    } else {
+      const ceilLev = Math.max(1, Math.min(100, Math.ceil(Number($("sbMaxLev")?.value || 3))));
+      btLevEl.value = String(ceilLev);
+      btLevHint.textContent = "风险定仓模式：仅用于保证金测算，不改变下单量（已随左侧上限同步）";
+      btLevHint.style.color = "";
+    }
+  }
+
   if ($("btnSbSave")) {
     $("btnSbSave").disabled = Boolean(state.sbEditingLocked);
     $("btnSbSave").textContent = state.sbEditingId ? (state.sbEditingLocked ? "使用中不可覆写" : "保存修改") : "保存策略";
@@ -690,6 +714,12 @@ if ($("sbTpTierList")) {
       }
       syncStrategyBuilderVisibility();
     });
+  }
+});
+["sbMaxLev", "sbGridMaxLev"].forEach((id) => {
+  if ($(id)) {
+    $(id).addEventListener("input", () => syncStrategyBuilderVisibility());
+    $(id).addEventListener("change", () => syncStrategyBuilderVisibility());
   }
 });
 

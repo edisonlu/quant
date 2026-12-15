@@ -1035,8 +1035,9 @@
                   <input type="number" id="sbBtCap" min="10" step="10" value="100" />
                 </div>
                 <div class="field">
-                  <label for="sbBtLev">逐仓杠杆 (x)</label>
+                  <label for="sbBtLev">回测账户杠杆 (x)</label>
                   <input type="number" id="sbBtLev" min="1" max="100" value="3" />
+                  <div class="muted" id="sbBtLevHint" style="font-size:11px; margin-top:3px; line-height:1.35;"></div>
                 </div>
               </div>
               <div class="btn-row sb-preview-actions" style="margin-top:12px;">
@@ -1273,7 +1274,7 @@
   <script src="/static/js/desk.js?v=21"></script>
   <script src="/static/js/backtest.js?v=5"></script>
   <script src="/static/js/pods.js?v=22"></script>
-  <script src="/static/js/workshop.js?v=15"></script>
+  <script src="/static/js/workshop.js?v=16"></script>
   <script src="/static/js/app.js?v=8"></script>
 </body>
 </html>
