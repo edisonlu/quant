@@ -2015,6 +2015,22 @@ details.raw-drawer .terminal {
   gap: 6px;
 }
 .fill-sub-item-mid { margin-top: 3px; }
+.fill-qty-sub {
+  font-size: 11px;
+  color: var(--ink-muted);
+  margin-top: 2px;
+  white-space: nowrap;
+}
+.fill-sizing-note {
+  margin-top: 4px;
+  padding: 3px 7px;
+  border-left: 2px solid var(--accent);
+  background: var(--bg-elevated);
+  border-radius: 0 4px 4px 0;
+  font-size: 11px;
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
 .fill-mobile-cards {
   display: none;
   flex-direction: column;

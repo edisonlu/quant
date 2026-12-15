@@ -453,7 +453,77 @@ function _renderMergeToggleBtn(f, mergeKey) {
   return `<button type="button" class="fill-merge-toggle" data-merge-toggle="${escHtml(mergeKey)}" data-count="${n}" aria-expanded="false" title="同一订单被交易所拆分为 ${n} 笔部分成交，点击展开/收起明细">含 ${n} 笔撮合 ▾</button>`;
 }
 
-function _buildSubFillsTableHtml(subFills, digits) {
+const CONTRACT_FACE_VALUE_FALLBACK = {
+  BTC: 0.01,
+  ETH: 0.1,
+  SOL: 1,
+  XAU: 0.001,
+  DOGE: 1000,
+  XRP: 100,
+  ADA: 100,
+  SUI: 1,
+  BNB: 0.01,
+  LINK: 1,
+  AVAX: 1,
+};
+
+function _inferContractFaceValue(fill, coinTag) {
+  const notional = Number(fill && fill.notional_usdt);
+  const price = Number(fill && fill.price);
+  const qty = Number(fill && fill.qty);
+  if (notional > 0 && price > 0 && qty > 0) {
+    const raw = notional / (price * qty);
+    if (Number.isFinite(raw) && raw > 0) {
+      const pow10 = Math.pow(10, Math.round(Math.log10(raw)));
+      if (Math.abs(raw / pow10 - 1) < 0.02) return pow10;
+      return Number(raw.toPrecision(4));
+    }
+  }
+  return CONTRACT_FACE_VALUE_FALLBACK[String(coinTag || "").toUpperCase()] || 1;
+}
+
+function _splitFillReason(reason) {
+  const raw = String(reason || "").trim();
+  if (!raw) return { main: "", formula: "" };
+  const sep = raw.indexOf(" | ");
+  if (sep < 0) return { main: raw, formula: "" };
+  return {
+    main: raw.slice(0, sep).trim(),
+    formula: raw.slice(sep + 3).trim(),
+  };
+}
+
+function _formatQtyDetail(fill, coinTag, digits, hasSub, showFaceInline = true) {
+  const avgTag = hasSub ? `<span class="muted" style="font-size:11px; margin-right:2px;">均价</span>` : "";
+  const qtyNum = Number((fill && fill.qty) || 0);
+  const qtyStr = _fmtFillQty(qtyNum);
+  const ctVal = _inferContractFaceValue(fill, coinTag);
+  const coinQtyStr = String(Number((qtyNum * ctVal).toFixed(6)));
+  const notionalVal = Number((fill && fill.notional_usdt) || 0);
+  const notionalStr = notionalVal > 0 ? `${fmtNum(notionalVal, 1)} U` : "";
+  const isEntry = ["OPEN_LONG", "OPEN_SHORT", "ADD_LONG", "ADD_SHORT"].includes(String((fill && fill.action) || ""));
+  const hasFormula = Boolean(_splitFillReason(fill && fill.reason).formula);
+  const eqAfter = Number((fill && fill.equity_after) || 0);
+
+  const subParts = [];
+  if (Math.abs(ctVal - 1) > 1e-9) {
+    subParts.push(`≈ ${coinQtyStr} ${coinTag}`);
+  }
+  if (notionalStr) subParts.push(`名义 ${notionalStr}`);
+  if (showFaceInline && isEntry && !hasFormula) {
+    subParts.push(`1张=${ctVal}${coinTag}`);
+    if (eqAfter > 0 && notionalVal > 0) {
+      subParts.push(`实效 ${(notionalVal / eqAfter).toFixed(2)}x`);
+    }
+  }
+  const titleAttr = `OKX ${coinTag} 永续面值: 1 张 = ${ctVal} ${coinTag}`;
+  return {
+    primaryHtml: `${avgTag}${fmtNum(fill.price, digits)} × ${qtyStr} 张`,
+    subHtml: subParts.length ? `<div class="fill-qty-sub tabular" title="${escHtml(titleAttr)}">${escHtml(subParts.join(" · "))}</div>` : "",
+  };
+}
+
+function _buildSubFillsTableHtml(subFills, digits, coinTag) {
   if (!Array.isArray(subFills) || !subFills.length) return "";
   const rowsHtml = subFills.map((sf, idx) => {
     const pnlVal = sf.net_pnl_usdt;
@@ -461,13 +531,17 @@ function _buildSubFillsTableHtml(subFills, digits) {
       ? `<span class="${clsSigned(pnlVal)} tabular">${fmtNum(pnlVal, 2, true)} U</span>`
       : `<span class="muted">-</span>`;
     const notional = sf.notional_usdt ? `${fmtNum(sf.notional_usdt, 1)} U` : "";
+    const ctVal = _inferContractFaceValue(sf, coinTag);
+    const coinPart = Math.abs(ctVal - 1) > 1e-9
+      ? `${Number((Number(sf.qty || 0) * ctVal).toFixed(6))} ${coinTag} · `
+      : "";
     const posStr = `${_fmtPosQty(sf.pos_before)} → ${_fmtPosQty(sf.pos_after)}`;
     return `
       <tr>
         <td class="muted tabular">#${idx + 1}</td>
         <td class="muted tabular">${escHtml(sf.ts_bj || "")}</td>
         <td>${_renderActionBadge(sf.action)}</td>
-        <td class="num tabular">${fmtNum(sf.price, digits)} × ${_fmtFillQty(sf.qty)} <span class="muted">(${notional})</span></td>
+        <td class="num tabular">${fmtNum(sf.price, digits)} × ${_fmtFillQty(sf.qty)} 张 <span class="muted">(${coinPart}${notional})</span></td>
         <td class="num">${pnlStr}</td>
         <td class="num tabular">-${fmtNum(sf.fee_usdt, 4)} ${_renderLiqBadge(sf.liquidity)}</td>
         <td class="num muted tabular">${posStr}</td>
@@ -476,10 +550,10 @@ function _buildSubFillsTableHtml(subFills, digits) {
   }).join("");
   return `
     <div class="fill-sub-wrap">
-      <div class="fill-sub-hdr">同订单分笔撮合明细（共 ${subFills.length} 笔，主行已按数量加权汇总均价、手续费与净盈亏）</div>
+      <div class="fill-sub-hdr">同订单分笔撮合明细（共 ${subFills.length} 笔，主行已按张数加权汇总均价、手续费与净盈亏）</div>
       <table class="fill-sub-table">
         <thead>
-          <tr><th>#</th><th>时间</th><th>拆分动作</th><th class="num">成交价 × 数量</th><th class="num">分笔净盈亏</th><th class="num">手续费</th><th class="num">仓位推进</th></tr>
+          <tr><th>#</th><th>时间</th><th>拆分动作</th><th class="num">成交价 × 张数</th><th class="num">分笔净盈亏</th><th class="num">手续费</th><th class="num">仓位推进</th></tr>
         </thead>
         <tbody>${rowsHtml}</tbody>
       </table>
@@ -487,13 +561,17 @@ function _buildSubFillsTableHtml(subFills, digits) {
   `;
 }
 
-function _buildSubFillsListHtml(subFills, digits) {
+function _buildSubFillsListHtml(subFills, digits, coinTag) {
   if (!Array.isArray(subFills) || !subFills.length) return "";
   return subFills.map((sf, idx) => {
     const pnlVal = sf.net_pnl_usdt;
     const pnlStr = pnlVal !== null && pnlVal !== undefined
       ? `<span class="${clsSigned(pnlVal)} tabular">${fmtNum(pnlVal, 2, true)} U</span>`
       : `<span class="muted">-</span>`;
+    const ctVal = _inferContractFaceValue(sf, coinTag);
+    const coinSuffix = Math.abs(ctVal - 1) > 1e-9
+      ? ` <span class="muted">(${Number((Number(sf.qty || 0) * ctVal).toFixed(6))} ${escHtml(coinTag)})</span>`
+      : "";
     return `
       <div class="fill-sub-item">
         <div class="fill-sub-item-top">
@@ -501,7 +579,7 @@ function _buildSubFillsListHtml(subFills, digits) {
           <span class="muted tabular">${escHtml(sf.ts_bj || "")}</span>
         </div>
         <div class="fill-sub-item-mid tabular">
-          <span>${fmtNum(sf.price, digits)} × ${_fmtFillQty(sf.qty)}</span>
+          <span>${fmtNum(sf.price, digits)} × ${_fmtFillQty(sf.qty)} 张${coinSuffix}</span>
           <span>${pnlStr} · -${fmtNum(sf.fee_usdt, 4)} ${_renderLiqBadge(sf.liquidity)}</span>
         </div>
       </div>
@@ -652,7 +730,9 @@ function renderFillsTable(data) {
     const mergeKey = `f_${f.id || idx}_${idx}`;
     const hasSub = Number(f.fill_count || 1) > 1 && Array.isArray(f.sub_fills) && f.sub_fills.length > 1;
     const mergeBtn = _renderMergeToggleBtn(f, mergeKey);
-    const reasonHtml = f.reason ? `<span class="muted" style="font-size:11.5px; margin-left:6px;">${escHtml(f.reason)}</span>` : "";
+    const { main: reasonMain, formula: sizingFormula } = _splitFillReason(f.reason);
+    const reasonHtml = reasonMain ? `<span class="muted" style="font-size:11.5px; margin-left:6px;">${escHtml(reasonMain)}</span>` : "";
+    const formulaHtml = sizingFormula ? `<div class="fill-sizing-note tabular">${escHtml(sizingFormula)}</div>` : "";
     const pnlVal = f.net_pnl_usdt;
     const pnlStr = pnlVal !== null && pnlVal !== undefined
       ? `<span class="${clsSigned(pnlVal)} tabular" style="font-weight:600;">${fmtNum(pnlVal, 2, true)} U</span>`
@@ -660,8 +740,7 @@ function renderFillsTable(data) {
     const feeStr = `<span class="tabular">-${fmtNum(f.fee_usdt, 4)}</span> ${_renderLiqBadge(f.liquidity)}`;
     const posChange = `<span class="tabular muted">${_fmtPosQty(f.pos_before)} →</span> <b class="tabular">${_fmtPosQty(f.pos_after)}</b>`;
     const eqStr = f.equity_after !== null && f.equity_after !== undefined ? `${fmtNum(f.equity_after, 2)} U` : "-";
-    const notionalStr = f.notional_usdt ? `${fmtNum(f.notional_usdt, 1)} U` : "";
-    const avgTag = hasSub ? `<span class="muted" style="font-size:11px; margin-right:2px;">均价</span>` : "";
+    const qtyDetail = _formatQtyDetail(f, coinTag, d, hasSub);
 
     mobHtml.push(`
       <div class="fill-mobile-card">
@@ -676,20 +755,21 @@ function renderFillsTable(data) {
           </div>
           <span class="muted tabular" style="font-size:11.5px; flex-shrink:0;">${escHtml(f.ts_bj)}</span>
         </div>
-        <div style="display:flex; justify-content:space-between; align-items:baseline; font-size:12.5px;">
-          <span class="tabular">${avgTag}${fmtNum(f.price, d)} × ${_fmtFillQty(f.qty)} <span class="muted">(${notionalStr})</span></span>
-          <span>净盈亏: ${pnlStr}</span>
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; font-size:12.5px;">
+          <div class="tabular">${qtyDetail.primaryHtml}${qtyDetail.subHtml}</div>
+          <span style="flex-shrink:0;">净盈亏: ${pnlStr}</span>
         </div>
+        ${formulaHtml}
         <div style="display:flex; justify-content:space-between; align-items:center; font-size:11.5px;" class="muted">
-          <span>${f.reason ? escHtml(f.reason) + " · " : ""}持仓 ${posChange}</span>
+          <span>${reasonMain ? escHtml(reasonMain) + " · " : ""}持仓 ${posChange}</span>
           <span>费 ${feeStr} · 权益 ${eqStr}</span>
         </div>
-        ${hasSub ? `<div class="fill-mobile-sub" data-merge-panel="${escHtml(mergeKey)}" style="display:none;">${_buildSubFillsListHtml(f.sub_fills, d)}</div>` : ""}
+        ${hasSub ? `<div class="fill-mobile-sub" data-merge-panel="${escHtml(mergeKey)}" style="display:none;">${_buildSubFillsListHtml(f.sub_fills, d, coinTag)}</div>` : ""}
       </div>
     `);
 
     const subRowHtml = hasSub
-      ? `<tr class="fill-sub-row" data-merge-panel="${escHtml(mergeKey)}" style="display:none;"><td colspan="8">${_buildSubFillsTableHtml(f.sub_fills, d)}</td></tr>`
+      ? `<tr class="fill-sub-row" data-merge-panel="${escHtml(mergeKey)}" style="display:none;"><td colspan="8">${_buildSubFillsTableHtml(f.sub_fills, d, coinTag)}</td></tr>`
       : "";
 
     return `
@@ -701,8 +781,8 @@ function renderFillsTable(data) {
             <span class="fill-strat-sub">${escHtml(stratSub)}</span>
           </button>
         </td>
-        <td><div class="fill-act-cell">${_renderActionBadge(f.action)}${reasonHtml}${mergeBtn}</div></td>
-        <td class="num tabular">${avgTag}${fmtNum(f.price, d)} × ${_fmtFillQty(f.qty)} <span class="muted" style="font-size:11px;">(${notionalStr})</span></td>
+        <td><div class="fill-act-cell">${_renderActionBadge(f.action)}${reasonHtml}${mergeBtn}</div>${formulaHtml}</td>
+        <td class="num tabular">${qtyDetail.primaryHtml}${qtyDetail.subHtml}</td>
         <td class="num">${pnlStr}</td>
         <td class="num">${feeStr}</td>
         <td class="num">${posChange}</td>
@@ -951,30 +1031,34 @@ async function openPodFillsDrawer(podId) {
     return;
   }
   $("drawerFillsList").innerHTML = fills.map((f, idx) => {
-    const d = _fillPriceDigits(f.coin);
+    const coinTag = String(f.coin || (meta && meta.coin) || "-").toUpperCase();
+    const d = _fillPriceDigits(coinTag);
     const mergeKey = `df_${f.id || idx}_${idx}`;
     const hasSub = Number(f.fill_count || 1) > 1 && Array.isArray(f.sub_fills) && f.sub_fills.length > 1;
     const mergeBtn = _renderMergeToggleBtn(f, mergeKey);
+    const { main: reasonMain, formula: sizingFormula } = _splitFillReason(f.reason);
+    const formulaHtml = sizingFormula ? `<div class="fill-sizing-note tabular">${escHtml(sizingFormula)}</div>` : "";
     const pnlHtml = f.net_pnl_usdt !== null && f.net_pnl_usdt !== undefined
       ? `<span class="${clsSigned(f.net_pnl_usdt)} tabular" style="font-weight:700;">净盈亏 ${fmtNum(f.net_pnl_usdt, 2, true)} U</span>`
       : `<span class="muted">开/加仓</span>`;
     const eqStr = f.equity_after !== null && f.equity_after !== undefined ? `${fmtNum(f.equity_after, 2)} U` : "-";
-    const avgTag = hasSub ? `<span class="muted" style="font-size:11px; margin-right:2px;">均价</span>` : "";
+    const qtyDetail = _formatQtyDetail(f, coinTag, d, hasSub);
     return `
       <div class="drawer-fill-item">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">${_renderActionBadge(f.action)}${f.reason ? `<span class="muted">${escHtml(f.reason)}</span>` : ""}${mergeBtn}</div>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">${_renderActionBadge(f.action)}${reasonMain ? `<span class="muted">${escHtml(reasonMain)}</span>` : ""}${mergeBtn}</div>
           <span class="muted tabular" style="font-size:11.5px;">${escHtml(f.ts_bj)}</span>
         </div>
-        <div style="display:flex; justify-content:space-between; align-items:baseline; margin-top:6px;">
-          <span class="tabular">${avgTag}<b>${fmtNum(f.price, d)}</b> × ${_fmtFillQty(f.qty)} <span class="muted">(${fmtNum(f.notional_usdt, 1)} U)</span></span>
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-top:6px;">
+          <div class="tabular"><b>${qtyDetail.primaryHtml}</b>${qtyDetail.subHtml}</div>
           ${pnlHtml}
         </div>
+        ${formulaHtml}
         <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px; font-size:11.5px;" class="muted tabular">
           <span>持仓 ${_fmtPosQty(f.pos_before)} → <b style="color:var(--ink-primary);">${_fmtPosQty(f.pos_after)}</b></span>
           <span>费 -${fmtNum(f.fee_usdt, 4)} ${_renderLiqBadge(f.liquidity)} · 权益 ${eqStr}</span>
         </div>
-        ${hasSub ? `<div class="drawer-fill-sub" data-merge-panel="${escHtml(mergeKey)}" style="display:none;">${_buildSubFillsListHtml(f.sub_fills, d)}</div>` : ""}
+        ${hasSub ? `<div class="drawer-fill-sub" data-merge-panel="${escHtml(mergeKey)}" style="display:none;">${_buildSubFillsListHtml(f.sub_fills, d, coinTag)}</div>` : ""}
       </div>
     `;
   }).join("");

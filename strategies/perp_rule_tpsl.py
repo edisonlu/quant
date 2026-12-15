@@ -734,6 +734,28 @@ class PerpRuleTPSL(BasePodStrategy):
             self._tp_hit_flags = [False] * len(self._tp_tiers)
             self._breakeven_armed = False
             self._bars_held = 0
+        elif qty_before * qty_after > 0 and abs(qty_after) > abs(qty_before):
+            # Subsequent partial fills of the same opening order: update full initial qty and VWAP entry.
+            prev_abs = abs(qty_before)
+            new_abs = abs(qty_after)
+            added_abs = max(0.0, new_abs - prev_abs)
+            self._initial_qty = max(self._initial_qty, new_abs)
+            if self._ledger is not None and self._ledger.entry_price:
+                self._entry_price = float(self._ledger.entry_price)
+            elif self._entry_price is not None and new_abs > 1e-12:
+                self._entry_price = ((prev_abs * self._entry_price) + (added_abs * fill_px)) / new_abs
+            else:
+                self._entry_price = fill_px
+            if (
+                not self._breakeven_armed
+                and not any(self._tp_hit_flags)
+                and self._init_risk_dist > 0.0
+            ):
+                self._stop_price = self._entry_price - self._pos_dir * self._init_risk_dist
+            if self._pos_dir == 1:
+                self._extreme_price = max(self._extreme_price or fill_px, fill_px)
+            else:
+                self._extreme_price = min(self._extreme_price or fill_px, fill_px)
         elif abs(qty_after) <= 1e-12:
             self._clear_position_state(set_cooldown=True)
         elif qty_before * qty_after < 0:
@@ -994,6 +1016,26 @@ class PerpRuleTPSL(BasePodStrategy):
         if qty_dec is None:
             return None
 
+        qty_f = float(qty_dec)
+        eff_lev = (qty_f * mult * price) / equity if equity > 0.0 else 0.0
+        px_str = f"{price:.2f}" if price >= 10.0 else f"{price:.4f}"
+        cap_tag = f" [受上限{self._max_leverage:g}x截断]" if raw_qty > max_qty + 1e-9 else ""
+        if self._sizing_mode == "margin_pct":
+            margin_notional = equity * self._margin_fraction * max(1.0, float(self.config.leverage))
+            sizing_note = (
+                f"保证金定仓: 权益{equity:.1f}U×{self._margin_fraction * 100:g}%×{float(self.config.leverage):g}x"
+                f"={margin_notional:.1f}U ÷ (价{px_str}×面值{mult:g}) = {qty_dec}张 (实效{eff_lev:.2f}x){cap_tag}"
+            )
+        else:
+            risk_usdt = equity * self._risk_per_trade
+            atr_str = f"{atr_val:.2f}" if atr_val >= 10.0 else f"{atr_val:.4f}"
+            dist_str = f"{risk_dist:.2f}" if risk_dist >= 10.0 else f"{risk_dist:.4f}"
+            sl_desc = f"{self._sl_value:g}×ATR({atr_str})" if self._sl_mode == "atr" else f"{self._sl_value:g}%"
+            sizing_note = (
+                f"风险定仓: 权益{equity:.1f}U×{self._risk_per_trade * 100:g}%={risk_usdt:.2f}U "
+                f"÷ (止损{dist_str}[{sl_desc}]×面值{mult:g}) = {qty_dec}张 (实效{eff_lev:.2f}x){cap_tag}"
+            )
+
         side = OrderSide.BUY if sig == 1 else OrderSide.SELL
         order = self.order_factory.market(
             instrument_id=self.config.instrument_id,
@@ -1002,7 +1044,7 @@ class PerpRuleTPSL(BasePodStrategy):
             time_in_force=TimeInForce.IOC,
         )
         self._pending_entry_risk_dist = risk_dist
-        self._last_fill_reason = f"规则信号开{'多' if sig == 1 else '空'}"
+        self._last_fill_reason = f"规则信号开{'多' if sig == 1 else '空'} | {sizing_note}"
         if self.config.live_logging:
             self.log.info(
                 f"{self.log_prefix} Submitting {side.name} qty={qty_dec} "
