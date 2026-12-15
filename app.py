@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
 import os
 
 from fastapi import FastAPI
@@ -20,7 +22,23 @@ from web.routers import desk
 from web.routers import pods
 from web.routers import strategies
 
-app = FastAPI(title="Quant Lab Workbench", version="0.2.0")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    funding_task: asyncio.Task | None = None
+    if os.getenv("QUANT_LAB_DISABLE_FUNDING_SYNC", "").strip().lower() not in ("1", "true", "yes"):
+        funding_task = asyncio.create_task(desk.funding_sync_loop())
+    try:
+        yield
+    finally:
+        if funding_task is not None:
+            funding_task.cancel()
+            try:
+                await funding_task
+            except asyncio.CancelledError:
+                pass
+
+
+app = FastAPI(title="Quant Lab Workbench", version="0.2.0", lifespan=lifespan)
 st.init_runtime()
 
 

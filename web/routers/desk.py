@@ -6,6 +6,7 @@ import asyncio
 from datetime import datetime
 from datetime import timedelta
 from datetime import timezone
+import logging
 from pathlib import Path
 import re
 import subprocess
@@ -39,6 +40,7 @@ _TICKER_LOCK = threading.Lock()
 _OKX_BAL_CACHE: dict[int, dict[str, Any]] = {}
 _OKX_BAL_LOCK = threading.Lock()
 _TZ_BJ = timezone(timedelta(hours=8))
+_FUNDING_LOGGER = logging.getLogger("quant_lab.funding_sync")
 
 _BAL_RE = re.compile(
     r"AccountBalance\(total=([0-9_.]+)\s+([A-Z]+),\s+locked=([0-9_.]+)\s+[A-Z]+,\s+free=([0-9_.]+)\s+[A-Z]+\)"
@@ -756,11 +758,17 @@ def api_desk_fills_backfill(user: UserRecord = Depends(st.current_user)) -> dict
     return {"ok": True, **stats}
 
 
-def fetch_okx_funding_bills(user_id: int, max_pages: int = 8) -> list[dict[str, Any]]:
+def fetch_okx_funding_bills(
+    user_id: int,
+    max_pages: int = 8,
+    include_archive: bool = True,
+) -> list[dict[str, Any]]:
     """Fetch deduplicated OKX SWAP USDT funding fee bills (type=8) across recent & archive APIs."""
-    endpoints = (
+    endpoints: tuple[tuple[str, bool], ...] = (
         ("/api/v5/account/bills", True),
         ("/api/v5/account/bills-archive", False),
+    ) if include_archive else (
+        ("/api/v5/account/bills", True),
     )
     by_bill_id: dict[str, dict[str, Any]] = {}
     recent_ok = False
@@ -813,9 +821,14 @@ def sync_okx_funding_bills(
     user_id: int,
     fills_db_path: Path,
     max_pages: int = 8,
+    include_archive: bool = True,
 ) -> dict[str, Any]:
     """Pull OKX SWAP USDT 8h funding fee bills into pod_fills idempotently."""
-    bills = fetch_okx_funding_bills(user_id, max_pages=max_pages)
+    bills = fetch_okx_funding_bills(
+        user_id,
+        max_pages=max_pages,
+        include_archive=include_archive,
+    )
     db = FillsDB(fills_db_path)
     inserted = 0
     skipped = 0
@@ -896,3 +909,96 @@ def api_desk_fills_sync_funding(user: UserRecord = Depends(st.current_user)) -> 
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"同步 OKX 资金费率账单失败: {exc}") from exc
     return {"ok": True, **stats}
+
+
+def seconds_until_next_funding_sync(
+    now_utc: datetime | None = None,
+    minute_offset: int = 5,
+) -> float:
+    """Return seconds until next OKX 8h settlement sync window (00:05/08:05/16:05 UTC & BJT)."""
+    now = now_utc or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    else:
+        now = now.astimezone(timezone.utc)
+    candidates: list[datetime] = []
+    for day_offset in (0, 1):
+        base_day = (now + timedelta(days=day_offset)).replace(
+            hour=0,
+            minute=minute_offset,
+            second=0,
+            microsecond=0,
+        )
+        for hour in (0, 8, 16):
+            cand = base_day.replace(hour=hour)
+            if cand > now:
+                candidates.append(cand)
+    nxt = min(candidates)
+    return max(10.0, (nxt - now).total_seconds())
+
+
+def sync_all_users_funding_bills(
+    max_pages: int = 2,
+    include_archive: bool = False,
+) -> dict[str, Any]:
+    """Sync recent OKX 8h funding bills for every active user with configured credentials."""
+    synced_users = 0
+    total_inserted = 0
+    total_pnl = 0.0
+    errors: list[str] = []
+
+    for u in st.users_db.list_users():
+        if not u.is_active:
+            continue
+        raw = st.users_db.get_raw_credentials(u.id)
+        if not (raw.get("api_key") and raw.get("api_secret") and raw.get("api_passphrase")):
+            continue
+        try:
+            ws = st.tenant_ws(u)
+            stats = sync_okx_funding_bills(
+                u.id,
+                ws.fills_db_path,
+                max_pages=max_pages,
+                include_archive=include_archive,
+            )
+            synced_users += 1
+            total_inserted += int(stats.get("inserted") or 0)
+            total_pnl += float(stats.get("inserted_pnl_usdt") or 0.0)
+        except Exception as exc:
+            errors.append(f"user={u.id}: {exc}")
+            _FUNDING_LOGGER.warning("Funding auto-sync failed for user=%s: %s", u.id, exc)
+
+    if synced_users > 0:
+        _FUNDING_LOGGER.info(
+            "Funding auto-sync completed: users=%d inserted=%d pnl=%.4f errors=%d",
+            synced_users,
+            total_inserted,
+            total_pnl,
+            len(errors),
+        )
+    return {
+        "synced_users": synced_users,
+        "inserted": total_inserted,
+        "inserted_pnl_usdt": round(total_pnl, 4),
+        "errors": errors,
+    }
+
+
+async def funding_sync_loop(startup_delay_sec: float = 15.0) -> None:
+    """Background loop syncing 8h OKX funding bills on startup and after each 00/08/16 settlement."""
+    try:
+        await asyncio.sleep(max(0.0, startup_delay_sec))
+        try:
+            await asyncio.to_thread(sync_all_users_funding_bills, 2, False)
+        except Exception as exc:
+            _FUNDING_LOGGER.warning("Startup funding sync error: %s", exc)
+
+        while True:
+            wait_sec = seconds_until_next_funding_sync()
+            await asyncio.sleep(wait_sec)
+            try:
+                await asyncio.to_thread(sync_all_users_funding_bills, 2, False)
+            except Exception as exc:
+                _FUNDING_LOGGER.warning("Scheduled funding sync error: %s", exc)
+    except asyncio.CancelledError:
+        return
