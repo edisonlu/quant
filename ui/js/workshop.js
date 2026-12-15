@@ -694,6 +694,10 @@ if ($("sbTpTierList")) {
 });
 
 const WORKSHOP_PRESETS = [
+  { id: "nm_1h_4h_be", label: "神经动量 4H协同+保本分批（1H · 震荡波段）" },
+  { id: "fa_1h_4h_be", label: "鳄鱼碎形 4H过滤+保本分批（1H · 顺势突破）" },
+  { id: "dip_4h_1d_hwr", label: "顺日线回调快收 高胜率（4H · 回调快收）" },
+  { id: "grid_15m_wide", label: "宽距防爆动态网格（15M · 震荡网格）" },
   { id: "afdsa_p2_bal", label: "鳄鱼碎形 P2 旗舰（BTC/ETH · 均量50 4H）" },
   { id: "afdsa_p2_agg", label: "鳄鱼碎形 P2 全币稳健（6/6全正 · 均量100 4H）" },
   { id: "v2d", label: "神经动量 V2d 进取（4H · 回调再入 + 1D 过滤）" },
@@ -701,6 +705,119 @@ const WORKSHOP_PRESETS = [
 ];
 
 const WORKSHOP_PRESET_DEFS = {
+  nm_1h_4h_be: {
+    name: "神经动量 4H协同+保本分批",
+    desc: "1H执行+4H多周期协同，1.4R/2.8R分批止盈+TP1保本追踪，适合震荡波段",
+    engineType: "custom_tpsl",
+    timeframe: "1H",
+    conditions: [
+      {
+        type: "neural_momentum",
+        short_len: 10,
+        long_len: 25,
+        signal_len: 9,
+        w_cross: 12,
+        w_trend: 10,
+        w_accel: 4,
+        deadband: 1.0,
+        use_mtf: true,
+        htf_tf: "4H",
+        entry_mode: "pullback_resume",
+      },
+    ],
+    slMode: "atr",
+    slValue: "2.0",
+    tpMode: "rr",
+    tpTiers: [
+      { target: 1.4, close_pct: 50 },
+      { target: 2.8, close_pct: 50 },
+    ],
+    breakevenAfterTp1: true,
+    trailAfterTp1: true,
+    trailMult: "2.0",
+    sizingMode: "risk_pct",
+    riskPct: "0.02",
+    maxLev: "5.0",
+    cooldown: "2",
+    exitRegimeFlip: false,
+  },
+  fa_1h_4h_be: {
+    name: "鳄鱼碎形 4H过滤+保本分批",
+    desc: "1H鳄鱼碎形+4H EMA(8/21)方向锁，1.5R/3R分批止盈+保本移动",
+    engineType: "custom_tpsl",
+    timeframe: "1H",
+    conditions: [
+      {
+        type: "fractal_alligator",
+        strict_fractal: "high",
+        fractal_trigger: "close",
+        require_mouth_open: false,
+        min_vol_level: 40,
+        vol_lookback: 141,
+      },
+      { type: "htf_ema_regime", htf_tf: "4H", fast_period: 8, slow_period: 21 },
+    ],
+    slMode: "atr",
+    slValue: "2.2",
+    tpMode: "rr",
+    tpTiers: [
+      { target: 1.5, close_pct: 50 },
+      { target: 3.0, close_pct: 50 },
+    ],
+    breakevenAfterTp1: true,
+    trailAfterTp1: true,
+    trailMult: "2.0",
+    sizingMode: "risk_pct",
+    riskPct: "0.02",
+    maxLev: "5.0",
+    cooldown: "2",
+    exitRegimeFlip: true,
+  },
+  dip_4h_1d_hwr: {
+    name: "顺日线回调快收 (高胜率)",
+    desc: "顺1D EMA(8/21)大势 + 4H RSI(14)回调入场，2.5%快收止盈 / 10%宽止损（BTC/ETH/SOL 30d/90d/2026全正，胜率76%~100%）",
+    engineType: "custom_tpsl",
+    timeframe: "4H",
+    conditions: [
+      { type: "htf_ema_regime", htf_tf: "1D", fast_period: 8, slow_period: 21 },
+      { type: "rsi", period: 14, oversold: 42, overbought: 58 },
+    ],
+    slMode: "price_pct",
+    slValue: "10.0",
+    tpMode: "price_pct",
+    tpTiers: [
+      { target: 2.5, close_pct: 100 },
+    ],
+    breakevenAfterTp1: false,
+    trailAfterTp1: false,
+    trailMult: "2.5",
+    sizingMode: "margin_pct",
+    marginFrac: "0.50",
+    maxLev: "5.0",
+    cooldown: "1",
+    exitRegimeFlip: false,
+  },
+  grid_15m_wide: {
+    name: "宽距防爆动态网格",
+    desc: "15M宽间距(1%~3.2%) Maker网格，ER>0.30趋势自动暂停补网，2.5x上限低回撤",
+    engineType: "custom_grid",
+    timeframe: "15M",
+    grid: {
+      direction_mode: "ema_auto",
+      step_mode: "atr",
+      levels: 5,
+      max_leverage: 2.5,
+      atr_mult: 1.4,
+      step_min_pct: 0.010,
+      step_max_pct: 0.032,
+      ema_period: 200,
+      atr_period: 24,
+      er_period: 24,
+      er_pause_threshold: 0.30,
+      stop_extra_levels: 2.0,
+      cooldown_bars: 4,
+    },
+  },
   afdsa_p2_bal: {
     name: "鳄鱼碎形 P2 旗舰",
     desc: "4H 高过滤鳄鱼碎形突破 + 放量阈值40(均量50) + 2.5×ATR初始止损 + 3.5×ATR移动止盈 (BTC/ETH 旗舰 1.5% 风险)",
@@ -828,27 +945,51 @@ function applyWorkshopPreset(presetKey) {
   const p = WORKSHOP_PRESET_DEFS[presetKey];
   if (!p) return;
   resetStrategyBuilder();
+  const eng = p.engineType || "custom_tpsl";
+  state.sbEngine = eng;
   if ($("sbName")) $("sbName").value = p.name;
   if ($("sbDesc")) $("sbDesc").value = p.desc;
   if ($("sbTimeframe")) $("sbTimeframe").value = p.timeframe;
-  if ($("sbDirection")) $("sbDirection").value = "both";
-  if ($("sbAtrPeriod")) $("sbAtrPeriod").value = "14";
-  state.sbConditions = p.conditions.map((c) => Object.assign({}, c));
-  if ($("sbSlMode")) $("sbSlMode").value = "atr";
-  if ($("sbSlValue")) $("sbSlValue").value = "2.5";
-  if ($("sbTpMode")) $("sbTpMode").value = "atr_trail";
-  if ($("sbTrailMult")) $("sbTrailMult").value = p.trailMult;
-  if ($("sbBreakevenTp1")) $("sbBreakevenTp1").checked = false;
-  if ($("sbTrailAfterTp1")) $("sbTrailAfterTp1").checked = false;
-  if ($("sbSizingMode")) $("sbSizingMode").value = "risk_pct";
-  if ($("sbRiskPct")) $("sbRiskPct").value = p.riskPct;
-  if ($("sbMaxLev")) $("sbMaxLev").value = p.maxLev;
-  if ($("sbCooldown")) $("sbCooldown").value = "0";
-  if ($("sbMaxHold")) $("sbMaxHold").value = "0";
-  if ($("sbReverseSig")) $("sbReverseSig").checked = false;
-  if ($("sbExitRegimeFlip")) $("sbExitRegimeFlip").checked = Boolean(p.exitRegimeFlip);
-  renderConditionRows();
-  renderTpTierRows();
+  if (eng === "custom_grid") {
+    const g = p.grid || {};
+    if ($("sbGridDir")) $("sbGridDir").value = g.direction_mode || "ema_auto";
+    if ($("sbGridStepMode")) $("sbGridStepMode").value = g.step_mode || "atr";
+    if ($("sbGridLevels")) $("sbGridLevels").value = String(g.levels ?? 5);
+    if ($("sbGridMaxLev")) $("sbGridMaxLev").value = String(g.max_leverage ?? 2.5);
+    if ($("sbGridAtrMult")) $("sbGridAtrMult").value = String(g.atr_mult ?? 1.4);
+    if ($("sbGridStepMin")) $("sbGridStepMin").value = String(g.step_min_pct ?? 0.010);
+    if ($("sbGridStepMax")) $("sbGridStepMax").value = String(g.step_max_pct ?? 0.032);
+    if ($("sbGridFixedStep")) $("sbGridFixedStep").value = String(g.fixed_step_pct ?? 0.015);
+    if ($("sbGridEmaPeriod")) $("sbGridEmaPeriod").value = String(g.ema_period ?? 200);
+    if ($("sbGridAtrPeriod")) $("sbGridAtrPeriod").value = String(g.atr_period ?? 24);
+    if ($("sbGridErPeriod")) $("sbGridErPeriod").value = String(g.er_period ?? 24);
+    if ($("sbGridErPause")) $("sbGridErPause").value = String(g.er_pause_threshold ?? 0.30);
+    if ($("sbGridStopExtra")) $("sbGridStopExtra").value = String(g.stop_extra_levels ?? 2.0);
+    if ($("sbGridCooldown")) $("sbGridCooldown").value = String(g.cooldown_bars ?? 4);
+  } else {
+    if ($("sbDirection")) $("sbDirection").value = p.direction || "both";
+    if ($("sbAtrPeriod")) $("sbAtrPeriod").value = p.atrPeriod || "14";
+    state.sbConditions = (p.conditions || []).map((c) => Object.assign({}, c));
+    if ($("sbSlMode")) $("sbSlMode").value = p.slMode || "atr";
+    if ($("sbSlValue")) $("sbSlValue").value = p.slValue || "2.5";
+    if ($("sbTpMode")) $("sbTpMode").value = p.tpMode || "atr_trail";
+    if (Array.isArray(p.tpTiers) && p.tpTiers.length) {
+      state.sbTpTiers = p.tpTiers.map((t) => Object.assign({}, t));
+    }
+    if ($("sbTrailMult")) $("sbTrailMult").value = p.trailMult || "2.5";
+    if ($("sbBreakevenTp1")) $("sbBreakevenTp1").checked = Boolean(p.breakevenAfterTp1);
+    if ($("sbTrailAfterTp1")) $("sbTrailAfterTp1").checked = Boolean(p.trailAfterTp1);
+    if ($("sbSizingMode")) $("sbSizingMode").value = p.sizingMode || "risk_pct";
+    if ($("sbRiskPct")) $("sbRiskPct").value = p.riskPct || "0.015";
+    if ($("sbMarginFrac")) $("sbMarginFrac").value = p.marginFrac || "0.30";
+    if ($("sbMaxLev")) $("sbMaxLev").value = p.maxLev || "1.5";
+    if ($("sbCooldown")) $("sbCooldown").value = p.cooldown ?? "0";
+    if ($("sbMaxHold")) $("sbMaxHold").value = p.maxHold ?? "0";
+    if ($("sbReverseSig")) $("sbReverseSig").checked = Boolean(p.reverseSig);
+    if ($("sbExitRegimeFlip")) $("sbExitRegimeFlip").checked = Boolean(p.exitRegimeFlip);
+    renderConditionRows();
+    renderTpTierRows();
+  }
   syncStrategyBuilderVisibility();
   if ($("sbPresetSelect")) $("sbPresetSelect").value = presetKey;
   setSbBanner("ok", `已载入「${p.name}」模板，可直接试跑回测或保存。`);
