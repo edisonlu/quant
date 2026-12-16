@@ -585,7 +585,10 @@ function renderPreviewBacktestChart() {
   const kpis = [
     { lbl: "期末净值", val: `${fmtNum(m.end_usdt)} U`, cls: Number(m.end_usdt) >= Number(m.initial_usdt) ? "pos" : "neg" },
     { lbl: "区间收益率", val: `${fmtNum(m.ret_pct, 2, true)}%`, cls: clsSigned(m.ret_pct) },
-    { lbl: "最大回撤", val: `${fmtNum(m.dd_pct, 2)}%`, cls: "neg" },
+    { lbl: "数据截至 (UTC)", val: String(m.end_utc || "").slice(0, 16).replace("T", " "), cls: "" },
+    { lbl: "预热 K 线数", val: Object.values(m.warmup_bars || {}).join(" / "), cls: "" },
+    { lbl: "日级最大回撤", val: `${fmtNum(m.dd_pct, 2)}%`, cls: "neg" },
+    { lbl: "K线收盘最大回撤", val: `${fmtNum(m.bar_dd_pct, 2)}%`, cls: "neg" },
     { lbl: "夏普 / 交易数", val: `${fmtNum(m.sharpe, 2)} / ${m.trades ?? 0} 笔`, cls: "" },
     { lbl: "胜率 / 手续费", val: `${fmtNum(m.win_rate_pct, 1)}% / ${fmtNum(m.fees, 2)} U`, cls: "" },
   ];

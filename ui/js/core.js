@@ -267,6 +267,7 @@ function resetUserSessionState() {
   closePodFillsDrawer();
   state.podsData = null;
   state.lastOverview = null;
+  resetPositionCheck();
   state.customRun = null;
   state.strategies = [];
   state.customStrategies = [];
@@ -478,6 +479,7 @@ function switchView(view, opts = {}) {
   if (!_VALID_VIEWS.has(targetView)) targetView = "desk";
 
   state.activeView = targetView;
+  if (targetView === "desk") refreshPositionCheck();
   document.documentElement.classList.add("app-hydrated");
   document.documentElement.dataset.bootView = targetView;
 

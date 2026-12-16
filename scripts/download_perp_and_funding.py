@@ -488,7 +488,15 @@ def ensure_backtest_data(
     if ex not in ("okx", "binance"):
         raise ValueError(f"Unsupported exchange: {exchange}")
     raw_periods = [str(p).strip() for p in (periods or ["2024", "2026"]) if str(p).strip()]
-    req_periods = list(dict.fromkeys("2026" if p in ("30d", "90d") else p for p in raw_periods))
+    now = datetime.now(timezone.utc)
+    req_periods = []
+    for p in raw_periods:
+        if p in ("30d", "90d"):
+            oldest = now - timedelta(days=int(p[:-1]) + 90)
+            req_periods.extend(str(y) for y in range(oldest.year, now.year + 1))
+        else:
+            req_periods.append(p)
+    req_periods = list(dict.fromkeys(req_periods))
     tf_alias = {"5MIN": "5M", "15MIN": "15M"}
     req_tfs = list(
         dict.fromkeys(
@@ -503,12 +511,10 @@ def ensure_backtest_data(
         bin_sym = f"{coin}USDT"
         okx_sym = f"{coin}-USDT-SWAP"
         for period in req_periods:
-            if period == "2024":
-                start_ym, end_ym = "2024-01", "2024-12"
-            elif period == "2026":
-                start_ym, end_ym = "2026-01", "2026-11"
-            else:
+            if not period.isdigit() or len(period) != 4 or int(period) > now.year:
                 raise ValueError(f"Unsupported period: {period}")
+            start_ym = f"{period}-01"
+            end_ym = now.strftime("%Y-%m") if int(period) == now.year else f"{period}-12"
 
             if ex == "binance":
                 kp = data_dir / f"{bin_sym}-PERP-1h-{period}.csv"
@@ -522,9 +528,9 @@ def ensure_backtest_data(
                     fp = data_dir / f"{bin_sym}-funding-2024.csv"
                     tasks.setdefault(fp, ("bin_fund", (bin_sym, "2024-01", "2024-12", fp)))
                 else:
-                    fp_bin = data_dir / f"{bin_sym}-funding-2026.csv"
+                    fp_bin = data_dir / f"{bin_sym}-funding-{period}.csv"
                     fp_okx = data_dir / f"OKX-{coin}-SWAP-funding.csv"
-                    tasks.setdefault(fp_bin, ("bin_fund", (bin_sym, "2026-01", "2026-11", fp_bin)))
+                    tasks.setdefault(fp_bin, ("bin_fund", (bin_sym, start_ym, end_ym, fp_bin)))
                     tasks.setdefault(fp_okx, ("okx_fund", (okx_sym, fp_okx)))
 
             for tf in req_tfs:

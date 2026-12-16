@@ -177,6 +177,11 @@ class PerpCandleFlip(BasePodStrategy):
         vol_ma20 = (sum(self._vol_window) / len(self._vol_window)) if len(self._vol_window) >= 5 else 0.0
         prev_streak_snap = self._prev_streak
 
+        if bar.ts_event < self.trading_start_ns:
+            self._prev_streak = (self._prev_streak + 1 if cur_dir == self._prev_dir else 1) if cur_dir else 0
+            self._prev_dir, self._prev_body = cur_dir, cur_body
+            self._vol_window.append(vol)
+            return
         if self.check_pod_daily_loss_limit(bar, close):
             self._entry_price = None
 

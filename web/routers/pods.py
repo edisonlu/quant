@@ -11,6 +11,7 @@ from decimal import ROUND_DOWN
 import hashlib
 import hmac
 import json
+import math
 import subprocess
 import sys
 import time
@@ -119,19 +120,13 @@ def api_save_pods(
 
         proc_st = st.get_proc_mgr(ws).status()
         running_ids = {pid for pid, s in (proc_st.get("pods") or {}).items() if s.get("running")}
-        for pid in running_ids:
-            if pid not in new_map:
-                raise HTTPException(status_code=400, detail=f"独立仓 {pid} 正在运行中，禁止删除，请先停止。")
-            npod = new_map[pid]
-            if not npod.enabled:
-                raise HTTPException(status_code=400, detail=f"独立仓 {pid} 正在运行中，禁止取消启用，请先停止。")
-            opd = old_map.get(pid)
-            if opd is not None and st.trading_fields_changed(opd, npod) and st.pod_open_position_qty(ws, pid) > 1e-9:
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"独立仓 {pid} 当前仍有未平持仓，为保护移动止损与保证金已拦截交易参数修改；请平仓停止后再调参。",
-                )
-
+        for pid, old in old_map.items():
+            new = new_map.get(pid)
+            if (new is None or st.trading_fields_changed(old, new) or new.enabled != old.enabled):
+                if st.pod_open_position_qty(ws, pid) > 1e-9:
+                    raise HTTPException(409, f"{pid} 仍有持仓，禁止删除、切换或修改交易参数")
+                if pid in running_ids:
+                    raise HTTPException(409, f"{pid} 运行中，请通过单仓接口调整")
         cfg = PodPortfolioConfig(
             version=payload.version,
             region=payload.region,
@@ -229,14 +224,11 @@ def api_update_single_pod(
     trading_changed = st.trading_fields_changed(old_pod, new_pod)
 
     pref_res: dict[str, Any] = {}
+    if (trading_changed or old_pod.enabled != new_pod.enabled) and st.pod_open_position_qty(ws, pod_id) > 1e-9:
+        raise HTTPException(409, "仓位尚未平仓，禁止修改交易参数或切换方案")
     if is_running:
         if not new_pod.enabled:
             raise HTTPException(status_code=400, detail="该仓位正在运行中，禁止取消启用，请先停止。")
-        if trading_changed and st.pod_open_position_qty(ws, pod_id) > 1e-9:
-            raise HTTPException(
-                status_code=409,
-                detail="该仓位当前仍有未平持仓，为保护移动止损与保证金已拦截交易参数修改；仅允许修改仓位名称，或平仓停止后再调参。",
-            )
         if trading_changed:
             mgr._check_coin_conflict(cfg, new_pod)
             pref_res = mgr._preflight_okx_before_pod_start(new_pod)
@@ -501,7 +493,31 @@ def _floor_qty_str(qty: float, lot_sz_str: str) -> tuple[Decimal, str]:
     return floored, text
 
 
+def _checked_rows(result: dict, label: str) -> list:
+    if result.get("code") != "0" or not isinstance(result.get("data"), list):
+        raise HTTPException(502, f"{label}失败，未确认持仓，请对账")
+    return result["data"]
+
+
+def _terminal_order(user_id: int, inst_id: str, ord_id: str) -> dict:
+    for _ in range(12):
+        result = _okx_demo_signed_request(user_id, "GET", f"/api/v5/trade/order?instId={inst_id}&ordId={ord_id}")
+        rows = _checked_rows(result, "查询平仓订单")
+        if len(rows) == 1 and rows[0].get("ordId") == ord_id and rows[0].get("state") in ("filled", "canceled"):
+            return rows[0]
+        time.sleep(0.25)
+    raise HTTPException(502, f"订单 {ord_id} 状态未确认，请对账，勿重复下单")
+
+
 def _close_pod_sync(ws: TenantWorkspace, pod_id: str) -> dict[str, Any]:
+    with st.get_proc_mgr(ws).lifecycle_lock:
+        try:
+            return _close_locked(ws, pod_id)
+        except HTTPException as exc:
+            raise HTTPException(exc.status_code, f"{pod_id} 平仓未完成，请检查策略启停状态。{exc.detail}") from exc
+
+
+def _close_locked(ws: TenantWorkspace, pod_id: str) -> dict[str, Any]:
     """Stop one pod, cancel its safe orders, close only its virtual qty on OKX Demo, and settle ledger."""
     cfg = load_pods_config(ws.pods_path, create_if_missing=True)
     pod = next((p for p in cfg.pods if p.pod_id == pod_id), None)
@@ -531,7 +547,7 @@ def _close_pod_sync(ws: TenantWorkspace, pod_id: str) -> dict[str, Any]:
             continue
         if st.is_grid_strategy_id(pod.strategy_id):
             pending_res = _okx_demo_signed_request(ws.user_id, "GET", f"/api/v5/trade/orders-pending?instId={inst_id}")
-            for ord_item in pending_res.get("data") or []:
+            for ord_item in _checked_rows(pending_res, "查询挂单"):
                 ord_id = str(ord_item.get("ordId") or "")
                 if not ord_id:
                     continue
@@ -544,6 +560,8 @@ def _close_pod_sync(ws: TenantWorkspace, pod_id: str) -> dict[str, Any]:
                 c_data = (c_res.get("data") or [{}])[0]
                 if c_res.get("code") == "0" and c_data.get("sCode") == "0":
                     canceled_orders += 1
+                else:
+                    raise HTTPException(502, "撤单未确认，请先核对挂单")
 
     stores: list[PodStateStore] = [PodStateStore(pod_state_file(pod_id, ws.state_dir))]
     if ws.is_legacy_owner:
@@ -552,11 +570,20 @@ def _close_pod_sync(ws: TenantWorkspace, pod_id: str) -> dict[str, Any]:
             stores.append(PodStateStore(legacy_path))
 
     closed_positions: list[dict[str, Any]] = []
+    seen = set()
+    verified = set()
     for store in stores:
         all_rows = store.read_all()
         for key, raw in list(all_rows.items()):
             if not isinstance(raw, dict) or raw.get("pod_id") != pod_id:
                 continue
+            if key in seen:
+                continue
+            seen.add(key)
+            if (raw.get("rule_state") or {}).get("pending"):
+                raise HTTPException(409, "策略减仓订单尚未确认，请先对账")
+            if raw.get("reconciliation"):
+                raise HTTPException(409, f"待对账订单 {raw['reconciliation']}，禁止重复平仓")
             v_qty = float(raw.get("virtual_qty") or 0.0)
             if abs(v_qty) <= 1e-9:
                 continue
@@ -565,32 +592,26 @@ def _close_pod_sync(ws: TenantWorkspace, pod_id: str) -> dict[str, Any]:
             inst_id = nautilus_inst.replace(".OKX", "")
             coin = inst_id.split("-")[0].upper()
 
-            pos_res = _okx_demo_signed_request(ws.user_id, "GET", f"/api/v5/account/positions?instId={inst_id}")
-            pos_rows = pos_res.get("data") or []
-            okx_pos = 0.0
-            actual_mgn_mode = pod.margin_mode
-            for pr in pos_rows:
-                p_val = float(pr.get("pos") or 0.0)
-                if abs(p_val) > 1e-12:
-                    okx_pos = p_val
-                    actual_mgn_mode = str(pr.get("mgnMode") or pod.margin_mode)
-                    break
+            verified.add(inst_id)
+            okx_pos, actual_mgn_mode = st.confirmed_position(ws.user_id, inst_id, pod.margin_mode)
+            if actual_mgn_mode != pod.margin_mode or not math.isclose(okx_pos, v_qty, rel_tol=0, abs_tol=1e-9):
+                raise HTTPException(409, f"{inst_id} 交易所持仓 {okx_pos} 与账本 {v_qty} 不一致，请对账")
 
             inst_res = _okx_demo_signed_request(ws.user_id, "GET", f"/api/v5/public/instruments?instType=SWAP&instId={inst_id}")
-            inst_meta = (inst_res.get("data") or [{}])[0]
-            lot_sz = str(inst_meta.get("lotSz") or "0.01")
-            min_sz = str(inst_meta.get("minSz") or "0.01")
-            ct_val = float(inst_meta.get("ctVal") or st.get_swap_ct_val(coin))
-
-            if okx_pos * v_qty > 0.0:
-                exec_dec, sz_str = _floor_qty_str(min(abs(v_qty), abs(okx_pos)), lot_sz)
-            else:
-                exec_dec, sz_str = Decimal("0"), "0"
-
+            meta = _checked_rows(inst_res, "查询合约规格")
+            if len(meta) != 1 or meta[0].get("instId") != inst_id:
+                raise HTTPException(502, "合约规格未确认")
+            lot_sz, min_sz, ct_val = (meta[0][k] for k in ("lotSz", "minSz", "ctVal"))
+            ct_val = float(ct_val)
+            if not math.isfinite(ct_val) or ct_val <= 0 or Decimal(lot_sz) <= 0 or Decimal(min_sz) <= 0:
+                raise HTTPException(502, "合约规格异常，已停止平仓")
+            exec_dec, sz_str = _floor_qty_str(abs(okx_pos), lot_sz)
             ledger_st = store.load_or_init(pod_id, nautilus_inst, float(pod.initial_capital_usdt) / max(1, len(pod.coins)))
             if exec_dec >= Decimal(min_sz):
                 side = "sell" if v_qty > 0.0 else "buy"
                 cl_ord_id = "cls" + uuid.uuid4().hex[:20]
+                ledger_st.reconciliation = cl_ord_id
+                store.save(ledger_st)
                 order_res = _okx_demo_signed_request(
                     ws.user_id,
                     "POST",
@@ -607,24 +628,28 @@ def _close_pod_sync(ws: TenantWorkspace, pod_id: str) -> dict[str, Any]:
                 )
                 o_data = (order_res.get("data") or [{}])[0]
                 if order_res.get("code") != "0" or o_data.get("sCode") != "0":
+                    if o_data.get("sCode") and o_data["sCode"] != "0":
+                        ledger_st.reconciliation = ""
+                        store.save(ledger_st)
                     raise HTTPException(
                         status_code=502,
                         detail=f"OKX 平仓下单失败 ({inst_id}): {o_data.get('sMsg') or order_res.get('msg') or o_data.get('sCode')}",
                     )
                 ord_id = str(o_data.get("ordId") or "")
-                od: dict[str, Any] = {}
-                fill_px = 0.0
-                for _ in range(4):
-                    time.sleep(0.25)
-                    q_res = _okx_demo_signed_request(ws.user_id, "GET", f"/api/v5/trade/order?instId={inst_id}&ordId={ord_id}")
-                    od = (q_res.get("data") or [{}])[0]
-                    if od.get("avgPx"):
-                        fill_px = float(od["avgPx"])
-                        break
-                if fill_px <= 0.0:
-                    tkr_res = _okx_demo_signed_request(ws.user_id, "GET", f"/api/v5/market/ticker?instId={inst_id}")
-                    fill_px = float(((tkr_res.get("data") or [{}])[0]).get("last") or 0.0)
-
+                if not ord_id:
+                    raise HTTPException(502, f"订单号缺失，请核对 {cl_ord_id}")
+                od = _terminal_order(ws.user_id, inst_id, ord_id)
+                if od.get("accFillSz") in (None, ""):
+                    raise HTTPException(502, f"订单 {ord_id} 缺少累计成交量，请对账")
+                filled = Decimal(od["accFillSz"])
+                if filled == 0 and od["state"] == "canceled":
+                    ledger_st.reconciliation = ""
+                    store.save(ledger_st)
+                    raise HTTPException(409, "平仓订单已取消，未成交")
+                fill_px = float(od.get("avgPx") or 0)
+                if not (filled.is_finite() and 0 < filled <= exec_dec and math.isfinite(fill_px) and fill_px > 0):
+                    raise HTTPException(502, "成交数据异常，请对账")
+                exec_dec = filled
                 entry_px = ledger_st.entry_price
                 sign = 1.0 if v_qty > 0.0 else -1.0
                 realized = (
@@ -632,21 +657,26 @@ def _close_pod_sync(ws: TenantWorkspace, pod_id: str) -> dict[str, Any]:
                     if entry_px is not None and fill_px > 0.0
                     else 0.0
                 )
-                fee_raw = float(od.get("fee") or 0.0)
-                fee_usdt = -fee_raw if fee_raw < 0.0 else 0.0
+                fee_raw = float(od.get("fee") or "nan")
+                if not math.isfinite(fee_raw) or od.get("feeCcy", "USDT") != "USDT":
+                    raise HTTPException(502, "手续费未确认，请对账")
+                fee_usdt = -fee_raw
 
                 ledger_st.realized_pnl_usdt += realized
                 ledger_st.total_fees_usdt += fee_usdt
-                ledger_st.virtual_qty = 0.0
-                ledger_st.entry_price = None
-                ledger_st.extreme_price = None
-                ledger_st.trades_count += 1
-                if realized > 0.0:
-                    ledger_st.wins_count += 1
+                remaining = v_qty - sign * float(filled)
+                ledger_st.virtual_qty = remaining if abs(remaining) > 1e-9 else 0.0
+                if not ledger_st.virtual_qty:
+                    ledger_st.entry_price = None
+                    ledger_st.extreme_price = None
+                    ledger_st.rule_state = {}
+                    ledger_st.trades_count += 1
+                    if realized > 0.0:
+                        ledger_st.wins_count += 1
                 store.save(ledger_st)
 
                 try:
-                    FillsDB(ws.fills_db_path).record_fill(
+                    inserted = FillsDB(ws.fills_db_path).record_fill(
                         {
                             "ts_utc": datetime.now(timezone.utc).isoformat(),
                             "ts_ns": time.time_ns(),
@@ -667,16 +697,26 @@ def _close_pod_sync(ws: TenantWorkspace, pod_id: str) -> dict[str, Any]:
                             "realized_pnl_usdt": realized,
                             "net_pnl_usdt": realized - fee_usdt,
                             "pos_before": v_qty,
-                            "pos_after": 0.0,
-                            "entry_price_after": None,
+                            "pos_after": ledger_st.virtual_qty,
+                            "entry_price_after": ledger_st.entry_price,
                             "equity_after": ledger_st.equity_usdt(),
                             "venue_order_id": ord_id,
                             "trade_id": f"manual_{ord_id or int(time.time() * 1000)}",
                             "source": "manual_close",
                         }
                     )
-                except Exception:
-                    pass
+                    if not inserted:
+                        raise ValueError("重复成交流水")
+                except Exception as exc:
+                    raise HTTPException(500, f"订单 {ord_id} 已成交，流水写入失败，请对账") from exc
+
+                actual, _ = st.confirmed_position(ws.user_id, inst_id, actual_mgn_mode)
+                if not math.isclose(actual, ledger_st.virtual_qty, rel_tol=0, abs_tol=1e-9):
+                    raise HTTPException(409, f"订单 {ord_id} 成交后持仓不一致，请对账")
+                ledger_st.reconciliation = ""
+                store.save(ledger_st)
+                if ledger_st.virtual_qty:
+                    raise HTTPException(409, f"部分成交 {filled} 张，剩余 {actual} 张，策略已停止")
 
                 closed_positions.append(
                     {
@@ -691,23 +731,13 @@ def _close_pod_sync(ws: TenantWorkspace, pod_id: str) -> dict[str, Any]:
                     }
                 )
             else:
-                ledger_st.virtual_qty = 0.0
-                ledger_st.entry_price = None
-                ledger_st.extreme_price = None
-                store.save(ledger_st)
-                warnings.append(f"{inst_id} OKX 净仓已无同向持仓 (okx_pos={okx_pos})，已同步清零本地账本。")
-                closed_positions.append(
-                    {
-                        "inst_id": inst_id,
-                        "side": "none",
-                        "qty": 0.0,
-                        "fill_px": 0.0,
-                        "realized_pnl_usdt": 0.0,
-                        "fee_usdt": 0.0,
-                        "ord_id": "",
-                        "exchange_already_flat": True,
-                    }
-                )
+                raise HTTPException(409, f"{inst_id} 低于最小下单量，保留账本，请对账")
+
+    # An absent/flat local ledger alone cannot establish that the venue is flat.
+    for inst_id in set(pod_insts) - verified:
+        actual, _ = st.confirmed_position(ws.user_id, inst_id, pod.margin_mode)
+        if actual:
+            raise HTTPException(409, f"{inst_id} 本地空仓但交易所有持仓，请对账")
 
     for grid_snap in ws.state_dir.glob(f"grid_{pod_id}_*.json"):
         try:
@@ -725,8 +755,6 @@ def _close_pod_sync(ws: TenantWorkspace, pod_id: str) -> dict[str, Any]:
         pnl_sum = sum(float(c["realized_pnl_usdt"]) for c in executed)
         desc = "、".join(f"{c['inst_id']} {c['qty']}张 @ {c['fill_px']:.4g}" for c in executed)
         parts.append(f"市价平仓 {desc}（已实现 {pnl_sum:+.2f} U）")
-    elif closed_positions:
-        parts.append("已同步清零本地账本")
     elif not parts:
         parts.append("当前空仓，无需平仓")
 
@@ -744,20 +772,35 @@ def _close_pod_sync(ws: TenantWorkspace, pod_id: str) -> dict[str, Any]:
 
 
 def _close_all_pods_sync(ws: TenantWorkspace) -> dict[str, Any]:
-    """Market-close every pod holding an open ledger qty on OKX Demo, then stop all running pods."""
+    with st.get_proc_mgr(ws).lifecycle_lock:
+        return _close_all_locked(ws)
+
+
+def _close_all_locked(ws: TenantWorkspace) -> dict[str, Any]:
+    """Stop new entries before checking individual positions. Report every failed close."""
     cfg = load_pods_config(ws.pods_path, create_if_missing=True)
     closed_pods: list[str] = []
     warnings: list[str] = []
-    for p in cfg.pods:
-        if st.pod_open_position_qty(ws, p.pod_id) > 1e-9:
-            res = _close_pod_sync(ws, p.pod_id)
-            closed_pods.append(p.pod_id)
-            warnings.extend(res.get("warnings") or [])
-
     mgr = st.get_proc_mgr(ws)
-    st_before = mgr.status()
-    running_before = int(st_before.get("running_count", 0))
+    status = mgr.status()
+    running_before = int(status.get("running_count", 0))
+    running = {pid for pid, row in status.get("pods", {}).items() if row.get("running")}
     mgr.stop_all()
+    errors = []
+    for p in cfg.pods:
+        try:
+            has_qty = st.pod_open_position_qty(ws, p.pod_id) > 1e-9
+            if p.pod_id in running or has_qty:
+                res = _close_pod_sync(ws, p.pod_id)
+                if res["closed_positions"]:
+                    closed_pods.append(p.pod_id)
+                warnings.extend(res.get("warnings") or [])
+        except HTTPException as exc:
+            errors.append(str(exc.detail))
+        except ValueError as exc:
+            errors.append(f"{p.pod_id} 账本或成交数据异常，请对账。{exc}")
+    if errors:
+        raise HTTPException(409, "已停止策略，存在未确认仓位。" + "；".join(errors))
     return {
         "ok": True,
         "closed_pods": closed_pods,

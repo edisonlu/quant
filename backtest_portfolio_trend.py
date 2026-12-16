@@ -23,7 +23,6 @@ from nautilus_trader.model.identifiers import Venue
 from nautilus_trader.model.objects import Money
 from nautilus_trader.persistence.wranglers import BarDataWrangler
 
-from backtest_perp_trend import _parse_commissions
 from backtest_perp_trend import _parse_money
 from backtest_perp_trend import load_1h_csv
 from backtest_perp_trend import load_funding_csv
@@ -70,7 +69,7 @@ def _load_coin_data(exchange: str, coin: str, period: str) -> tuple[pd.DataFrame
         if period == "2024":
             df_fund = load_funding_csv(Path(f"data/{bin_sym}-funding-2024.csv"))
         else:
-            bin_f = load_funding_csv(Path(f"data/{bin_sym}-funding-2026.csv"))
+            bin_f = load_funding_csv(Path(f"data/{bin_sym}-funding-{period}.csv"))
             okx_f = load_funding_csv(Path(f"data/OKX-{coin_u}-SWAP-funding.csv"))
             if not bin_f.empty and not okx_f.empty:
                 cutoff = okx_f.index[0]
@@ -90,109 +89,74 @@ def _reconstruct_multi_coin_equity(
     inst_to_coin: dict[str, str],
     coin_1h: dict[str, pd.DataFrame],
     coin_funding: dict[str, pd.DataFrame],
-    positions_report: pd.DataFrame,
+    fills_report: pd.DataFrame,
+    *,
+    start: pd.Timestamp | None = None,
+    end: pd.Timestamp | None = None,
+    bar_equity: bool = False,
 ) -> tuple[pd.Series, float, float, dict[str, dict[str, float | int]]]:
-    """Reconstruct daily UTC equity, funding cashflows, and per-coin stats."""
-    start_ts = max(df.index[0] for df in coin_1h.values())
-    end_ts = min(df.index[-1] for df in coin_1h.values())
+    """Replay linear, unit-multiplier fills. Funding uses post-fill inventory on ties."""
+    start = start or max(df.index[0] for df in coin_1h.values())
+    end = end or min(df.index[-1] for df in coin_1h.values())
+    if start >= end:
+        raise ValueError("No overlapping market data")
+    grid = pd.date_range(start.ceil("1D"), end.floor("1D"), freq="1D")
+    grid = grid.union(pd.DatetimeIndex([start, end]))
+    if bar_equity:
+        for df in coin_1h.values():
+            grid = grid.union(df.loc[start:end].index)
+    equity = pd.Series(starting_usdt, index=grid, dtype=float)
+    grouped = {coin: [] for coin in coins}
+    if not fills_report.empty:
+        for fill in fills_report.sort_values("ts_event", kind="stable").itertuples():
+            grouped[inst_to_coin[str(fill.instrument_id)]].append(fill)
 
-    trades: list[dict] = []
-    breakdown: dict[str, dict[str, float | int]] = {
-        c: {"trades": 0, "wins": 0, "realized_pnl": 0.0, "fees": 0.0, "funding": 0.0, "net_pnl": 0.0}
-        for c in coins
-    }
-
-    if not positions_report.empty:
-        for _, row in positions_report.iterrows():
-            coin = inst_to_coin[str(row["instrument_id"])]
-            ts_open = pd.Timestamp(row["ts_opened"])
-            if ts_open.tzinfo is None:
-                ts_open = ts_open.tz_localize("UTC")
-            ts_close_raw = row["ts_closed"]
-            if pd.isna(ts_close_raw):
-                ts_close = end_ts
-                is_closed = False
+    breakdown = {}
+    for coin in coins:
+        px = coin_1h[coin]["close"].sort_index()
+        rates = coin_funding[coin].loc[start:end, "funding_rate"].astype(float)
+        qty = cash = fees = cycle = 0.0
+        trades = wins = 0
+        inventory = {}
+        for fill in grouped[coin]:
+            ts = pd.Timestamp(fill.ts_event)
+            if ts > end:
+                break
+            delta = float(fill.last_qty) * (1 if fill.order_side == "BUY" else -1)
+            price = float(fill.last_px)
+            fee = _parse_money(fill.commission) if fill.commission else 0.0
+            fees += fee
+            cash -= delta * price + fee
+            after = qty + delta
+            if abs(after) < 1e-12:
+                after = 0.0
+            if qty and qty * after <= 0:
+                # Split a reversing fill between the old and new trade.
+                cycle += qty * price - fee * abs(qty / delta)
+                trades += 1
+                wins += int(cycle > 0)
+                cycle = -after * price - fee * abs(after / delta)
             else:
-                ts_close = pd.Timestamp(ts_close_raw)
-                if ts_close.tzinfo is None:
-                    ts_close = ts_close.tz_localize("UTC")
-                is_closed = True
-
-            side_sign = 1.0 if str(row["entry"]).upper() == "BUY" else -1.0
-            qty = float(row["peak_qty"])
-            avg_open = float(row["avg_px_open"])
-            comm = _parse_commissions(row["commissions"])
-            realized = _parse_money(row["realized_pnl"])
-            trades.append(
-                {
-                    "coin": coin,
-                    "ts_open": ts_open,
-                    "ts_close": ts_close,
-                    "is_closed": is_closed,
-                    "side_sign": side_sign,
-                    "qty": qty,
-                    "avg_open": avg_open,
-                    "comm": comm,
-                    "realized": realized,
-                }
-            )
-            if is_closed:
-                breakdown[coin]["trades"] += 1
-                if realized > 0:
-                    breakdown[coin]["wins"] += 1
-            breakdown[coin]["realized_pnl"] += realized
-            breakdown[coin]["fees"] += comm
-
-    funding_events: list[tuple[pd.Timestamp, float]] = []
-    for coin in coins:
-        df_f = coin_funding[coin]
-        px_series = coin_1h[coin]["close"]
-        coin_trades = [t for t in trades if t["coin"] == coin]
-        if df_f.empty or not coin_trades:
-            continue
-        f_sub = df_f[(df_f.index >= start_ts) & (df_f.index <= end_ts)]
-        for ts_f, f_row in f_sub.iterrows():
-            rate = float(f_row["funding_rate"])
-            px_at_f = float(px_series.asof(ts_f))
-            if pd.isna(px_at_f):
-                continue
-            for tr in coin_trades:
-                if tr["ts_open"] <= ts_f < tr["ts_close"]:
-                    cf = -tr["side_sign"] * tr["qty"] * px_at_f * rate
-                    funding_events.append((ts_f, cf))
-                    breakdown[coin]["funding"] += cf
-
-    for coin in coins:
-        breakdown[coin]["net_pnl"] = (
-            float(breakdown[coin]["realized_pnl"]) + float(breakdown[coin]["funding"])
-        )
-
-    total_fees = sum(tr["comm"] for tr in trades)
-    total_funding = sum(cf for _, cf in funding_events)
-
-    daily_grid = pd.date_range(
-        start=start_ts.ceil("1D"),
-        end=end_ts.floor("1D"),
-        freq="1D",
-        tz="UTC",
-    )
-    eval_points = sorted({start_ts, *daily_grid.tolist(), end_ts})
-
-    equity_vals: list[float] = []
-    for ts in eval_points:
-        cum_realized = sum(
-            tr["realized"] for tr in trades if tr["is_closed"] and tr["ts_close"] <= ts
-        )
-        open_mtm = 0.0
-        for tr in trades:
-            if tr["ts_open"] <= ts and not (tr["is_closed"] and tr["ts_close"] <= ts):
-                px = float(coin_1h[tr["coin"]]["close"].asof(ts))
-                open_mtm += tr["side_sign"] * tr["qty"] * (px - tr["avg_open"]) - 0.5 * tr["comm"]
-        cum_fund = sum(cf for t_f, cf in funding_events if t_f <= ts)
-        equity_vals.append(starting_usdt + cum_realized + open_mtm + cum_fund)
-
-    daily_equity = pd.Series(equity_vals, index=pd.DatetimeIndex(eval_points, tz="UTC"))
-    return daily_equity, total_fees, total_funding, breakdown
+                cycle -= delta * price + fee
+            qty = after
+            inventory[ts] = (qty, cash)
+        funding = 0.0
+        if inventory:
+            timeline = grid.union(rates.index)
+            states = pd.DataFrame.from_dict(inventory, orient="index", columns=["qty", "cash"])
+            states = states.reindex(timeline, method="ffill").fillna(0.0)
+            marks = px.reindex(timeline, method="ffill")
+            if marks[states.qty != 0].isna().any():
+                raise ValueError(f"{coin} 缺少持仓估值价格")
+            value = states.qty * marks.fillna(0)
+            flows = -value * rates.reindex(timeline, fill_value=0.0)
+            funding = float(flows.sum())
+            equity += (states.cash + value + flows.cumsum()).loc[grid]
+        net = cash + qty * float(px.asof(end)) + funding
+        breakdown[coin] = dict(trades=trades, wins=wins, fees=fees, funding=funding,
+                               realized_pnl=cash if not qty else cash - cycle, net_pnl=net)
+    return (equity, sum(b["fees"] for b in breakdown.values()),
+            sum(b["funding"] for b in breakdown.values()), breakdown)
 
 
 def run_multi_coin_portfolio(
@@ -272,7 +236,7 @@ def run_multi_coin_portfolio(
         inst_to_coin[str(instrument.id)] = coin_u
 
     engine.run()
-    positions_report = engine.trader.generate_positions_report()
+    fills = engine.trader.generate_fills_report()
     engine.dispose()
 
     daily_equity, total_fees, net_funding, breakdown = _reconstruct_multi_coin_equity(
@@ -281,7 +245,7 @@ def run_multi_coin_portfolio(
         inst_to_coin=inst_to_coin,
         coin_1h=coin_1h,
         coin_funding=coin_funding,
-        positions_report=positions_report,
+        fills_report=fills,
     )
 
     total_trades = sum(int(v["trades"]) for v in breakdown.values())

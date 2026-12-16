@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import math
+import shutil
 import os
 import threading
 from dataclasses import asdict
@@ -31,6 +33,9 @@ def read_all_pod_ledgers(state_dir: Path = DEFAULT_STATE_DIR) -> dict[str, dict[
     if legacy.exists():
         merged.update(PodStateStore(legacy).read_all())
     if state_dir.exists():
+        for backup in state_dir.glob("pod_*.json.bak"):
+            if not backup.with_suffix("").exists():
+                raise LedgerReadError(f"账本 {backup.with_suffix('').name} 丢失，请核对备份及持仓")
         for p in sorted(state_dir.glob("pod_*.json")):
             merged.update(PodStateStore(p).read_all())
     return merged
@@ -372,6 +377,8 @@ class PodLedgerState:
     wins_count: int = 0
     last_bar_ts_ns: int = 0
     updated_at: str = ""
+    rule_state: dict[str, Any] = field(default_factory=dict)
+    reconciliation: str = ""
 
     def equity_usdt(self, mark_price: float | None = None, multiplier: float = 1.0) -> float:
         """Independent pod equity = initial + realized - fees + unrealized MTM."""
@@ -385,6 +392,10 @@ class PodLedgerState:
         return eq
 
 
+class LedgerReadError(ValueError):
+    """Existing ledger is unreadable. Never replace it with fresh state."""
+
+
 class PodStateStore:
     """Thread-safe JSON persistence for per-pod isolated ledgers."""
 
@@ -396,18 +407,39 @@ class PodStateStore:
         return f"{pod_id}::{instrument_id}"
 
     def _read_all_unlocked(self) -> dict[str, dict[str, Any]]:
-        if not self.path.exists():
-            return {}
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except Exception:
-            return {}
+            if not isinstance(data, dict) or not data:
+                raise ValueError("缺少账本记录")
+            for key, row in data.items():
+                if not isinstance(row, dict) or key != self._key(row["pod_id"], row["instrument_id"]):
+                    raise ValueError("账本标识不匹配")
+                if not isinstance(row.get("rule_state", {}), dict):
+                    raise ValueError("无效止盈状态")
+                qty = float(row["virtual_qty"])
+                entry = float(row.get("entry_price") or 0)
+                if not math.isfinite(qty) or not math.isfinite(entry) or (qty and entry <= 0):
+                    raise ValueError("无效持仓或开仓均价")
+                for name in ("initial_capital_usdt", "realized_pnl_usdt", "total_fees_usdt"):
+                    if not math.isfinite(float(row.get(name, 0))):
+                        raise ValueError("无效账本金额")
+            return data
+        except FileNotFoundError:
+            if not self.path.with_suffix(".json.bak").exists():
+                return {}
+            raise LedgerReadError(f"账本 {self.path.name} 丢失，请核对备份及持仓")
+        except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
+            raise LedgerReadError(f"账本 {self.path.name} 读取失败，请核对备份及持仓") from exc
 
     def _write_all_unlocked(self, data: dict[str, dict[str, Any]]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        if self.path.exists():
+            backup = self.path.with_suffix(".json.bak")
+            staging = backup.with_suffix(".bak.tmp")
+            shutil.copyfile(self.path, staging)
+            os.replace(staging, backup)
         os.replace(tmp, self.path)
 
     def load_or_init(
@@ -451,6 +483,8 @@ class PodStateStore:
                 wins_count=int(raw.get("wins_count", 0)),
                 last_bar_ts_ns=int(raw.get("last_bar_ts_ns", 0)),
                 updated_at=str(raw.get("updated_at", "")),
+                rule_state=dict(raw.get("rule_state") or {}),
+                reconciliation=str(raw.get("reconciliation") or ""),
             )
             if cfg_cap > 0 and abs(stored_cap - cfg_cap) > 1e-6:
                 st.updated_at = datetime.now(timezone.utc).isoformat()

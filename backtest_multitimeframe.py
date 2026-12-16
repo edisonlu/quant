@@ -152,7 +152,7 @@ def run_tf_portfolio(
         inst_to_coin[str(instrument.id)] = coin_u
 
     engine.run()
-    pos_report = engine.trader.generate_positions_report()
+    fills = engine.trader.generate_fills_report()
     engine.dispose()
 
     daily_eq, total_fees, total_funding, breakdown = _reconstruct_multi_coin_equity(
@@ -161,7 +161,7 @@ def run_tf_portfolio(
         inst_to_coin=inst_to_coin,
         coin_1h=coin_1h,
         coin_funding=coin_funding,
-        positions_report=pos_report,
+        fills_report=fills,
     )
 
     closed_trades = sum(int(v["trades"]) for v in breakdown.values())

@@ -31,6 +31,7 @@ from pods_store import load_pods_config
 from pods_store import read_all_pod_ledgers
 from users_store import UserRecord
 from web import state as st
+from web.reconciliation import compare_positions
 
 router = APIRouter()
 
@@ -120,6 +121,10 @@ def _translate_bar_action(action: str) -> tuple[str, str]:
         return "触发开多", "SIGNAL"
     if act.startswith("OPEN_SHORT") or act.startswith("OPEN_SELL"):
         return "触发开空", "SIGNAL"
+    if act.startswith("TP_SUBMITTED("):
+        return act.replace("TP_SUBMITTED", "止盈单已提交", 1), "SIGNAL"
+    if act.startswith("TP_SKIPPED("):
+        return act.replace("TP_SKIPPED", "已跳过止盈下单", 1), "WARN"
     if act.startswith("TP_PARTIAL("):
         inner = act[len("TP_PARTIAL("):-1]
         return f"分批止盈({inner})", "SIGNAL"
@@ -705,6 +710,29 @@ def _parse_console_telemetry(
     raw_events.sort(key=lambda e: e["_ts"], reverse=True)
     cleaned_events = [{k: v for k, v in e.items() if k != "_ts"} for e in raw_events[:200]]
     return balances, cleaned_events, latest_bar_eval
+
+
+@router.get("/api/desk/positions/check")
+def api_check_positions(user: UserRecord = Depends(st.current_user)) -> dict[str, Any]:
+    """One account snapshot per check, independent of the 3-second overview refresh."""
+    ws = st.tenant_ws(user)
+    if not st.users_db.get_masked_credentials(user.id)["all_configured"]:
+        return {"status": "unconfigured", "rows": []}
+    try:
+        result = st.okx_demo_signed_request(
+            user.id, "GET", "/api/v5/account/positions?instType=SWAP", timeout=6.0,
+        )
+    except HTTPException as exc:
+        raise HTTPException(502, "未能读取 OKX 持仓，请稍后重新核对") from exc
+    cfg = load_pods_config(ws.pods_path, create_if_missing=False)
+    ledger = read_all_pod_ledgers(ws.state_dir)
+    try:
+        rows = compare_positions(cfg, ledger, result)
+    except ValueError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    count = sum(bool(row["issues"]) for row in rows)
+    return {"status": "attention" if count else "matched", "issue_count": count,
+            "checked_at": datetime.now(timezone.utc).isoformat(), "rows": rows}
 
 
 @router.get("/api/desk/overview")

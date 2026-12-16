@@ -1,0 +1,58 @@
+// Run with node --test tests/desk_positions.test.js. No network or external packages.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const path = require("node:path");
+
+const ui = path.resolve(__dirname, "../ui");
+const page = fs.readFileSync(path.join(ui, "index.html"), "utf8");
+const script = fs.readFileSync(path.join(ui, "js/desk.js"), "utf8");
+const core = fs.readFileSync(path.join(ui, "js/core.js"), "utf8");
+
+function setup(apiFetch) {
+  const elements = {};
+  for (const [, id] of page.matchAll(/id="([^"]+)"/g)) {
+    elements[id] = { dataset: {}, addEventListener() {}, replaceChildren() { this.innerHTML = ""; } };
+  }
+  const context = vm.createContext({ $: (id) => elements[id], apiFetch });
+  vm.runInContext(core.slice(core.indexOf("function escHtml("), core.indexOf("function setAuthMode(")), context);
+  vm.runInContext(script, context);
+  return { context, elements };
+}
+
+const mismatch = {
+  status: "attention", issue_count: 1,
+  rows: [{ instrument: "BTC-USDT-SWAP", issues: ["仅本地有仓"], okx: [],
+    local: [{ pod_id: "<test>", qty: "-2", mode: "cross" }] }],
+};
+
+test("show discrepancies safely and clear stale results after failure", async () => {
+  let calls = 0;
+  const { context, elements } = setup(async () => {
+    if (++calls === 1) return mismatch;
+    throw Error("offline");
+  });
+  await context.refreshPositionCheck();
+  await context.refreshPositionCheck();
+  assert.equal(calls, 1);
+  assert.equal(elements.positionCheckDetails.open, true);
+  assert.match(elements.positionCheckRows.innerHTML, /&lt;test&gt;.*空2 张/);
+  await context.refreshPositionCheck(true);
+  assert.equal(elements.positionCheckRows.innerHTML, "");
+  assert.equal(elements.positionCheckStatus.dataset.status, "unknown");
+  assert.equal(elements.btnPositionCheck.disabled, false);
+});
+
+test("old response cannot overwrite new tenant", async () => {
+  let finish;
+  const { context, elements } = setup(() => new Promise(resolve => { finish = resolve; }));
+  const stale = context.refreshPositionCheck();
+  context.resetPositionCheck();
+  context.apiFetch = async () => ({ status: "unconfigured", rows: [] });
+  await context.refreshPositionCheck();
+  finish(mismatch);
+  await stale;
+  assert.equal(elements.positionCheckStatus.dataset.status, "unconfigured");
+  assert.equal(elements.positionCheckRows.innerHTML, "");
+});

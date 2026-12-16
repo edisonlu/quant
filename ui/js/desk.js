@@ -90,6 +90,86 @@ function updateFourHourCountdown() {
   }).join(" · ");
 }
 
+let positionCheck = { busy: false, next: 0 };
+
+function resetPositionCheck() {
+  // A late response from a previous session must never reach the next tenant.
+  positionCheck = { busy: false, next: 0 };
+  $("positionCheckRows").replaceChildren();
+  $("positionCheckDetails").hidden = true;
+  $("positionCheckDetails").open = false;
+  $("positionCheckStatus").textContent = "尚未核对";
+  $("positionCheckStatus").dataset.status = "";
+  $("btnPositionCheck").disabled = false;
+  $("btnPositionCheck").textContent = "立即核对";
+}
+
+function positionCheckText(item) {
+  const mode = { cross: "全仓", isolated: "逐仓" }[item.mode] || "模式未知";
+  const side = item.side === "short" ? "空" : item.side === "long" ? "多" :
+    Number(item.qty) < 0 ? "空" : Number(item.qty) > 0 ? "多" : "平";
+  return [item.pod_id, mode, side + String(item.qty).replace(/^-/, "") + " 张"].filter(Boolean).join(" · ");
+}
+
+function renderPositionCheck(data) {
+  const status = $("positionCheckStatus");
+  const details = $("positionCheckDetails");
+  const rows = data.rows || [];
+  const at = data.checked_at ? new Date(data.checked_at).toLocaleTimeString("zh-CN", { hour12: false }) : "";
+  const messages = {
+    matched: rows.length ? `${rows.length} 个合约持仓一致 · ${at}` : `未发现持仓 · ${at}`,
+    attention: `${data.issue_count} 个合约需复核 · ${at}`,
+    unconfigured: "请先配置 OKX 模拟盘密钥",
+    unknown: "未核实 · " + (data.message || "查询失败"),
+  };
+  status.dataset.status = data.status;
+  status.textContent = messages[data.status] || "未核实";
+  details.hidden = !rows.length;
+  if (data.status === "attention" && positionCheck.previous !== "attention") details.open = true;
+  positionCheck.previous = data.status;
+  $("positionCheckRows").innerHTML = rows.map((row) => {
+    const local = row.local.map(positionCheckText).join(" / ") || "空仓";
+    const remote = row.okx.map(positionCheckText).join(" / ") || "空仓";
+    return `<div class="position-check-row">
+      <strong>${escHtml(row.instrument)}</strong>
+      <span>本地　${escHtml(local)}</span><span>OKX　${escHtml(remote)}</span>
+      <span class="${row.issues.length ? "issue" : "muted"}">${escHtml(row.issues.join(" · ") || "一致")}</span>
+    </div>`;
+  }).join("");
+}
+
+async function refreshPositionCheck(force = false) {
+  const check = positionCheck;
+  if (check.busy) {
+    if (force) check.queued = true;
+    return;
+  }
+  if (!force && Date.now() < check.next) return;
+  check.busy = true;
+  const button = $("btnPositionCheck");
+  button.disabled = true;
+  button.textContent = "核对中…";
+  try {
+    const result = await apiFetch("/api/desk/positions/check", { cache: "no-store" });
+    if (check === positionCheck) renderPositionCheck(result);
+  } catch (err) {
+    if (check === positionCheck) renderPositionCheck({ status: "unknown", message: err.message });
+  } finally {
+    if (check === positionCheck) {
+      check.next = Date.now() + 30000;
+      check.busy = false;
+      button.disabled = false;
+      button.textContent = "立即核对";
+      if (check.queued) {
+        check.queued = false;
+        refreshPositionCheck(true);
+      }
+    }
+  }
+}
+
+$("btnPositionCheck").addEventListener("click", () => refreshPositionCheck(true));
+
 async function refreshDeskOverview() {
   const ov = await apiFetch("/api/desk/overview");
   const hadOverview = Boolean(state.lastOverview);
@@ -1247,6 +1327,8 @@ async function handleSinglePodAction(podId, action, btnEl = null) {
         } catch (err) {
           if (typeof showToast === "function") showToast(`${podId} 平仓失败: ${err.message}`, "err");
           throw err;
+        } finally {
+          refreshPositionCheck(true);
         }
       });
       if (!outcome || !outcome.confirmed) return null;
@@ -1533,6 +1615,8 @@ if ($("btnCloseAllDemo")) {
       await Promise.all([refreshDemoStatus(), refreshDeskOverview(), refreshDeskFills(), loadPods()]);
     } catch (err) {
       if (typeof showToast === "function") showToast(`全平并停止失败: ${err.message}`, "err");
+    } finally {
+      refreshPositionCheck(true);
     }
   });
 }

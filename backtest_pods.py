@@ -102,6 +102,42 @@ def _load_intraday_data(exchange: str, coin: str, period: str, tf: str) -> pd.Da
     )
 
 
+def _window_data(exchange, coin, period, tf):
+    """Read contiguous annual caches, including the previous year for indicator history."""
+    prefix = f"OKX-{coin}-SWAP" if exchange.lower() == "okx" else f"{coin}USDT-PERP"
+    rolling = period in ("30d", "90d")
+    if rolling:
+        years = [int(p.stem[-4:]) for p in Path("data").glob(f"{prefix}-1h-????.csv")
+                 if p.stem[-4:].isdigit() and p.stat().st_size]
+        if not years:
+            raise FileNotFoundError(f"{coin} 缺少年度行情缓存")
+        year = max(years)
+    else:
+        year = int(period)
+    intraday = tf in ("5M", "15M")
+    def load(y):
+        hourly, rates = _load_coin_data(exchange, coin, str(y))
+        source = _load_intraday_data(exchange, coin, str(y), tf) if intraday else hourly
+        return source, rates
+
+    source, rates = load(year)
+    if Path(f"data/{prefix}-1h-{year - 1}.csv").exists():
+        try:
+            prior, older_rates = load(year - 1)
+        except FileNotFoundError:
+            pass
+        else:
+            source = pd.concat([prior, source]).sort_index()
+            rates = pd.concat([older_rates, rates]).sort_index()
+    source = source[~source.index.duplicated(keep="last")]
+    rates = rates[~rates.index.duplicated(keep="last")]
+    bars = source if intraday else resample_timeframe(source, tf)
+    bars = bars.loc[:source.index[-1]]
+    if bars.empty:
+        raise ValueError(f"{coin} 缺少完整 K 线")
+    return bars, source, rates
+
+
 def run_single_pod_backtest(
     pod: PodConfig,
     period: str,
@@ -132,25 +168,34 @@ def run_single_pod_backtest(
     inst_to_coin: dict[str, str] = {}
     norm_tf = normalize_timeframe(pod.timeframe)
     bar_spec = timeframe_to_bar_spec(norm_tf)
-    base_period = "2026" if period in ("30d", "90d") else period
-
-    for coin in pod.coins:
-        coin_u = coin.upper()
-        df_1h, df_fund = _load_coin_data(exchange, coin_u, base_period)
-        if norm_tf in ("5M", "15M"):
-            df_tf = _load_intraday_data(exchange, coin_u, base_period, norm_tf)
-        else:
-            df_tf = resample_timeframe(df_1h, norm_tf)
-        if period in ("30d", "90d") and not df_tf.empty:
-            days_win = 30 if period == "30d" else 90
-            cutoff = df_tf.index[-1] - pd.Timedelta(days=days_win)
-            df_tf = df_tf.loc[df_tf.index >= cutoff].copy()
-            if not df_tf.empty:
-                df_1h_sub = df_1h.loc[df_1h.index >= (df_tf.index[0] - pd.Timedelta(hours=1))]
-                if not df_1h_sub.empty:
-                    df_1h = df_1h_sub.copy()
-        if df_tf.empty:
-            raise ValueError(f"{coin_u} 在所选区间 ({period}) 暂无足够历史 K 线数据，请切换其他回测区间。")
+    built = build_pod_strategies(
+        pod=pod,
+        exchange=exchange,
+        live=False,
+        close_on_stop=True,
+        state_path="",
+        tag_index_start=1,
+        db_path=db_path,
+        spec_override=spec_override,
+    )
+    data = {c.upper(): _window_data(exchange, c.upper(), period, norm_tf) for c in pod.coins}
+    end = min(bars.index[-1] for bars, _, _ in data.values())
+    rolling = period in ("30d", "90d")
+    start = end - pd.Timedelta(days=int(period[:-1])) if rolling else pd.Timestamp(f"{period}-01-01", tz="UTC")
+    if not rolling:
+        start = max(start, *(src.index[0] for _, src, _ in data.values()))
+    if start >= end:
+        raise ValueError("回测区间无共同数据")
+    warmup_counts = {}
+    for coin_u, (bars, source, df_fund) in data.items():
+        if rolling and source.index[0] > start:
+            raise ValueError(f"{coin_u} 行情不足 {period}，请补充跨年数据")
+        warmup = pd.Timedelta(hours=built[0][1].config.warmup_lookback_hours)
+        df_tf = bars.loc[start - warmup:end]
+        warmup_counts[coin_u] = int((df_tf.index <= start).sum())
+        if df_tf.empty or df_tf.index[-1] <= start:
+            raise ValueError(f"{coin_u} 在所选区间 ({period}) 暂无足够历史 K 线数据")
+        df_1h = source.loc[:end]
         sample_px = float(df_tf["close"].median())
         instrument = make_perp_instrument(exchange, coin_u, sample_price=sample_px)
         engine.add_instrument(instrument)
@@ -163,31 +208,26 @@ def run_single_pod_backtest(
         coin_funding[coin_u] = df_fund
         inst_to_coin[str(instrument.id)] = coin_u
 
-    built = build_pod_strategies(
-        pod=pod,
-        exchange=exchange,
-        live=False,
-        close_on_stop=True,
-        state_path="",
-        tag_index_start=1,
-        db_path=db_path,
-        spec_override=spec_override,
-    )
     for _, strat in built:
+        strat.trading_start_ns = start.value + 1
         engine.add_strategy(strat)
 
-    engine.run()
-    pos_report = engine.trader.generate_positions_report()
-    engine.dispose()
+    try:
+        engine.run()
+        fills = engine.trader.generate_fills_report()
+    finally:
+        engine.dispose()
 
-    daily_eq, total_fees, total_funding, breakdown = _reconstruct_multi_coin_equity(
+    bar_eq, total_fees, total_funding, breakdown = _reconstruct_multi_coin_equity(
         starting_usdt=pod.initial_capital_usdt,
         coins=[c.upper() for c in pod.coins],
         inst_to_coin=inst_to_coin,
         coin_1h=coin_1h,
         coin_funding=coin_funding,
-        positions_report=pos_report,
+        fills_report=fills,
+        start=start, end=end, bar_equity=True,
     )
+    daily_eq = bar_eq[(bar_eq.index == start) | (bar_eq.index == end) | (bar_eq.index == bar_eq.index.normalize())]
     trades = sum(int(v["trades"]) for v in breakdown.values())
     wins = sum(int(v["wins"]) for v in breakdown.values())
     win_rate = (wins / trades * 100.0) if trades else 0.0
@@ -201,6 +241,10 @@ def run_single_pod_backtest(
         "end_usdt": round(float(daily_eq.iloc[-1]), 2),
         "ret_pct": round(m["ret_pct"], 2),
         "dd_pct": round(m["dd_pct"], 2),
+        "bar_dd_pct": round(float((bar_eq / bar_eq.cummax() - 1).min() * 100), 2),
+        "warmup_bars": warmup_counts,
+        "start_utc": start.isoformat(),
+        "end_utc": end.isoformat(),
         "sharpe": round(m["sharpe"], 2),
         "trades": trades,
         "win_rate_pct": round(win_rate, 1),

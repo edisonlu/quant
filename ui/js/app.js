@@ -4,6 +4,7 @@ function startPollingLoop() {
     if (state.deskRefreshing) return;
     state.deskRefreshing = true;
     try {
+      if (state.activeView === "desk" && !document.hidden) refreshPositionCheck();
       const st = await refreshDemoStatus();
       if (state.activeView === "desk") {
         await refreshDeskOverview();

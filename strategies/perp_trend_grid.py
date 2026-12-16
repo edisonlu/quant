@@ -648,6 +648,8 @@ class PerpTrendGrid(BasePodStrategy):
         atr_val = float(self.atr.value)
         er_val = float(self.er.value)
 
+        if bar.ts_event < self.trading_start_ns:
+            return
         if self.check_pod_daily_loss_limit(bar, close):
             if self._slots:
                 self._reset_grid(close, "DAILY_LOSS_LIMIT")

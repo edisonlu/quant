@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 import uvicorn
 
 from config_store import load_local_env
+from pods_store import LedgerReadError
 from web import state as st
 from web.routers import auth
 from web.routers import backtest
@@ -40,6 +41,11 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Quant Lab Workbench", version="0.2.0", lifespan=lifespan)
 st.init_runtime()
+
+
+@app.exception_handler(LedgerReadError)
+async def ledger_error(_request: Request, exc: LedgerReadError):
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
 @app.middleware("http")

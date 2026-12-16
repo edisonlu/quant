@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from contextlib import closing
 from datetime import datetime
 from datetime import timedelta
 from datetime import timezone
@@ -260,7 +261,7 @@ class FillsDB:
 
     def init_db(self) -> None:
         """Create pod_fills table and indexes if they do not exist."""
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS pod_fills (
@@ -361,7 +362,7 @@ class FillsDB:
             str(rec.get("source") or "live"),
             str(rec.get("created_at") or now_iso),
         )
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             cur = conn.execute(
                 """
                 INSERT OR IGNORE INTO pod_fills (
@@ -384,7 +385,7 @@ class FillsDB:
         trade_id = str(rec.get("trade_id") or "")
         existed = False
         if pod_id and trade_id:
-            with self._connect() as conn:
+            with closing(self._connect()) as conn, conn:
                 cur = conn.execute(
                     "DELETE FROM pod_fills WHERE pod_id = ? AND trade_id = ?;",
                     (pod_id, trade_id),
@@ -448,7 +449,7 @@ class FillsDB:
         safe_limit = max(1, min(int(limit), 500))
         safe_offset = max(0, int(offset))
 
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             coin_rows = conn.execute(
                 "SELECT DISTINCT UPPER(coin) AS coin FROM pod_fills WHERE TRIM(coin) != '' ORDER BY coin ASC;"
             ).fetchall()
@@ -631,7 +632,7 @@ class FillsDB:
         self.init_db()
         placeholders = ",".join(f"'{p}'" for p in sorted(_PLACEHOLDER_ORDER_IDS))
         non_trade_ph = ",".join(f"'{a}'" for a in _NON_TRADE_ACTIONS)
-        with self._connect() as conn:
+        with closing(self._connect()) as conn, conn:
             rows = conn.execute(
                 f"""
                 SELECT

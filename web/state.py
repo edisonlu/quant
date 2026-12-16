@@ -34,6 +34,7 @@ from fills_db import DEFAULT_FILLS_DB_PATH
 from fills_db import FillsDB
 from pods_store import DEFAULT_STATE_DIR
 from pods_store import PodConfig
+from pods_store import PodStateStore
 from pods_store import detect_pod_conflicts
 from pods_store import load_pods_config
 from pods_store import pod_state_file
@@ -337,6 +338,27 @@ def okx_demo_signed_request(
         raise HTTPException(status_code=502, detail=f"OKX 模拟盘请求失败: {exc}") from exc
 
 
+def confirmed_position(user_id: int, inst_id: str, mode: str) -> tuple[float, str]:
+    result = okx_demo_signed_request(user_id, "GET", f"/api/v5/account/positions?instId={inst_id}")
+    if result.get("code") != "0" or not isinstance(result.get("data"), list):
+        raise HTTPException(502, "查询持仓失败，请对账")
+    positions = []
+    for row in result["data"]:
+        if row.get("instId") != inst_id or row.get("posSide", "net") != "net":
+            raise HTTPException(409, "持仓标识或方向模式异常，请对账")
+        try:
+            qty = float(row["pos"])
+            if not math.isfinite(qty):
+                raise ValueError
+        except (KeyError, TypeError, ValueError) as exc:
+            raise HTTPException(502, "无效的持仓数量") from exc
+        if qty:
+            positions.append((qty, row.get("mgnMode") or mode))
+    if len(positions) > 1:
+        raise HTTPException(409, "检测到多条持仓，请对账")
+    return positions[0] if positions else (0.0, mode)
+
+
 def fetch_okx_account_capabilities(user_id: int, force_refresh: bool = False) -> dict[str, Any]:
     """Fetch Key-specific OKX account config & permitted live USDT-SWAP instruments (5m cached)."""
     uid = int(user_id)
@@ -579,6 +601,7 @@ class DemoProcessManager:
 
     def __init__(self, ws: TenantWorkspace, db: UsersDB) -> None:
         self._lock = threading.Lock()
+        self.lifecycle_lock = threading.RLock()
         self._ws = ws
         self._users_db = db
         self._registry_path = ws.runtime_procs_path
@@ -693,6 +716,10 @@ class DemoProcessManager:
         }
 
     def start_pod(self, pod_id: str) -> dict[str, Any]:
+        with self.lifecycle_lock:
+            return self._start_locked(pod_id)
+
+    def _start_locked(self, pod_id: str) -> dict[str, Any]:
         pods_path = self._ws.pods_path
         cfg = load_pods_config(pods_path, create_if_missing=True)
         matches = [p for p in cfg.pods if p.pod_id == pod_id]
@@ -711,8 +738,20 @@ class DemoProcessManager:
                 detail="请先在系统设置中填写并保存您的 OKX 模拟盘 API Key / Secret / Passphrase",
             )
 
+        try:
+            rows = PodStateStore(pod_state_file(pod_id, self._ws.state_dir)).read_all()
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if any(r.get("reconciliation") or (r.get("rule_state") or {}).get("pending") for r in rows.values()):
+            raise HTTPException(status_code=409, detail="存在未核实的平仓记录，请先对账")
         target_pod = matches[0]
         self._check_coin_conflict(cfg, target_pod)
+        for coin in target_pod.coins:
+            inst = f"{coin}-USDT-SWAP"
+            actual, mode = confirmed_position(self._ws.user_id, inst, target_pod.margin_mode)
+            local = float(rows.get(f"{pod_id}::{inst}.OKX", {}).get("virtual_qty", 0))
+            if mode != target_pod.margin_mode or not math.isclose(actual, local, abs_tol=1e-9, rel_tol=0):
+                raise HTTPException(409, f"{inst} 持仓或保证金模式不符，已拦截启动，请先对账")
         pref = self._preflight_okx_before_pod_start(target_pod)
         if pref.get("effective_leverage"):
             target_pod = clamp_pod_leverage(target_pod, int(pref["effective_leverage"]))
@@ -1087,6 +1126,8 @@ def pod_open_position_qty(ws: TenantWorkspace, pod_id: str) -> float:
     max_qty = 0.0
     for st in ledger.values():
         if str(st.get("pod_id", "")) == pod_id:
+            if st.get("reconciliation") or (st.get("rule_state") or {}).get("pending"):
+                raise HTTPException(409, f"{pod_id} 有未确认订单，请先对账")
             try:
                 max_qty = max(max_qty, abs(float(st.get("virtual_qty", 0.0))))
             except (TypeError, ValueError):

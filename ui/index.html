@@ -55,7 +55,7 @@
     html:not(.app-hydrated)[data-boot-view="settings"] #view-settings { display: block !important; }
   </style>
   <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=23" />
+  <link rel="stylesheet" href="/static/css/app.css?v=24" />
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -254,6 +254,18 @@
               <button class="btn btn-sm warn-pill-btn" id="btnDeskWarns" type="button" style="display:none;">⚠ 0 条提示</button>
               <span class="muted tabular" style="font-size:12px;" id="deskLastSync">每 3 秒自动刷新</span>
             </div>
+          </div>
+          <div class="position-check">
+            <div class="position-check-head">
+              <strong>持仓对账</strong>
+              <span id="positionCheckStatus" role="status">尚未核对</span>
+              <button type="button" class="btn btn-sm" id="btnPositionCheck">立即核对</button>
+            </div>
+            <details id="positionCheckDetails" hidden>
+              <summary>查看逐合约明细</summary>
+              <div class="muted">仅核对 USDT 永续持仓，数量单位为张。结果为只读快照，成交期间请稍后复核。</div>
+              <div id="positionCheckRows"></div>
+            </details>
           </div>
           <div class="table-wrap" id="deskPositionsTableWrap">
             <table>
@@ -1269,12 +1281,12 @@
 
   <div class="toast-stack" id="toastStack" aria-live="polite"></div>
 
-  <script src="/static/js/core.js?v=17"></script>
+  <script src="/static/js/core.js?v=18"></script>
   <script src="/static/js/settings.js?v=7"></script>
-  <script src="/static/js/desk.js?v=21"></script>
+  <script src="/static/js/desk.js?v=22"></script>
   <script src="/static/js/backtest.js?v=5"></script>
   <script src="/static/js/pods.js?v=22"></script>
-  <script src="/static/js/workshop.js?v=16"></script>
-  <script src="/static/js/app.js?v=8"></script>
+  <script src="/static/js/workshop.js?v=17"></script>
+  <script src="/static/js/app.js?v=9"></script>
 </body>
 </html>

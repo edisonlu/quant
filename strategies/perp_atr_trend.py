@@ -199,6 +199,10 @@ class PerpATRTrend(BasePodStrategy):
         low = float(bar.low)
         atr_val = float(self.atr.value)
 
+        if bar.ts_event < self.trading_start_ns:
+            self._prev_dc_upper = float(self.dc.upper)
+            self._prev_dc_lower = float(self.dc.lower)
+            return
         if self.check_pod_daily_loss_limit(bar, close):
             self._entry_price = None
             self._extreme_price = None

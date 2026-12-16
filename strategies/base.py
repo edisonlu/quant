@@ -112,6 +112,9 @@ class BasePodStrategy(Strategy):
             return f"[{self.config.pod_id}|{self.config.instrument_id}]"
         return f"[{self.config.instrument_id}]"
 
+    # Backtests feed earlier bars to indicators without allowing any trade.
+    trading_start_ns = 0
+
     def _init_pod_ledger(self) -> None:
         if not self.is_pod_isolated:
             self._ledger = None
@@ -126,6 +129,8 @@ class BasePodStrategy(Strategy):
                 instrument_id=str(self.config.instrument_id),
                 initial_capital_usdt=self.config.pod_initial_capital_usdt,
             )
+            if self._ledger.reconciliation:
+                raise ValueError("存在待对账订单，已禁止启动")
         else:
             self._state_store = None
             self._ledger = PodLedgerState(
@@ -192,6 +197,9 @@ class BasePodStrategy(Strategy):
             eq += float(upnls[USDT].as_decimal())
         return eq
 
+    def _submit_exit(self, order) -> None:
+        self.submit_order(order)
+
     def close_pod_position(self, price: float) -> bool:
         """Close only this pod's virtual position (or full instrument position in legacy mode)."""
         if not self.is_pod_isolated or self._ledger is None:
@@ -218,8 +226,9 @@ class BasePodStrategy(Strategy):
             order_side=close_side,
             quantity=self.instrument.make_qty(qty_dec),
             time_in_force=TimeInForce.IOC,
+            reduce_only=True,
         )
-        self.submit_order(order)
+        self._submit_exit(order)
         return True
 
     def reduce_pod_position(self, qty_to_close: float, price: float) -> bool:
@@ -247,9 +256,13 @@ class BasePodStrategy(Strategy):
             order_side=close_side,
             quantity=self.instrument.make_qty(qty_dec),
             time_in_force=TimeInForce.IOC,
+            reduce_only=True,
         )
-        self.submit_order(order)
+        self._submit_exit(order)
         return True
+
+    def _before_fill_save(self, event: OrderFilled, qty_before: float, qty_after: float) -> None:
+        """Allow strategy-specific state to be written atomically with the fill."""
 
     def on_order_filled(self, event: OrderFilled) -> None:
         """Update this pod's isolated virtual ledger on every fill belonging to this strategy."""
@@ -310,6 +323,7 @@ class BasePodStrategy(Strategy):
                 st.virtual_qty = new_qty
 
         st.total_fees_usdt += fee_usdt
+        self._before_fill_save(event, old_qty, st.virtual_qty)
         self._persist_ledger()
 
         eq_after = st.equity_usdt(fill_px, mult)

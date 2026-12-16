@@ -3434,3 +3434,34 @@ html.theme-light .toast-item {
 .pod-card.standby {
   opacity: 0.88;
 }
+
+
+.position-check {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.position-check-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#positionCheckStatus { flex: 1 1 135px; color: var(--ink-muted); }
+#positionCheckStatus[data-status="matched"] { color: var(--profit); }
+#positionCheckStatus[data-status="attention"],
+#positionCheckStatus[data-status="unknown"] { color: var(--warn); }
+.position-check summary { cursor: pointer; color: var(--accent); margin: 6px 0; }
+.position-check-row {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr 1.2fr 1.5fr;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding: 9px 0;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.position-check-row .issue { color: var(--warn); }
+@media (max-width: 760px) {
+  .position-check-row { grid-template-columns: 1fr 1fr; }
+  .position-check-row > :first-child, .position-check-row > :last-child { grid-column: 1 / -1; }
+}

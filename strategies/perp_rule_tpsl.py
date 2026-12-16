@@ -490,6 +490,9 @@ class PerpRuleTPSL(BasePodStrategy):
         self._init_risk_dist: float = 0.0
         self._stop_price: float | None = None
         self._extreme_price: float | None = None
+        self._tp_pending = None
+        self._tp_request = None
+        self._tp_done_qty = [0.0] * len(self._tp_tiers)
         self._tp_hit_flags: list[bool] = [False] * len(self._tp_tiers)
         self._breakeven_armed: bool = False
         self._bars_held: int = 0
@@ -627,6 +630,7 @@ class PerpRuleTPSL(BasePodStrategy):
             if self._ledger is not None:
                 self._entry_price = self._ledger.entry_price
                 self._extreme_price = self._ledger.extreme_price or self._ledger.entry_price
+                self._restore_rule_state(self._ledger.rule_state)
 
         if self.config.request_historical_bars:
             import pandas as pd
@@ -733,7 +737,79 @@ class PerpRuleTPSL(BasePodStrategy):
             return self._last_fill_reason
         return super()._resolve_fill_reason(event, action)
 
+    _risk_fields = ("_initial_qty", "_init_risk_dist", "_stop_price", "_extreme_price",
+                    "_tp_hit_flags", "_tp_done_qty", "_breakeven_armed", "_bars_held")
+
+    def _restore_rule_state(self, state):
+        if not state:
+            return
+        if state.get("tiers") != self._tp_tiers or state.get("pending"):
+            raise ValueError("止盈配置已变化或有未确认的减仓订单，请先对账")
+        for key in self._risk_fields:
+            setattr(self, key, state[key])
+
+    def _save_rule_state(self, *, persist=True):
+        if self._state_store is None or self._ledger is None:
+            return
+        state = {}
+        if not self.pod_is_flat():
+            state = {key: getattr(self, key) for key in self._risk_fields}
+            state.update(tiers=self._tp_tiers, pending=self._tp_pending)
+        self._ledger.rule_state = state
+        if persist:
+            self._persist_ledger()
+
+    def _submit_exit(self, order):
+        if self._tp_request:
+            self._tp_pending = [str(order.client_order_id), self._tp_request, float(order.quantity)]
+            self._save_rule_state()
+        super()._submit_exit(order)
+
+    def _release_tp(self, event):
+        if self._tp_pending and str(event.client_order_id) == self._tp_pending[0]:
+            self._tp_pending = None
+            self._save_rule_state()
+
+    def on_order_canceled(self, event):
+        self._release_tp(event)
+
+    def on_order_expired(self, event):
+        self._release_tp(event)
+
+    def on_order_rejected(self, event):
+        self._release_tp(event)
+        super().on_order_rejected(event)
+
+    def on_order_denied(self, event):
+        self._release_tp(event)
+        super().on_order_denied(event)
+
+    def _apply_tp_fill(self, event):
+        pending = self._tp_pending
+        if not pending or str(event.client_order_id) != pending[0]:
+            return
+        qty = float(event.last_qty)
+        pending[2] -= qty
+        for idx in pending[1]:
+            target = self._initial_qty * float(self._tp_tiers[idx]["close_pct"]) / 100
+            take = min(qty, max(0, target - self._tp_done_qty[idx]))
+            self._tp_done_qty[idx] += take
+            qty -= take
+            if self._tp_done_qty[idx] >= target - 1e-12:
+                self._tp_hit_flags[idx] = True
+        if pending[2] <= 1e-12:
+            # The submitted quantity may have been rounded down to the lot step.
+            for idx in pending[1]:
+                self._tp_hit_flags[idx] = True
+            self._tp_pending = None
+        if self._tp_hit_flags[0] and self._breakeven_after_tp1 and self._entry_price:
+            better = max if self._pos_dir == 1 else min
+            self._stop_price = better(self._stop_price or self._entry_price, self._entry_price)
+            self._breakeven_armed = True
+
     def _clear_position_state(self, set_cooldown: bool = True) -> None:
+        self._tp_pending = None
+        self._tp_done_qty = [0.0] * len(self._tp_tiers)
         self._pos_dir = 0
         self._entry_price = None
         self._initial_qty = 0.0
@@ -746,10 +822,8 @@ class PerpRuleTPSL(BasePodStrategy):
         if set_cooldown:
             self._cooldown_left = self._cooldown_bars
 
-    def on_order_filled(self, event: OrderFilled) -> None:
-        qty_before = self.pod_virtual_qty()
-        super().on_order_filled(event)
-        qty_after = self.pod_virtual_qty()
+    def _before_fill_save(self, event: OrderFilled, qty_before: float, qty_after: float) -> None:
+        self._apply_tp_fill(event)
         fill_px = float(event.last_px)
 
         if abs(qty_before) <= 1e-12 and abs(qty_after) > 1e-12:
@@ -808,6 +882,8 @@ class PerpRuleTPSL(BasePodStrategy):
             self._tp_hit_flags = [False] * len(self._tp_tiers)
             self._breakeven_armed = False
             self._bars_held = 0
+
+        self._save_rule_state(persist=False)
 
     def _calc_initial_risk_dist(self, entry_px: float, atr_val: float) -> float:
         if entry_px <= 0.0:
@@ -1390,6 +1466,8 @@ class PerpRuleTPSL(BasePodStrategy):
         close = float(bar.close)
         self._history.append((int(bar.ts_event), o_px, high, low, close))
         self._vol_history.append(float(bar.volume))
+        if bar.ts_event < self.trading_start_ns:
+            return
 
         bars_list = list(self._history)
         closes = [b[-1] for b in bars_list]
@@ -1397,7 +1475,6 @@ class PerpRuleTPSL(BasePodStrategy):
 
         if self.check_pod_daily_loss_limit(bar, close):
             self._last_fill_reason = "触发日亏损熔断"
-            self._clear_position_state(set_cooldown=False)
 
         action = "HOLD"
         exit_detail = ""
@@ -1406,7 +1483,7 @@ class PerpRuleTPSL(BasePodStrategy):
 
         if self._halted_today:
             action = "HALTED_TODAY"
-        elif not self.pod_is_flat() and not has_open_orders:
+        elif not self.pod_is_flat() and not has_open_orders and not self._tp_pending:
             cur_qty = self.pod_virtual_qty()
             pos_dir = self._pos_dir or (1 if cur_qty > 0 else -1)
             entry_px = self._entry_price or (self._ledger.entry_price if self._ledger else None) or close
@@ -1468,41 +1545,26 @@ class PerpRuleTPSL(BasePodStrategy):
                             hit_tgt_desc.append(f"{_fmt_px(tgt_px)}(+{float(tier['target']):g}{unit_lbl})")
 
                     if hit_indices:
-                        for idx in hit_indices:
-                            if idx < len(self._tp_hit_flags):
-                                self._tp_hit_flags[idx] = True
-                        all_tiers_done = all(self._tp_hit_flags)
+                        all_tiers_done = all(done or i in hit_indices for i, done in enumerate(self._tp_hit_flags))
                         total_cfg_pct = sum(float(t["close_pct"]) for t in self._tp_tiers)
                         tag = "+".join(f"T{i + 1}" for i in hit_indices)
                         bar_tp_ext = high if pos_dir == 1 else low
                         tp_cmp = "≥" if pos_dir == 1 else "≤"
                         tp_lbl = "最高" if pos_dir == 1 else "最低"
 
-                        if all_tiers_done and total_cfg_pct >= 99.9:
-                            trig = f"触发: {tp_lbl}{_fmt_px(bar_tp_ext)}{tp_cmp}目标{'+'.join(hit_tgt_desc)} 全平(均价{_fmt_px(entry_px)})"
-                            self._last_fill_reason = f"分批止盈 {tag} | {trig}" if self.config.live_logging else f"分批止盈 {tag}"
-                            self.close_pod_position(close)
-                            closed_all = True
-                            action = f"TP_FULL({tag})"
-                            exit_detail = trig.removeprefix("触发: ")
-                        else:
-                            be_moved = False
-                            if self._tp_hit_flags and self._tp_hit_flags[0] and self._breakeven_after_tp1:
-                                if pos_dir == 1 and self._stop_price < entry_px:
-                                    self._stop_price = entry_px
-                                    self._breakeven_armed = True
-                                    be_moved = True
-                                elif pos_dir == -1 and self._stop_price > entry_px:
-                                    self._stop_price = entry_px
-                                    self._breakeven_armed = True
-                                    be_moved = True
-                            be_txt = f"，止损移至保本{_fmt_px(entry_px)}" if be_moved else ""
-                            trig = f"触发: {tp_lbl}{_fmt_px(bar_tp_ext)}{tp_cmp}目标{'+'.join(hit_tgt_desc)} 平{pct_to_close:.0f}%{be_txt}"
-                            self._last_fill_reason = f"分批止盈 {tag} | {trig}" if self.config.live_logging else f"分批止盈 {tag}"
-                            qty_part = self._initial_qty * (pct_to_close / 100.0)
-                            self.reduce_pod_position(qty_part, close)
-                            action = f"TP_PARTIAL({tag},{pct_to_close:.0f}%)"
-                            exit_detail = trig.removeprefix("触发: ")
+                        full = all_tiers_done and total_cfg_pct >= 99.9
+                        qty_part = self._initial_qty * pct_to_close / 100 - sum(self._tp_done_qty[i] for i in hit_indices)
+                        trig = f"触发: {tp_lbl}{_fmt_px(bar_tp_ext)}{tp_cmp}目标{'+'.join(hit_tgt_desc)}"
+                        self._last_fill_reason = f"分批止盈 {tag} | {trig}" if self.config.live_logging else f"分批止盈 {tag}"
+                        self._tp_request = hit_indices
+                        try:
+                            submitted = self.close_pod_position(close) if full else self.reduce_pod_position(qty_part, close)
+                        finally:
+                            self._tp_request = None
+                        # Do not submit another exit from this same bar.
+                        closed_all = submitted
+                        action = f"TP_SUBMITTED({tag})" if submitted else f"TP_SKIPPED({tag})"
+                        exit_detail = trig.removeprefix("触发: ")
 
                 # 3. Check Bollinger Mean-Reversion TP if still holding
                 if not closed_all and self._tp_mode == "bb_mid":
@@ -1595,6 +1657,8 @@ class PerpRuleTPSL(BasePodStrategy):
                         _, entry_trig = self._build_signal_headline_and_detail(bars_list, sig)
                         entry_detail = entry_trig.removeprefix("触发: ")
 
+        if not self.pod_is_flat():
+            self._save_rule_state()
         if self.config.live_logging:
             eq_now = self.pod_equity_usdt(mark_price=close)
             pos_str = "LONG" if self.pod_is_long() else ("SHORT" if self.pod_is_short() else "FLAT")
