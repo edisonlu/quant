@@ -6,6 +6,7 @@ import asyncio
 from datetime import datetime
 from datetime import timedelta
 from datetime import timezone
+import json
 import logging
 from pathlib import Path
 import re
@@ -121,6 +122,18 @@ def _translate_bar_action(action: str) -> tuple[str, str]:
         return "触发开多", "SIGNAL"
     if act.startswith("OPEN_SHORT") or act.startswith("OPEN_SELL"):
         return "触发开空", "SIGNAL"
+    if act == "ADD_BUY":
+        return "动量增强加多", "SIGNAL"
+    if act == "ADD_SELL":
+        return "动量增强加空", "SIGNAL"
+    if act == "REDUCE_LONG":
+        return "动量减弱减多", "SIGNAL"
+    if act == "REDUCE_SHORT":
+        return "动量减弱减空", "SIGNAL"
+    if act == "SIGNAL_EXIT":
+        return "动量转平/反转平仓", "SIGNAL"
+    if act == "STOP_LOSS":
+        return "触发日线止损", "SIGNAL"
     if act.startswith("TP_SUBMITTED("):
         return act.replace("TP_SUBMITTED", "止盈单已提交", 1), "SIGNAL"
     if act.startswith("TP_SKIPPED("):
@@ -735,6 +748,16 @@ def api_check_positions(user: UserRecord = Depends(st.current_user)) -> dict[str
             "checked_at": datetime.now(timezone.utc).isoformat(), "rows": rows}
 
 
+def paper_snapshot():
+    """Shared public-price experiment. Never read tenant or exchange balances."""
+    try:
+        data = json.loads((st.OUTPUT_DIR / "momentum/d5_paper.json").read_text(encoding="utf8"))
+        return dict(asof=data["asof"], equity=float(data["equity"]),
+                    positions={c:float(data["coins"][c]["qty"]) for c in ("BTC","ETH","SOL")})
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 @router.get("/api/desk/overview")
 async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict[str, Any]:
     ws = st.tenant_ws(user)
@@ -865,6 +888,7 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
     running_ids = {pid for pid, s in pods_proc_map.items() if s.get("running")}
     return {
         "node_status": node_status,
+        "paper_d5": paper_snapshot(),
         "warnings": detect_pod_conflicts(cfg, running_pod_ids=running_ids),
         "summary": {
             "enabled_pods": len(cfg.enabled_pods()),

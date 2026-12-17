@@ -1,0 +1,145 @@
+{
+  "nm_1h_4h_be": {
+    "name": "神经动量 4H协同+保本分批",
+    "desc": "1H执行+4H多周期协同，1.4R/2.8R分批止盈+TP1保本追踪，适合震荡波段",
+    "engineType": "custom_tpsl",
+    "timeframe": "1H",
+    "conditions": [
+      {
+        "type": "neural_momentum",
+        "short_len": 10,
+        "long_len": 25,
+        "signal_len": 9,
+        "w_cross": 12,
+        "w_trend": 10,
+        "w_accel": 4,
+        "deadband": 1.0,
+        "use_mtf": true,
+        "htf_tf": "4H",
+        "entry_mode": "pullback_resume"
+      }
+    ],
+    "slMode": "atr",
+    "slValue": "2.0",
+    "tpMode": "rr",
+    "tpTiers": [
+      {
+        "target": 1.4,
+        "close_pct": 50
+      },
+      {
+        "target": 2.8,
+        "close_pct": 50
+      }
+    ],
+    "breakevenAfterTp1": true,
+    "trailAfterTp1": true,
+    "trailMult": "2.0",
+    "sizingMode": "risk_pct",
+    "riskPct": "0.02",
+    "maxLev": "5.0",
+    "cooldown": "2",
+    "exitRegimeFlip": false
+  },
+  "fa_1h_4h_be": {
+    "name": "鳄鱼碎形 4H过滤+保本分批",
+    "desc": "1H鳄鱼碎形+4H EMA(8/21)方向锁，1.5R/3R分批止盈+保本移动",
+    "engineType": "custom_tpsl",
+    "timeframe": "1H",
+    "conditions": [
+      {
+        "type": "fractal_alligator",
+        "strict_fractal": "high",
+        "fractal_trigger": "close",
+        "require_mouth_open": false,
+        "min_vol_level": 40,
+        "vol_lookback": 141
+      },
+      {
+        "type": "htf_ema_regime",
+        "htf_tf": "4H",
+        "fast_period": 8,
+        "slow_period": 21
+      }
+    ],
+    "slMode": "atr",
+    "slValue": "2.2",
+    "tpMode": "rr",
+    "tpTiers": [
+      {
+        "target": 1.5,
+        "close_pct": 50
+      },
+      {
+        "target": 3.0,
+        "close_pct": 50
+      }
+    ],
+    "breakevenAfterTp1": true,
+    "trailAfterTp1": true,
+    "trailMult": "2.0",
+    "sizingMode": "risk_pct",
+    "riskPct": "0.02",
+    "maxLev": "5.0",
+    "cooldown": "2",
+    "exitRegimeFlip": true
+  },
+  "dip_4h_1d_hwr": {
+    "name": "顺日线回调快收 (高胜率)",
+    "desc": "顺1D EMA(8/21)大势 + 4H RSI(14)回调入场，2.5%快收止盈 / 10%宽止损（BTC/ETH/SOL 30d/90d/2026全正，胜率76%~100%）",
+    "engineType": "custom_tpsl",
+    "timeframe": "4H",
+    "conditions": [
+      {
+        "type": "htf_ema_regime",
+        "htf_tf": "1D",
+        "fast_period": 8,
+        "slow_period": 21
+      },
+      {
+        "type": "rsi",
+        "period": 14,
+        "oversold": 42,
+        "overbought": 58
+      }
+    ],
+    "slMode": "price_pct",
+    "slValue": "10.0",
+    "tpMode": "price_pct",
+    "tpTiers": [
+      {
+        "target": 2.5,
+        "close_pct": 100
+      }
+    ],
+    "breakevenAfterTp1": false,
+    "trailAfterTp1": false,
+    "trailMult": "2.5",
+    "sizingMode": "margin_pct",
+    "marginFrac": "0.50",
+    "maxLev": "5.0",
+    "cooldown": "1",
+    "exitRegimeFlip": false
+  },
+  "grid_15m_wide": {
+    "name": "宽距防爆动态网格",
+    "desc": "15M宽间距(1%~3.2%) Maker网格，ER>0.30趋势自动暂停补网，2.5x上限低回撤",
+    "engineType": "custom_grid",
+    "timeframe": "15M",
+    "grid": {
+      "direction_mode": "ema_auto",
+      "step_mode": "atr",
+      "levels": 5,
+      "max_leverage": 2.5,
+      "atr_mult": 1.4,
+      "step_min_pct": 0.01,
+      "step_max_pct": 0.032,
+      "ema_period": 200,
+      "atr_period": 24,
+      "er_period": 24,
+      "er_pause_threshold": 0.3,
+      "stop_extra_levels": 2.0,
+      "cooldown_bars": 4
+    }
+  }
+}

@@ -24,6 +24,8 @@ from strategies.perp_rule_tpsl import PerpRuleTPSL
 from strategies.perp_rule_tpsl import PerpRuleTPSLConfig
 from strategies.perp_trend_grid import PerpTrendGrid
 from strategies.perp_trend_grid import PerpTrendGridConfig
+from strategies.perp_tsmom import PerpTSMOM
+from strategies.perp_tsmom import PerpTSMOMConfig
 from strategies_store import CustomStrategiesDB
 from strategies_store import CustomStrategyRecord
 
@@ -45,7 +47,7 @@ _TF_TO_WARMUP_HOURS = {
     "15M": 72,
     "1H": 240,
     "4H": 500,
-    "1D": 2800,
+    "1D": 3600,
 }
 
 _TF_TO_MINUTES = {
@@ -185,6 +187,34 @@ STRATEGY_REGISTRY: dict[str, StrategySpec] = {
             "er_period": "ER 计算周期",
             "er_pause_threshold": "ER 强趋势暂停阈值",
             "cooldown_bars": "重置冷却 K 线数",
+        },
+    ),
+    "perp_tsmom": StrategySpec(
+        strategy_id="perp_tsmom",
+        name="Strategy D — 1D 多周期动量 (D5)",
+        description="10/20/60/120 日多周期方向投票（4票满仓 / 3票半仓 / 平票空仓）+ 2×ATR 日线止损 + 3% 动态风险定仓",
+        strategy_cls=PerpTSMOM,
+        config_cls=PerpTSMOMConfig,
+        default_timeframe="1D",
+        default_params={
+            "lookback_1": 10,
+            "lookback_2": 20,
+            "lookback_3": 60,
+            "lookback_4": 120,
+            "atr_period": 20,
+            "risk_per_trade": 0.03,
+            "stop_atr_mult": 2.0,
+            "max_leverage": 1.0,
+        },
+        param_labels={
+            "lookback_1": "短周期动量天数",
+            "lookback_2": "中短周期动量天数",
+            "lookback_3": "中长周期动量天数",
+            "lookback_4": "长周期动量天数",
+            "atr_period": "ATR 波动率周期 (日)",
+            "risk_per_trade": "单笔止损风险占比 (0.03=3%)",
+            "stop_atr_mult": "日线止损 ATR 倍数",
+            "max_leverage": "基础仓位名义上限 (x)",
         },
     ),
 }
@@ -335,7 +365,15 @@ def build_pod_strategies(
             merged_params[k] = v
 
     min_bars = max(250, int(merged_params.get("ema_period", 0)) + 50)
-    if spec.is_custom and spec.definition:
+    if pod.strategy_id == "perp_tsmom":
+        max_lb = max(
+            int(merged_params.get("lookback_1", 10)),
+            int(merged_params.get("lookback_2", 20)),
+            int(merged_params.get("lookback_3", 60)),
+            int(merged_params.get("lookback_4", 120)),
+        )
+        min_bars = max(150, max_lb + 30)
+    elif spec.is_custom and spec.definition:
         min_bars = max(
             min_bars,
             _estimate_custom_min_bars(spec.definition, exec_tf=tf, include_htf=not live),

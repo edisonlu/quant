@@ -108,7 +108,16 @@ def _reconstruct_multi_coin_equity(
     equity = pd.Series(starting_usdt, index=grid, dtype=float)
     grouped = {coin: [] for coin in coins}
     if not fills_report.empty:
-        for fill in fills_report.sort_values("ts_event", kind="stable").itertuples():
+        # The engine report is indexed by randomized client order IDs. Within a
+        # simulated bar the numeric suffix of T-<hash>-<sequence> orders fills.
+        ordered = fills_report.sort_values("ts_event", kind="stable")
+        if "trade_id" in ordered and ordered.ts_event.duplicated().any():
+            seq = ordered.trade_id.astype(str).str.extract(r"^T-[0-9a-fA-F]+-([0-9]+)$", expand=False)
+            if seq.notna().all():
+                ordered = ordered.assign(fill_sequence=seq.astype("int64")).sort_values(
+                    ["ts_event", "fill_sequence"], kind="stable"
+                )
+        for fill in ordered.itertuples():
             grouped[inst_to_coin[str(fill.instrument_id)]].append(fill)
 
     breakdown = {}

@@ -144,6 +144,9 @@ def run_single_pod_backtest(
     exchange: str = "okx",
     db_path: Path | None = None,
     spec_override: StrategySpec | None = None,
+    *,
+    window: tuple[str, str] | None = None,
+    include_fills: bool = False,
 ) -> dict[str, object]:
     """Run one Pod in its own isolated capital BacktestEngine."""
     venue = Venue(exchange.upper())
@@ -184,6 +187,14 @@ def run_single_pod_backtest(
     start = end - pd.Timedelta(days=int(period[:-1])) if rolling else pd.Timestamp(f"{period}-01-01", tz="UTC")
     if not rolling:
         start = max(start, *(src.index[0] for _, src, _ in data.values()))
+    if window is not None:
+        # UTC (start, end]. Feed earlier bars to warm up, never to trade.
+        left, right = (pd.to_datetime(t, utc=True) for t in window)
+        if left < start or right > end or any(
+            left not in bars.index or right not in bars.index for bars, _, _ in data.values()
+        ):
+            raise ValueError("指定区间超出行情范围或未对齐 K 线收盘时间")
+        start, end = left, right
     if start >= end:
         raise ValueError("回测区间无共同数据")
     warmup_counts = {}
@@ -251,6 +262,7 @@ def run_single_pod_backtest(
         "fees": round(total_fees, 2),
         "funding": round(total_funding, 2),
         "daily_equity": daily_eq,
+        **({"fills": fills} if include_fills else {}),
     }
 
 

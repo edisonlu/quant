@@ -172,6 +172,19 @@ $("btnPositionCheck").addEventListener("click", () => refreshPositionCheck(true)
 
 async function refreshDeskOverview() {
   const ov = await apiFetch("/api/desk/overview");
+  const paper = ov.paper_d5;
+  const panel = $("d5Paper");
+  if (panel) {
+    panel.hidden = !paper;
+    if (paper) {
+      const stale = Date.now() - Date.parse(paper.asof) > 75 * 60000;
+      const positions = Object.entries(paper.positions).map(([coin, qty]) =>
+        coin + (qty ? (qty > 0 ? " 多 " : " 空 ") + Math.abs(qty) : " 空仓"));
+      panel.textContent = "D5 公共模拟观察 · 未计入账户 · " + fmtNum(paper.equity)
+        + " / 1,200 U · " + positions.join(" · ") + " · "
+        + (stale ? "行情过期 " : "") + new Date(paper.asof).toLocaleString();
+    }
+  }
   const hadOverview = Boolean(state.lastOverview);
   state.lastOverview = ov;
   const sum = ov.summary || {};

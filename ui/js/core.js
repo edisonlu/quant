@@ -1387,6 +1387,53 @@ function buildStrategyGuideData(strategyId, podCtx = null) {
     };
   }
 
+  if (strategyId === "perp_tsmom") {
+    const lb1 = params.lookback_1 ?? 10;
+    const lb2 = params.lookback_2 ?? 20;
+    const lb3 = params.lookback_3 ?? 60;
+    const lb4 = params.lookback_4 ?? 120;
+    const atrP = params.atr_period ?? 20;
+    const sl = params.stop_atr_mult ?? 2.0;
+    const risk = Number(params.risk_per_trade ?? 0.03);
+    const maxLev = params.max_leverage ?? 1.0;
+    return {
+      title: "Strategy D — 1D 多周期动量 (D5)",
+      badge: `${tf} · 时间序列动量`,
+      overview: `用 ${_sgChip(`${lb1}/${lb2}/${lb3}/${lb4} 日`)} 四个周期涨跌方向投票，低频顺势跟踪大波段，大幅降低震荡磨损与手续费。`,
+      userNote,
+      liveCard,
+      entryGuide: {
+        cadenceText: `仅在每根 ${_sgChip(tf)} K线收盘瞬间判定（UTC 00:00 = 北京时间每日 08:00）；按四周期投票结果自动分配满仓/半仓/空仓。`,
+        combineNote: "按 4 个回看周期收盘涨跌方向投票（每周期 +1 / -1，取均值）：",
+        direction: "both",
+        longRules: [
+          `<b>4 票全涨（+1.00）</b>：开满仓做多（100% 基础仓位）`,
+          `<b>3 票上涨（+0.50）</b>：开半仓做多（50% 基础仓位）`,
+          `持仓中由半仓升至满仓自动补仓，由满仓降至半仓自动减半`,
+        ],
+        shortRules: [
+          `<b>4 票全跌（-1.00）</b>：开满仓做空（100% 基础仓位）`,
+          `<b>3 票下跌（-0.50）</b>：开半仓做空（50% 基础仓位）`,
+          `<b>2 涨 2 跌（0.00）</b>：多空分歧，保持空仓或平仓观望`,
+        ],
+        techNotes: [`投票周期：${lb1} / ${lb2} / ${lb3} / ${lb4} 日；波动率基线：${atrP} 日简单均值 ATR。`],
+      },
+      exits: [
+        `<b>信号转平/反转离场</b>：日线收盘投票归零（0.00）或转向反方向时，立即全平当前仓位，下一根日线再按新方向决定是否开仓。`,
+        `<b>日线收盘保护止损</b>：开仓即按反方向 ${_sgChip(sl + "倍 ATR")} 设定初始止损线${liveAtrSuffix(sl)}，日线收盘击穿即全平。`,
+        formatDllExit(),
+      ].filter(Boolean),
+      sizingIntro: `按止损距离反推「满仓基础量」：若被打止损最多亏本仓本金的 ${_sgChip((risk * 100).toFixed(1) + "%")}，同时基础仓位名义上限不超过 ${_sgChip(maxLev + "x")}（半仓即取基础量的 50%）。`,
+      sizingHtml: _buildSizingCalcHtml({
+        mode: "risk_pct",
+        isLive: Boolean(ovPod || cfgPod),
+        equity, coin, markPx, lev, marginMode, maxLev, atrVal,
+        riskPerTrade: risk, slMode: "atr", slValue: sl,
+      }),
+      tips: "这是低频趋势跟踪策略，最吃高波动主流币的大单边趋势（如 BTC/ETH/SOL/BNB）；日线级别信号少、手续费极低，开仓后需要耐心持有。",
+    };
+  }
+
   // Custom TPSL (including Neural Momentum, Fractal Alligator, TrendDip RSI, etc.)
   if (spec && spec.engine_type === "custom_tpsl") {
     const d = spec.definition || {};

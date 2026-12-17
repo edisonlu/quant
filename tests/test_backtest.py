@@ -26,6 +26,19 @@ class EquityTests(unittest.TestCase):
             {"BTC": pd.DataFrame({"funding_rate": rates}, index=times)},
             fills, bar_equity=True)
 
+    def test_same_bar_fill_sequence_precedes_random_order_id(self):
+        times = pd.date_range("2026-01-01", freq="8h", periods=3, tz="UTC")
+        # Flatten the existing long before buying again, across the 9 -> 10 boundary.
+        fills = pd.DataFrame([dict(instrument_id="i", ts_event=times[i], order_side=side,
+                                   last_qty=1, last_px=px, trade_id=f"T-aa-{seq}", commission="0 USDT")
+                              for i, side, px, seq in [(1,"BUY",100,8),(2,"BUY",111,10),(2,"SELL",110,9)]])
+        eq, _, _, stats = _reconstruct_multi_coin_equity(
+            1000, ["BTC"], {"i":"BTC"}, {"BTC":pd.DataFrame({"close":[100,100,111]},index=times)},
+            {"BTC":pd.DataFrame({"funding_rate":[0,0,0]}, index=times)}, fills)
+        self.assertEqual(stats["BTC"]["trades"], 1)
+        self.assertEqual(stats["BTC"]["wins"], 1)
+        self.assertEqual(eq.iloc[-1], 1010)
+
     def test_partial_exit_and_funding(self):
         eq, fees, funding, stats = self.replay(
             [(1, "BUY", 10, 100), (2, "SELL", 5, 110), (4, "SELL", 5, 90)],
@@ -63,3 +76,16 @@ class EquityTests(unittest.TestCase):
                 self.assertGreater(result["warmup_bars"]["BTC"], 100)
                 self.assertEqual(result["daily_equity"].iloc[0], 1000)
                 self.assertLessEqual(result["bar_dd_pct"], result["dd_pct"])
+
+                # Explicit windows may preheat on earlier bars, but must never see later prices.
+                left, right = "2026-01-02", "2026-01-08"
+                result = run_single_pod_backtest(pod, "2026", window=(left, right),
+                                                 spec_override=spec_from_custom_record(record))
+                fills = replay.call_args.kwargs["fills_report"]
+                self.assertGreater(fills.ts_event.min(), pd.Timestamp(left, tz="UTC"))
+                self.assertLessEqual(fills.ts_event.max(), pd.Timestamp(right, tz="UTC"))
+                self.assertEqual(result["daily_equity"].index[-1], pd.Timestamp(right, tz="UTC"))
+                self.assertEqual(result["daily_equity"].iloc[0], 1000)
+                with self.assertRaises(ValueError):
+                    run_single_pod_backtest(pod, "2026", window=(left, "2026-01-20"),
+                                            spec_override=spec_from_custom_record(record))
