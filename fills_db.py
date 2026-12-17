@@ -395,10 +395,122 @@ class FillsDB:
         self.record_fill(rec)
         return "updated" if existed else "inserted"
 
+    @staticmethod
+    def _parse_iso_dt(ts_str: str) -> datetime | None:
+        if not ts_str:
+            return None
+        try:
+            dt = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+            return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            return None
+
+    def _annotate_hold_durations(self, merged_orders: list[dict[str, Any]]) -> None:
+        """Annotate each closing order with hold_hours from the most recent open on the same pod."""
+        open_ts_by_pod: dict[str, datetime] = {}
+        for o in merged_orders:
+            action = str(o.get("action") or "")
+            if action in _NON_TRADE_ACTIONS:
+                o["hold_hours"] = None
+                continue
+            pid = str(o.get("pod_id") or "")
+            pos_before = float(o.get("pos_before") or 0.0)
+            pos_after = float(o.get("pos_after") or 0.0)
+            dt = self._parse_iso_dt(str(o.get("ts_utc") or ""))
+            if abs(pos_before) <= 1e-9 and abs(pos_after) > 1e-9:
+                if dt is not None:
+                    open_ts_by_pod[pid] = dt
+                o["hold_hours"] = None
+            elif action in _CLOSING_ACTIONS:
+                open_dt = open_ts_by_pod.get(pid)
+                if open_dt is not None and dt is not None:
+                    hrs = max(0.0, (dt - open_dt).total_seconds() / 3600.0)
+                    o["hold_hours"] = round(hrs, 2)
+                else:
+                    o["hold_hours"] = None
+                if abs(pos_after) <= 1e-9:
+                    open_ts_by_pod.pop(pid, None)
+                elif pos_before * pos_after < 0.0 and dt is not None:
+                    open_ts_by_pod[pid] = dt
+            else:
+                o["hold_hours"] = None
+
+    def portfolio_curve(
+        self,
+        pod_ids: list[str] | None,
+        initial_capital_usdt: float,
+        live_equity_usdt: float,
+        max_points: int = 100,
+    ) -> dict[str, Any]:
+        """Build a chronological portfolio equity & cumulative PnL curve for the desk hero chart."""
+        self.init_db()
+        init_cap = float(initial_capital_usdt or 0.0)
+        live_eq = float(live_equity_usdt or 0.0)
+        live_pnl = live_eq - init_cap
+
+        clauses: list[str] = []
+        args: list[Any] = []
+        if pod_ids:
+            ph = ",".join("?" for _ in pod_ids)
+            clauses.append(f"pod_id IN ({ph})")
+            args.extend(pod_ids)
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+
+        with closing(self._connect()) as conn, conn:
+            rows = conn.execute(
+                f"""
+                SELECT ts_utc, action, fee_usdt, realized_pnl_usdt, net_pnl_usdt
+                FROM pod_fills
+                {where_sql}
+                ORDER BY ts_utc ASC, id ASC;
+                """,
+                args,
+            ).fetchall()
+
+        points: list[dict[str, Any]] = []
+        cum_pnl = 0.0
+        for r in rows:
+            act = str(r["action"] or "")
+            if act in _NON_TRADE_ACTIONS:
+                delta = float(r["net_pnl_usdt"]) if r["net_pnl_usdt"] is not None else (
+                    float(r["realized_pnl_usdt"] or 0.0) - float(r["fee_usdt"] or 0.0)
+                )
+            else:
+                delta = float(r["realized_pnl_usdt"] or 0.0) - float(r["fee_usdt"] or 0.0)
+            cum_pnl += delta
+            ts_bj = _utc_iso_to_bj(str(r["ts_utc"] or ""))
+            lbl = ts_bj[5:16] if len(ts_bj) >= 16 else ts_bj
+            points.append({
+                "ts": lbl,
+                "pnl": round(cum_pnl, 2),
+                "eq": round(init_cap + cum_pnl, 2),
+            })
+
+        series: list[dict[str, Any]] = [{"ts": "起始", "pnl": 0.0, "eq": round(init_cap, 2)}]
+        series.extend(points)
+        series.append({"ts": "当前", "pnl": round(live_pnl, 2), "eq": round(live_eq, 2)})
+
+        if len(series) > max_points:
+            peak_i = max(range(len(series)), key=lambda i: series[i]["pnl"])
+            trough_i = min(range(len(series)), key=lambda i: series[i]["pnl"])
+            step = (len(series) - 1) / float(max_points - 1)
+            keep = {0, len(series) - 1, peak_i, trough_i}
+            for k in range(max_points):
+                keep.add(min(len(series) - 1, int(round(k * step))))
+            series = [series[i] for i in sorted(keep)]
+
+        peak_pnl = max((p["pnl"] for p in series), default=0.0)
+        return {
+            "initial_usdt": round(init_cap, 2),
+            "peak_pnl_usdt": round(peak_pnl, 2),
+            "points": series,
+        }
+
     def query_fills(
         self,
         pod_id: str | None = None,
         category: str = "all",
+        outcome: str = "all",
         limit: int = 80,
         offset: int = 0,
         initial_capital_usdt: float | None = None,
@@ -428,6 +540,7 @@ class FillsDB:
             args.append(cutoff)
 
         cat = (category or "all").strip().lower()
+        out_filter = (outcome or "all").strip().lower()
         raw_clauses = list(clauses)
         raw_args = list(args)
         if not group_orders:
@@ -443,6 +556,10 @@ class FillsDB:
                 placeholders = ",".join("?" for _ in _NON_TRADE_ACTIONS)
                 raw_clauses.append(f"action IN ({placeholders})")
                 raw_args.extend(_NON_TRADE_ACTIONS)
+            if out_filter == "win":
+                raw_clauses.append("net_pnl_usdt IS NOT NULL AND net_pnl_usdt > 0")
+            elif out_filter == "loss":
+                raw_clauses.append("net_pnl_usdt IS NOT NULL AND net_pnl_usdt < 0")
 
         base_where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         raw_where_sql = f"WHERE {' AND '.join(raw_clauses)}" if raw_clauses else ""
@@ -464,6 +581,7 @@ class FillsDB:
                     args,
                 ).fetchall()
                 merged_orders = _merge_order_fills([dict(r) for r in raw_rows_asc])
+                self._annotate_hold_durations(merged_orders)
                 if cat == "close":
                     filtered_orders = [o for o in merged_orders if o.get("action") in _CLOSING_ACTIONS]
                 elif cat == "open":
@@ -472,6 +590,17 @@ class FillsDB:
                     filtered_orders = [o for o in merged_orders if o.get("action") in _NON_TRADE_ACTIONS]
                 else:
                     filtered_orders = merged_orders
+
+                if out_filter == "win":
+                    filtered_orders = [
+                        o for o in filtered_orders
+                        if o.get("net_pnl_usdt") is not None and float(o["net_pnl_usdt"]) > 0
+                    ]
+                elif out_filter == "loss":
+                    filtered_orders = [
+                        o for o in filtered_orders
+                        if o.get("net_pnl_usdt") is not None and float(o["net_pnl_usdt"]) < 0
+                    ]
 
                 total_rows = len(filtered_orders)
                 trade_orders = [o for o in filtered_orders if o.get("action") not in _NON_TRADE_ACTIONS]

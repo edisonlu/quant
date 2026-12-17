@@ -29,7 +29,8 @@ const state = {
   prevPrices: {},
   deskRefreshing: false,
   deskTickCount: 0,
-  fillsFilter: { coin: "", podId: "", category: "all", days: "", page: 1, pageSize: 20 },
+  deskCurveMode: "pnl",
+  fillsFilter: { coin: "", podId: "", category: "all", outcome: "", days: "", page: 1, pageSize: 20 },
   eventsFilter: { coin: "", podId: "", level: "all", page: 1, pageSize: 20 },
   podsFilter: { page: 1, pageSize: 6 },
   workshopTab: "library",
@@ -277,7 +278,10 @@ function resetUserSessionState() {
   if ($("sbBtResultBox")) $("sbBtResultBox").style.display = "none";
   if (typeof resetStrategyBuilder === "function") resetStrategyBuilder();
   state.prevPrices = {};
-  state.fillsFilter = { podId: "", category: "all", page: 1, pageSize: 20 };
+  state.fillsFilter = { podId: "", category: "all", outcome: "", page: 1, pageSize: 20 };
+  document.querySelectorAll("#fillsOutcomeTabs .filter-pill").forEach((b) => {
+    b.classList.toggle("active", b.dataset.fillOutcome === "");
+  });
   state.eventsFilter = { podId: "", level: "all", page: 1, pageSize: 20 };
   state.podsFilter = { page: 1, pageSize: 6 };
   state.workshopTab = "library";

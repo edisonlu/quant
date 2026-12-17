@@ -388,6 +388,7 @@ async function refreshDeskOverview() {
 
       const rowDirCls = p.side === "LONG" ? "row-long" : (p.side === "SHORT" ? "row-short" : "");
       const helpBtn = typeof stratHelpBtnHtml === "function" ? stratHelpBtnHtml(p.strategy_id, p.pod_id) : "";
+      const slTpBarHtml = _renderSlTpBar(p);
 
       mobileCardsHtml.push(`
         <div class="desk-pod-card ${rowDirCls}">
@@ -422,6 +423,7 @@ async function refreshDeskOverview() {
               <span class="desk-metric-val tabular">${wrStr}</span>
             </div>
           </div>
+          ${slTpBarHtml}
           <div class="desk-pod-signal">
             <span class="muted">最近收线判定</span>
             <div>${evalHtml}</div>
@@ -444,7 +446,7 @@ async function refreshDeskOverview() {
           <td><span class="side-pill ${sideCls}">${sideTxt}</span> <span class="tabular" style="margin-left:4px;">${qtyTxt}</span></td>
           <td class="num"><span class="${pxCls}">${tickArrow}${markStr}</span>${chgStr}</td>
           <td class="num">${entryStr}</td>
-          <td class="num ${clsSigned(p.unrealized_usdt)}">${fmtNum(p.unrealized_usdt, 2, true)} U</td>
+          <td class="num"><div class="${clsSigned(p.unrealized_usdt)}">${fmtNum(p.unrealized_usdt, 2, true)} U</div>${slTpBarHtml}</td>
           <td class="num">
             <b>${fmtNum(p.equity_usdt)} U</b>
             <span class="${clsSigned(p.return_pct)}" style="font-size:11px; margin-left:4px;">(${fmtNum(p.return_pct, 2, true)}%)</span>
@@ -519,6 +521,7 @@ async function refreshDeskOverview() {
 
   const nowStr = new Date().toTimeString().slice(0, 8);
   $("deskLastSync").textContent = `最近同步 ${nowStr}（每 3 秒自动刷新）`;
+  renderDeskHeroCurve(ov.portfolio_curve);
   if (!hadOverview && state.podsData && state.activeView === "pods") {
     renderPodsView();
   }
@@ -539,6 +542,147 @@ const FILL_ACTION_META = {
   FUNDING: { label: "资金费率", cls: "fill-act-funding" },
   ADJUSTMENT: { label: "账单校准", cls: "fill-act-adjust" },
 };
+
+function _fmtHoldDuration(hours) {
+  if (hours === null || hours === undefined || !Number.isFinite(Number(hours))) return "";
+  const h = Number(hours);
+  if (h < 1) return `${Math.max(1, Math.round(h * 60))}m`;
+  if (h < 48) return `${h.toFixed(1)}h`;
+  return `${(h / 24).toFixed(1)}d`;
+}
+
+function _renderSlTpBar(p) {
+  if (!p || p.side === "FLAT") return "";
+  const entry = Number(p.entry_price || 0);
+  const mark = Number(p.mark_price || 0);
+  const sl = Number(p.sl_price || 0);
+  if (!(entry > 0 && mark > 0 && sl > 0)) return "";
+  const risk = Math.abs(entry - sl);
+  if (risk <= 1e-12) return "";
+  const isLong = p.side === "LONG";
+  let tp = Number(p.tp1_price || 0);
+  let tpLbl = "T1";
+  if (!(tp > 0 && ((isLong && tp > entry) || (!isLong && tp < entry)))) {
+    tp = isLong ? entry + 1.5 * risk : Math.max(0.0001, entry - 1.5 * risk);
+    tpLbl = "1.5R";
+  }
+  const span = Math.abs(tp - sl);
+  if (span <= 1e-12) return "";
+  const rawPct = isLong ? ((mark - sl) / span) * 100 : ((sl - mark) / span) * 100;
+  const pct = Math.max(0, Math.min(100, rawPct));
+  const entryPct = Math.max(5, Math.min(95, (risk / span) * 100));
+  const isProfit = isLong ? mark >= entry : mark <= entry;
+  const fillLeft = Math.min(entryPct, pct);
+  const fillWidth = Math.max(2, Math.abs(pct - entryPct));
+  const digits = _fillPriceDigits(p.coin);
+  return `
+    <div class="sltp-wrap" title="开仓均价 ${fmtNum(entry, digits)} · 止损 ${fmtNum(sl, digits)} · ${tpLbl} ${fmtNum(tp, digits)}">
+      <div class="sltp-track">
+        <div class="sltp-fill ${isProfit ? "is-profit" : "is-loss"}" style="left:${fillLeft.toFixed(1)}%; width:${fillWidth.toFixed(1)}%;"></div>
+        <span class="sltp-entry-tick" style="left:${entryPct.toFixed(1)}%;"></span>
+        <span class="sltp-dot ${isProfit ? "is-profit" : "is-loss"}" style="left:${pct.toFixed(1)}%;"></span>
+      </div>
+      <div class="sltp-labels tabular">
+        <span class="neg">止损 ${fmtNum(sl, digits)}</span>
+        <span class="pos">${tpLbl} ${fmtNum(tp, digits)}</span>
+      </div>
+    </div>
+  `;
+}
+
+function renderDeskHeroCurve(curve) {
+  const chartEl = $("deskHeroChart");
+  if (!chartEl || typeof ensureChart !== "function") return;
+  const pts = (curve && Array.isArray(curve.points) && curve.points.length)
+    ? curve.points
+    : [{ ts: "起始", pnl: 0, eq: Number((curve && curve.initial_usdt) || 0) }];
+  const mode = state.deskCurveMode === "eq" ? "eq" : "pnl";
+  const values = pts.map((p) => Number(mode === "eq" ? p.eq : p.pnl));
+  const dates = pts.map((p) => p.ts);
+  const initUsdt = Number((curve && curve.initial_usdt) || 0);
+  const baseline = mode === "eq" ? initUsdt : 0;
+  const latestVal = values.length ? values[values.length - 1] : baseline;
+  const isUp = latestVal >= baseline - 1e-6;
+  const strokeColor = isUp ? "#10b981" : "#f05252";
+  const areaTop = isUp ? "rgba(16, 185, 129, 0.28)" : "rgba(240, 82, 82, 0.26)";
+  const areaBot = isUp ? "rgba(16, 185, 129, 0.02)" : "rgba(240, 82, 82, 0.02)";
+
+  const peakEl = $("deskCurvePeak");
+  if (peakEl) {
+    const pk = Number((curve && curve.peak_pnl_usdt) || 0);
+    peakEl.textContent = `峰值 ${fmtNum(pk, 2, true)} U`;
+  }
+
+  const ct = typeof getChartTheme === "function"
+    ? getChartTheme()
+    : { tooltipBg: "#171A20", tooltipBorder: "#353C4A", tooltipText: "#ECEFF4", axisLabel: "#8A94A6", axisLine: "#262B35", splitLine: "#1E232D" };
+  const chart = ensureChart("deskHero", "deskHeroChart");
+  if (!chart) return;
+  chart.setOption({
+    backgroundColor: "transparent",
+    animationDuration: 300,
+    grid: { top: 10, right: 10, bottom: 20, left: 48 },
+    tooltip: {
+      trigger: "axis",
+      confine: true,
+      backgroundColor: ct.tooltipBg,
+      borderColor: ct.tooltipBorder,
+      textStyle: { color: ct.tooltipText, fontSize: 11.5 },
+      formatter: (params) => {
+        const item = Array.isArray(params) ? params[0] : params;
+        const p = pts[item.dataIndex];
+        if (!p) return "";
+        const pnlColor = p.pnl >= 0 ? "#10b981" : "#f05252";
+        return `<div style="font-variant-numeric:tabular-nums;">`
+          + `<div style="opacity:0.75;margin-bottom:2px;">${escHtml(p.ts)}</div>`
+          + `<div>净盈亏：<b style="color:${pnlColor}">${fmtNum(p.pnl, 2, true)} U</b></div>`
+          + `<div>策略权益：<b>${fmtNum(p.eq, 2)} U</b></div>`
+          + `</div>`;
+      },
+    },
+    xAxis: {
+      type: "category",
+      boundaryGap: false,
+      data: dates,
+      axisLine: { lineStyle: { color: ct.axisLine } },
+      axisLabel: { color: ct.axisLabel, fontSize: 10, hideOverlap: true },
+      axisTick: { show: false },
+    },
+    yAxis: {
+      type: "value",
+      scale: true,
+      splitNumber: 3,
+      axisLabel: {
+        color: ct.axisLabel,
+        fontSize: 10,
+        formatter: (v) => (mode === "eq" ? `${Number(v).toFixed(0)}` : `${v >= 0 ? "+" : ""}${Number(v).toFixed(0)}`),
+      },
+      splitLine: { lineStyle: { color: ct.splitLine, type: "dashed" } },
+    },
+    series: [{
+      type: "line",
+      data: values,
+      smooth: 0.25,
+      showSymbol: pts.length <= 2,
+      symbolSize: 5,
+      lineStyle: { width: 2, color: strokeColor },
+      itemStyle: { color: strokeColor },
+      areaStyle: {
+        color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+          { offset: 0, color: areaTop },
+          { offset: 1, color: areaBot },
+        ]),
+      },
+      markLine: {
+        silent: true,
+        symbol: "none",
+        lineStyle: { color: ct.axisLabel, type: "dashed", width: 1, opacity: 0.55 },
+        label: { show: false },
+        data: [{ yAxis: baseline }],
+      },
+    }],
+  }, false);
+}
 
 function _isNonTradeAction(action) {
   return action === "FUNDING" || action === "ADJUSTMENT";
@@ -927,6 +1071,8 @@ function renderFillsTable(data) {
     const triggerHtml = reasonTrigger ? `<div class="fill-trigger-note tabular">${escHtml(reasonTrigger)}</div>` : "";
     const fTbl = _renderFormulaCollapsible(sizingFormula, `tbl_${mergeKey}`);
     const fMob = _renderFormulaCollapsible(sizingFormula, `mob_${mergeKey}`);
+    const holdDurStr = !isNonTrade ? _fmtHoldDuration(f.hold_hours) : "";
+    const holdPillHtml = holdDurStr ? `<span class="fill-hold-pill tabular" title="本次从开仓至平仓的持仓时长">持仓 ${escHtml(holdDurStr)}</span>` : "";
     const pnlVal = f.net_pnl_usdt;
     const pnlStr = pnlVal !== null && pnlVal !== undefined
       ? `<span class="${clsSigned(pnlVal)} tabular" style="font-weight:600;">${fmtNum(pnlVal, isNonTrade ? 4 : 2, true)} U</span>`
@@ -951,6 +1097,7 @@ function renderFillsTable(data) {
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
           <div style="display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:wrap;">
             ${_renderActionBadge(f.action)}
+            ${holdPillHtml}
             ${mergeBtn}
             ${coinCellHtml}
           </div>
@@ -978,7 +1125,7 @@ function renderFillsTable(data) {
       <tr data-fill-key="${escHtml(fillKey)}">
         <td class="tabular muted" style="font-size:12px;">${escHtml(f.ts_bj)}</td>
         <td>${coinCellHtml}</td>
-        <td><div class="fill-act-cell">${_renderActionBadge(f.action)}${reasonHtml}${mergeBtn}${fTbl.btnHtml}</div>${triggerHtml}${fTbl.panelHtml}</td>
+        <td><div class="fill-act-cell">${_renderActionBadge(f.action)}${reasonHtml}${holdPillHtml}${mergeBtn}${fTbl.btnHtml}</div>${triggerHtml}${fTbl.panelHtml}</td>
         <td class="num tabular">${qtyDetail.primaryHtml}${qtyDetail.subHtml}</td>
         <td class="num">${pnlStr}</td>
         <td class="num">${feeStr}</td>
@@ -1017,6 +1164,7 @@ async function refreshDeskFills() {
   if (state.fillsFilter.coin) params.set("coin", state.fillsFilter.coin);
   if (state.fillsFilter.podId) params.set("pod_id", state.fillsFilter.podId);
   if (state.fillsFilter.category) params.set("category", state.fillsFilter.category);
+  if (state.fillsFilter.outcome) params.set("outcome", state.fillsFilter.outcome);
   if (state.fillsFilter.days) params.set("days", String(state.fillsFilter.days));
   const page = Math.max(1, Number(state.fillsFilter.page || 1));
   const pageSize = Math.max(1, Number(state.fillsFilter.pageSize || 20));
@@ -1495,6 +1643,31 @@ if ($("fillsCoinTabs")) {
     state.fillsFilter.podId = "";
     state.fillsFilter.page = 1;
     refreshDeskFills().catch(() => {});
+  });
+}
+if ($("fillsOutcomeTabs")) {
+  $("fillsOutcomeTabs").addEventListener("click", (ev) => {
+    const pill = ev.target.closest("[data-fill-outcome]");
+    if (!pill) return;
+    state.fillsFilter.outcome = pill.dataset.fillOutcome || "";
+    state.fillsFilter.page = 1;
+    document.querySelectorAll("#fillsOutcomeTabs .filter-pill").forEach((b) => {
+      b.classList.toggle("active", b === pill);
+    });
+    refreshDeskFills().catch(() => {});
+  });
+}
+if ($("deskCurveModeSeg")) {
+  $("deskCurveModeSeg").addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-curve-mode]");
+    if (!btn) return;
+    state.deskCurveMode = btn.dataset.curveMode === "eq" ? "eq" : "pnl";
+    document.querySelectorAll("#deskCurveModeSeg .curve-mode-btn").forEach((b) => {
+      b.classList.toggle("active", b === btn);
+    });
+    if (state.lastOverview && state.lastOverview.portfolio_curve) {
+      renderDeskHeroCurve(state.lastOverview.portfolio_curve);
+    }
   });
 }
 if ($("fillsProfileSelect")) {

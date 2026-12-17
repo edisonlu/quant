@@ -3537,3 +3537,170 @@ tr.ql-row-fresh td,
     transform: none !important;
   }
 }
+
+/* ===== Desk Hero Curve, SL->TP Progress Bar, Fills Hold Pill & Outcome Filter ===== */
+.desk-hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.38fr) minmax(300px, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+.desk-hero-left {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.hero-curve-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 9px 12px 6px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.hero-curve-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.hero-curve-peak {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.curve-mode-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.curve-mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+.curve-mode-btn:hover {
+  color: var(--ink-primary);
+}
+.curve-mode-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.hero-curve-chart {
+  width: 100%;
+  height: 122px;
+  flex: 1;
+  min-height: 116px;
+}
+
+@media (max-width: 1120px) {
+  .desk-hero-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .hero-curve-chart {
+    height: 132px;
+  }
+}
+
+/* SL -> TP Position Range Bar */
+.sltp-wrap {
+  margin-top: 5px;
+  min-width: 126px;
+  text-align: left;
+}
+.desk-pod-card .sltp-wrap {
+  margin-top: 0;
+  margin-bottom: 2px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+.sltp-track {
+  position: relative;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--track-bg);
+  overflow: visible;
+}
+.sltp-fill {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  border-radius: 999px;
+  transition: left 0.35s ease, width 0.35s ease;
+}
+.sltp-fill.is-profit {
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.45), var(--profit));
+}
+.sltp-fill.is-loss {
+  background: linear-gradient(90deg, var(--loss), rgba(240, 82, 82, 0.45));
+}
+.sltp-entry-tick {
+  position: absolute;
+  top: -2px;
+  width: 1.5px;
+  height: 9px;
+  background: var(--ink-muted);
+  opacity: 0.7;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.sltp-dot {
+  position: absolute;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  border: 1.5px solid var(--bg-panel);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15);
+  transition: left 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sltp-dot.is-profit {
+  background: var(--profit);
+}
+.sltp-dot.is-loss {
+  background: var(--loss);
+}
+.sltp-labels {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 10px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+/* Fills Hold Duration Pill & Outcome Filter */
+.fill-hold-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+#fillsOutcomeTabs .filter-pill {
+  padding: 3px 9px;
+  font-size: 11.5px;
+}

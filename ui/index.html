@@ -55,7 +55,7 @@
     html:not(.app-hydrated)[data-boot-view="settings"] #view-settings { display: block !important; }
   </style>
   <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=25" />
+  <link rel="stylesheet" href="/static/css/app.css?v=26" />
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -204,48 +204,65 @@
       <!-- View 1: Trading Desk -->
       <section class="view active" id="view-desk">
         <div class="desk-hero-bar">
-          <div class="desk-hero-top">
-            <div class="hero-primary">
-              <div class="hero-primary-head">
-                <span class="kpi-label">策略总权益</span>
-                <span class="kpi-val hero-pnl-pill" id="deskKpiPnl">--</span>
+          <div class="desk-hero-grid">
+            <div class="desk-hero-left">
+              <div class="desk-hero-top">
+                <div class="hero-primary">
+                  <div class="hero-primary-head">
+                    <span class="kpi-label">策略总权益</span>
+                    <span class="kpi-val hero-pnl-pill" id="deskKpiPnl">--</span>
+                  </div>
+                  <div class="hero-equity-val tabular" id="deskKpiEquity">--</div>
+                  <div class="hero-primary-meta">
+                    <span class="muted tabular" id="deskKpiInitial">原始本金 --</span>
+                    <span class="muted tabular" id="deskKpiUnrealized">当前浮盈 --</span>
+                  </div>
+                  <div class="hero-meter-track" title="已分配本金占总仓位上限比例">
+                    <div class="hero-meter-fill" id="deskBudgetMeterFill" style="width:0%;"></div>
+                  </div>
+                </div>
+                <div class="desk-hero-kpis">
+                  <div class="hero-kpi-cell">
+                    <div class="kpi-label">活跃持仓 / 运行币种</div>
+                    <div class="kpi-val" id="deskKpiPos">0 / 0</div>
+                    <div class="muted hero-kpi-sub">单向持仓 · 一币一仓</div>
+                  </div>
+                  <div class="hero-kpi-cell">
+                    <div class="kpi-label">OKX 账户总权益</div>
+                    <div class="kpi-val tabular" id="deskKpiOkxUsdt">--</div>
+                    <div class="muted hero-kpi-sub tabular" id="deskKpiOkxSub">可用 -- · 冻结 --</div>
+                  </div>
+                </div>
+                <div class="desk-hero-actions">
+                  <div class="countdown-pill">
+                    <span>下次收线</span>
+                    <b id="deskCountdown">--:--:--</b>
+                  </div>
+                  <div class="btn-row desk-cmd-actions" style="margin-top:0;">
+                    <button class="btn btn-sm" id="btnCheckDemo">连通性预检</button>
+                    <button class="btn btn-profit btn-sm" id="btnStartDemo">全部启动</button>
+                    <button class="btn btn-danger btn-sm" id="btnStopDemo" disabled>全部停止</button>
+                    <button class="btn btn-danger btn-sm" id="btnCloseAllDemo" disabled title="市价平掉所有未平持仓并停止全部运行中的币种策略">全平并停止</button>
+                  </div>
+                </div>
               </div>
-              <div class="hero-equity-val tabular" id="deskKpiEquity">--</div>
-              <div class="hero-primary-meta">
-                <span class="muted tabular" id="deskKpiInitial">原始本金 --</span>
-                <span class="muted tabular" id="deskKpiUnrealized">当前浮盈 --</span>
-              </div>
-              <div class="hero-meter-track" title="已分配本金占总仓位上限比例">
-                <div class="hero-meter-fill" id="deskBudgetMeterFill" style="width:0%;"></div>
-              </div>
+              <div class="desk-pnl-strip" id="deskPnlStrip"></div>
+              <p class="muted tabular" id="d5Paper" hidden></p>
             </div>
-            <div class="desk-hero-kpis">
-              <div class="hero-kpi-cell">
-                <div class="kpi-label">活跃持仓 / 运行币种</div>
-                <div class="kpi-val" id="deskKpiPos">0 / 0</div>
-                <div class="muted hero-kpi-sub">单向持仓 · 一币一仓</div>
+            <div class="hero-curve-card">
+              <div class="hero-curve-head">
+                <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+                  <span class="kpi-label" style="margin:0;">组合收益曲线</span>
+                  <span class="muted tabular hero-curve-peak" id="deskCurvePeak"></span>
+                </div>
+                <div class="curve-mode-seg" id="deskCurveModeSeg" role="group" aria-label="曲线指标切换">
+                  <button type="button" class="curve-mode-btn active" data-curve-mode="pnl">净盈亏</button>
+                  <button type="button" class="curve-mode-btn" data-curve-mode="eq">策略权益</button>
+                </div>
               </div>
-              <div class="hero-kpi-cell">
-                <div class="kpi-label">OKX 账户总权益</div>
-                <div class="kpi-val tabular" id="deskKpiOkxUsdt">--</div>
-                <div class="muted hero-kpi-sub tabular" id="deskKpiOkxSub">可用 -- · 冻结 --</div>
-              </div>
-            </div>
-            <div class="desk-hero-actions">
-              <div class="countdown-pill">
-                <span>下次收线</span>
-                <b id="deskCountdown">--:--:--</b>
-              </div>
-              <div class="btn-row desk-cmd-actions" style="margin-top:0;">
-                <button class="btn btn-sm" id="btnCheckDemo">连通性预检</button>
-                <button class="btn btn-profit btn-sm" id="btnStartDemo">全部启动</button>
-                <button class="btn btn-danger btn-sm" id="btnStopDemo" disabled>全部停止</button>
-                <button class="btn btn-danger btn-sm" id="btnCloseAllDemo" disabled title="市价平掉所有未平持仓并停止全部运行中的币种策略">全平并停止</button>
-              </div>
+              <div id="deskHeroChart" class="hero-curve-chart"></div>
             </div>
           </div>
-          <div class="desk-pnl-strip" id="deskPnlStrip"></div>
-          <p class="muted tabular" id="d5Paper" hidden></p>
         </div>
 
         <div class="panel">
@@ -306,6 +323,11 @@
               <div class="fill-filter-bar">
                 <div class="filter-pills" id="fillsCoinTabs">
                   <button class="filter-pill active" type="button" data-fill-coin="">全部币种</button>
+                </div>
+                <div class="filter-pills" id="fillsOutcomeTabs" role="group" aria-label="按盈亏筛选">
+                  <button class="filter-pill active" type="button" data-fill-outcome="">全部</button>
+                  <button class="filter-pill" type="button" data-fill-outcome="win">盈利</button>
+                  <button class="filter-pill" type="button" data-fill-outcome="loss">亏损</button>
                 </div>
                 <div class="fill-filter-selects">
                   <select id="fillsProfileSelect" class="filter-select" aria-label="按策略方案筛选">
@@ -1285,9 +1307,9 @@
   <script src="/static/js/vendor/anime.min.js?v=1"></script>
   <script src="/static/js/vendor/ola.min.js?v=1"></script>
   <script src="/static/js/motion.js?v=1"></script>
-  <script src="/static/js/core.js?v=21"></script>
+  <script src="/static/js/core.js?v=22"></script>
   <script src="/static/js/settings.js?v=7"></script>
-  <script src="/static/js/desk.js?v=24"></script>
+  <script src="/static/js/desk.js?v=25"></script>
   <script src="/static/js/backtest.js?v=5"></script>
   <script src="/static/js/pods.js?v=22"></script>
   <script src="/static/js/workshop.js?v=18"></script>

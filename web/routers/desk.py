@@ -843,6 +843,25 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
                 total_unrealized += unrealized
 
             bar_eval = latest_bar_eval.get(l_key)
+            rule_st = l_state.get("rule_state") if isinstance(l_state.get("rule_state"), dict) else {}
+            sl_px: float | None = None
+            for cand_sl in (rule_st.get("stop_price"), rule_st.get("sl_price"), (bar_eval or {}).get("sl")):
+                if cand_sl is not None:
+                    try:
+                        v_sl = float(cand_sl)
+                        if v_sl > 0:
+                            sl_px = v_sl
+                            break
+                    except (TypeError, ValueError):
+                        pass
+            tp1_px: float | None = None
+            ev_detail_str = str((bar_eval or {}).get("detail") or "")
+            m_tp1 = re.search(r"T1\s*([0-9][0-9,]*(?:\.[0-9]+)?)", ev_detail_str)
+            if m_tp1:
+                try:
+                    tp1_px = float(m_tp1.group(1).replace(",", ""))
+                except ValueError:
+                    tp1_px = None
             pod_rows.append(
                 {
                     "pod_id": p.pod_id,
@@ -862,6 +881,8 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
                     "virtual_qty": round(v_qty, 4),
                     "entry_price": round(float(entry_px), 4) if entry_px is not None else None,
                     "mark_price": round(float(mark_px), 4) if mark_px is not None else None,
+                    "sl_price": round(sl_px, 4) if sl_px is not None else None,
+                    "tp1_price": round(tp1_px, 4) if tp1_px is not None else None,
                     "change_24h_pct": tk.get("change_24h_pct"),
                     "initial_usdt": round(init_cap, 2),
                     "equity_usdt": round(eq_now, 2),
@@ -888,9 +909,16 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
         else None
     )
     running_ids = {pid for pid, s in pods_proc_map.items() if s.get("running")}
+    active_pod_ids = [p.pod_id for p in cfg.pods if p.enabled or p.pod_id in running_ids]
+    p_curve = FillsDB(ws.fills_db_path).portfolio_curve(
+        pod_ids=active_pod_ids or None,
+        initial_capital_usdt=total_initial,
+        live_equity_usdt=total_equity,
+    )
     return {
         "node_status": node_status,
         "paper_d5": paper_snapshot(),
+        "portfolio_curve": p_curve,
         "warnings": detect_pod_conflicts(cfg, running_pod_ids=running_ids),
         "summary": {
             "enabled_pods": len(cfg.enabled_pods()),
@@ -922,6 +950,7 @@ def api_desk_fills(
     coin: str | None = None,
     days: int | None = None,
     category: str = "all",
+    outcome: str = "all",
     limit: int = 80,
     offset: int = 0,
     group_orders: bool = True,
@@ -953,6 +982,7 @@ def api_desk_fills(
     res = FillsDB(ws.fills_db_path).query_fills(
         pod_id=clean_pod_id,
         category=category.strip().lower() if category else "all",
+        outcome=outcome.strip().lower() if outcome else "all",
         limit=limit,
         offset=offset,
         initial_capital_usdt=init_cap,
