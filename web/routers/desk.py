@@ -910,15 +910,29 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
     )
     running_ids = {pid for pid, s in pods_proc_map.items() if s.get("running")}
     active_pod_ids = [p.pod_id for p in cfg.pods if p.enabled or p.pod_id in running_ids]
-    p_curve = FillsDB(ws.fills_db_path).portfolio_curve(
+    fills_db = FillsDB(ws.fills_db_path)
+    p_curve = fills_db.portfolio_curve(
         pod_ids=active_pod_ids or None,
         initial_capital_usdt=total_initial,
         live_equity_usdt=total_equity,
     )
+    pod_curves: dict[str, Any] = {}
+    for row in pod_rows:
+        pid = row["pod_id"]
+        if pid in pod_curves:
+            continue
+        if row.get("enabled") or row.get("running") or abs(float(row.get("virtual_qty") or 0.0)) > 1e-9:
+            pod_curves[pid] = fills_db.portfolio_curve(
+                pod_ids=[pid],
+                initial_capital_usdt=float(row.get("initial_usdt") or 0.0),
+                live_equity_usdt=float(row.get("equity_usdt") or 0.0),
+                max_points=60,
+            )
     return {
         "node_status": node_status,
         "paper_d5": paper_snapshot(),
         "portfolio_curve": p_curve,
+        "pod_curves": pod_curves,
         "warnings": detect_pod_conflicts(cfg, running_pod_ids=running_ids),
         "summary": {
             "enabled_pods": len(cfg.enabled_pods()),
