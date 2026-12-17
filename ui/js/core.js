@@ -1439,6 +1439,46 @@ function buildStrategyGuideData(strategyId, podCtx = null) {
     };
   }
 
+  if (strategyId === "perp_macd_ema") {
+    const fastP = params.fast_period ?? 12;
+    const slowP = params.slow_period ?? 26;
+    const emaP = params.ema_period ?? 21;
+    const retests = Number(params.retests ?? 1);
+    const hold144 = Boolean(params.hold_144);
+    const exp = Number(params.exposure ?? 0.25);
+    const expNom = equity > 0 ? `${_sgFmtU(equity * exp)} U` : `本仓权益 × ${exp}`;
+    return {
+      title: "Strategy E — 4H MACD EMA Trend V1",
+      badge: `${tf} · 趋势回踩`,
+      overview: `等待 MACD DIF(${fastP}/${slowP}) 穿越零轴后，用「K线实体 > 2/3 站上/跌破 EMA${emaP}」确认趋势，${retests > 0 ? `并等回踩 EMA${emaP} 确认 ${retests} 次后再入场` : "确认即入场"}，以 DIF 过零作为趋势结束离场信号。`,
+      userNote,
+      liveCard,
+      entryGuide: {
+        cadenceText: `仅在每根 ${_sgChip(tf)} K线收盘瞬间判定；严格要求实体长度（十字星不计数）。`,
+        combineNote: "按顺序满足以下条件后触发开仓（多空双向）：",
+        direction: "both",
+        longRules: [
+          `<b>DIF 上穿零轴</b>：${_sgChip(`EMA(${fastP}) - EMA(${slowP})`)} 由 ≤ 0 上穿至 > 0，激活做多观察`,
+          `<b>实体站稳 EMA${emaP}</b>：K线实体超过 ${_sgChip("2/3")} 位于 EMA${emaP} 上方`,
+          ...(retests > 0 ? [`<b>回踩确认</b>：价格至少回踩触及 EMA${emaP} ${_sgChip(retests + " 次")} 且收盘重新以 >2/3 实体站回上方（期间 DIF 保持 > 0）`] : []),
+        ],
+        shortRules: [
+          `<b>DIF 下穿零轴</b>：${_sgChip(`EMA(${fastP}) - EMA(${slowP})`)} 由 ≥ 0 下穿至 < 0，激活做空观察`,
+          `<b>实体跌破 EMA${emaP}</b>：K线实体超过 ${_sgChip("2/3")} 位于 EMA${emaP} 下方`,
+          ...(retests > 0 ? [`<b>反抽确认</b>：价格至少反抽触及 EMA${emaP} ${_sgChip(retests + " 次")} 且收盘重新以 >2/3 实体压回下方（期间 DIF 保持 < 0）`] : []),
+        ],
+        techNotes: [`MACD 参数：(${fastP}, ${slowP}, 9)；确认均线：EMA(${emaP})；回踩次数：${retests}；EMA144 结构延长持仓：${hold144 ? "开启" : "关闭"}。`],
+      },
+      exits: [
+        `<b>DIF 过零轴离场</b>：多单在 DIF ≤ 0、空单在 DIF ≥ 0 时收线全平${hold144 ? "（若开启 EMA144 结构保护且结构未破则延后离场）" : ""}。`,
+        formatDllExit(),
+      ].filter(Boolean),
+      sizingIntro: `按固定名义敞口占比下单：每笔开仓名义额 = 本仓权益 × ${_sgChip(exp.toFixed(2) + "x")}（当前约 ${_sgChip(expNom)}），轻仓平滑回撤。`,
+      sizingHtml: "",
+      tips: "这是中低频顺势策略（默认 4H / 0.25x 轻敞口），靠抓住大趋势波段盈利，震荡市会通过「实体 > 2/3 + 回踩确认」过滤掉大部分假突破。",
+    };
+  }
+
   // Custom TPSL (including Neural Momentum, Fractal Alligator, TrendDip RSI, etc.)
   if (spec && spec.engine_type === "custom_tpsl") {
     const d = spec.definition || {};

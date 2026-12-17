@@ -134,6 +134,8 @@ def _translate_bar_action(action: str) -> tuple[str, str]:
         return "动量转平/反转平仓", "SIGNAL"
     if act == "STOP_LOSS":
         return "触发日线止损", "SIGNAL"
+    if act == "DIF_EXIT":
+        return "DIF过零离场", "SIGNAL"
     if act.startswith("TP_SUBMITTED("):
         return act.replace("TP_SUBMITTED", "止盈单已提交", 1), "SIGNAL"
     if act.startswith("TP_SKIPPED("):

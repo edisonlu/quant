@@ -26,6 +26,8 @@ from strategies.perp_trend_grid import PerpTrendGrid
 from strategies.perp_trend_grid import PerpTrendGridConfig
 from strategies.perp_tsmom import PerpTSMOM
 from strategies.perp_tsmom import PerpTSMOMConfig
+from strategies.perp_macd_ema import PerpMacdEma
+from strategies.perp_macd_ema import PerpMacdEmaConfig
 from strategies_store import CustomStrategiesDB
 from strategies_store import CustomStrategyRecord
 
@@ -215,6 +217,30 @@ STRATEGY_REGISTRY: dict[str, StrategySpec] = {
             "risk_per_trade": "单笔止损风险占比 (0.03=3%)",
             "stop_atr_mult": "日线止损 ATR 倍数",
             "max_leverage": "基础仓位名义上限 (x)",
+        },
+    ),
+    "perp_macd_ema": StrategySpec(
+        strategy_id="perp_macd_ema",
+        name="Strategy E — 4H MACD EMA Trend V1",
+        description="DIF(12/26) 过零轴 + K线实体 > 2/3 站上/跌破 EMA21 + 回踩确认(1次) + DIF 归零离场（默认 4H / 0.25x 敞口）",
+        strategy_cls=PerpMacdEma,
+        config_cls=PerpMacdEmaConfig,
+        default_timeframe="4H",
+        default_params={
+            "fast_period": 12,
+            "slow_period": 26,
+            "ema_period": 21,
+            "retests": 1,
+            "hold_144": False,
+            "exposure": 0.25,
+        },
+        param_labels={
+            "fast_period": "MACD 快线周期 (DIF Fast)",
+            "slow_period": "MACD 慢线周期 (DIF Slow)",
+            "ema_period": "确认均线 EMA 周期",
+            "retests": "回踩 EMA 确认次数 (0/1/2)",
+            "hold_144": "EMA144 结构未破延迟离场",
+            "exposure": "开仓名义敞口占比 (0.25=25%权益)",
         },
     ),
 }
