@@ -595,6 +595,19 @@ function renderPreviewBacktestChart() {
   $("sbBtKpis").innerHTML = kpis
     .map((k) => `<div class="kpi"><div class="kpi-lbl">${k.lbl}</div><div class="kpi-val ${k.cls}">${k.val}</div></div>`)
     .join("");
+  if (typeof window.anime === "function" && !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)) {
+    const cards = $("sbBtKpis").querySelectorAll(".kpi");
+    window.anime.remove(cards);
+    window.anime({
+      targets: cards,
+      opacity: [0, 1],
+      translateY: [6, 0],
+      duration: 240,
+      delay: window.anime.stagger(28),
+      easing: "easeOutCubic",
+      complete: () => cards.forEach((c) => { c.style.transform = ""; c.style.opacity = ""; }),
+    });
+  }
 
   const chartEl = $("sbBtChart");
   if (!chartEl || chartEl.offsetParent === null) return;

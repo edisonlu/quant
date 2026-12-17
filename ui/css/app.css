@@ -3465,3 +3465,75 @@ html.theme-light .toast-item {
   .position-check-row { grid-template-columns: 1fr 1fr; }
   .position-check-row > :first-child, .position-check-row > :last-child { grid-column: 1 / -1; }
 }
+
+/* ===== Motion & Micro-interactions (Ola + Anime.js) ===== */
+@keyframes qlTickUp {
+  0% { color: var(--profit); text-shadow: 0 0 10px rgba(34, 197, 139, 0.35); }
+  100% { text-shadow: none; }
+}
+@keyframes qlTickDown {
+  0% { color: var(--loss); text-shadow: 0 0 10px rgba(240, 82, 82, 0.35); }
+  100% { text-shadow: none; }
+}
+@keyframes qlRowFreshFade {
+  0% { background-color: rgba(59, 130, 246, 0.16); }
+  40% { background-color: rgba(59, 130, 246, 0.09); }
+  100% { background-color: transparent; }
+}
+
+.ql-tick-up {
+  animation: qlTickUp 0.65s ease-out;
+}
+.ql-tick-down {
+  animation: qlTickDown 0.65s ease-out;
+}
+tr.ql-row-fresh td,
+.event-row.ql-row-fresh,
+.fill-mobile-card.ql-row-fresh {
+  animation: qlRowFreshFade 2.1s ease-out;
+}
+
+.btn {
+  transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.btn:active:not(:disabled) {
+  transform: scale(0.975);
+}
+.pnl-chip {
+  transition: transform 0.15s ease, border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+.pnl-chip:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+.ticker-card {
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+}
+.ticker-card:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+.range-dot {
+  transition: left 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hero-meter-fill {
+  transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ql-tick-up,
+  .ql-tick-down,
+  tr.ql-row-fresh td,
+  .event-row.ql-row-fresh,
+  .fill-mobile-card.ql-row-fresh {
+    animation: none !important;
+  }
+  .btn,
+  .pnl-chip,
+  .ticker-card,
+  .range-dot,
+  .hero-meter-fill {
+    transition: none !important;
+    transform: none !important;
+  }
+}

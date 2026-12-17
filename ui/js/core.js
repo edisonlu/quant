@@ -268,6 +268,7 @@ function resetUserSessionState() {
   state.podsData = null;
   state.lastOverview = null;
   resetPositionCheck();
+  if (window.QLMotion) QLMotion.resetSeen();
   state.customRun = null;
   state.strategies = [];
   state.customStrategies = [];
@@ -444,6 +445,7 @@ function switchDeskTab(tab) {
     const pane = $(`desk-pane-${t}`);
     if (pane) pane.classList.toggle("active", t === clean);
   });
+  if (window.QLMotion) QLMotion.enterTabPane($(`desk-pane-${clean}`));
 }
 
 function switchResearchTab(tab, opts = {}) {
@@ -456,6 +458,7 @@ function switchResearchTab(tab, opts = {}) {
     const pane = $(`research-pane-${t}`);
     if (pane) pane.classList.toggle("active", t === clean);
   });
+  if (window.QLMotion) QLMotion.enterTabPane($(`research-pane-${clean}`));
   if (state.activeView === "research" && !opts.fromHash) {
     syncRouteUrl("research", clean);
   }
@@ -485,6 +488,7 @@ function switchView(view, opts = {}) {
 
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === targetView));
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${targetView}`));
+  if (window.QLMotion) QLMotion.enterView($(`view-${targetView}`));
   document.querySelectorAll(".mobile-tab-btn").forEach((b) => {
     if (b.dataset.view) {
       b.classList.toggle("active", b.dataset.view === targetView);
@@ -796,6 +800,7 @@ function openAppModal(opts = {}) {
     lockPageScroll();
     requestAnimationFrame(() => {
       backdrop.classList.add("show");
+      if (window.QLMotion && modalEl) QLMotion.popModal(modalEl);
       if (inputEl) {
         inputEl.focus();
         inputEl.select();

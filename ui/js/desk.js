@@ -122,10 +122,12 @@ function renderPositionCheck(data) {
     unconfigured: "请先配置 OKX 模拟盘密钥",
     unknown: "未核实 · " + (data.message || "查询失败"),
   };
+  const prevStatus = positionCheck.previous;
   status.dataset.status = data.status;
   status.textContent = messages[data.status] || "未核实";
+  if (window.QLMotion && prevStatus && prevStatus !== data.status) QLMotion.pulseElement(status);
   details.hidden = !rows.length;
-  if (data.status === "attention" && positionCheck.previous !== "attention") details.open = true;
+  if (data.status === "attention" && prevStatus !== "attention") details.open = true;
   positionCheck.previous = data.status;
   $("positionCheckRows").innerHTML = rows.map((row) => {
     const local = row.local.map(positionCheckText).join(" / ") || "空仓";
@@ -189,7 +191,12 @@ async function refreshDeskOverview() {
   state.lastOverview = ov;
   const sum = ov.summary || {};
 
-  $("deskKpiEquity").textContent = `${fmtNum(sum.total_equity_usdt)} U`;
+  const eqEl = $("deskKpiEquity");
+  if (window.QLMotion) {
+    QLMotion.tweenNumber(eqEl, sum.total_equity_usdt, (v) => `${fmtNum(v)} U`);
+  } else {
+    eqEl.textContent = `${fmtNum(sum.total_equity_usdt)} U`;
+  }
   const budgetCap = sum.total_budget_usdt !== undefined ? sum.total_budget_usdt : sum.total_initial_usdt;
   $("deskKpiInitial").textContent = `已分配 ${fmtNum(sum.total_initial_usdt)} / 上限 ${fmtNum(budgetCap)} U`;
   const meterFill = $("deskBudgetMeterFill");
@@ -201,8 +208,23 @@ async function refreshDeskOverview() {
   const pnlEl = $("deskKpiPnl");
   const pnlCls = clsSigned(sum.total_pnl_usdt);
   pnlEl.className = `hero-pnl-pill tabular ${pnlCls}`;
-  pnlEl.textContent = `${fmtNum(sum.total_pnl_usdt, 2, true)} U (${fmtNum(sum.total_return_pct, 2, true)}%)`;
-  $("deskKpiUnrealized").textContent = `当前浮盈 ${fmtNum(sum.total_unrealized_usdt, 2, true)} U`;
+  const retPctRatio = Number(sum.total_initial_usdt || 0) > 0 ? 100 / Number(sum.total_initial_usdt) : 0;
+  if (window.QLMotion && sum.total_pnl_usdt !== undefined && sum.total_pnl_usdt !== null) {
+    const targetRet = Number(sum.total_return_pct || 0);
+    const targetPnl = Number(sum.total_pnl_usdt || 0);
+    QLMotion.tweenNumber(pnlEl, targetPnl, (v) => {
+      const r = Math.abs(v - targetPnl) < 1e-3 ? targetRet : (retPctRatio ? v * retPctRatio : targetRet);
+      return `${fmtNum(v, 2, true)} U (${fmtNum(r, 2, true)}%)`;
+    });
+  } else {
+    pnlEl.textContent = `${fmtNum(sum.total_pnl_usdt, 2, true)} U (${fmtNum(sum.total_return_pct, 2, true)}%)`;
+  }
+  const uplEl = $("deskKpiUnrealized");
+  if (window.QLMotion && sum.total_unrealized_usdt !== undefined && sum.total_unrealized_usdt !== null) {
+    QLMotion.tweenNumber(uplEl, sum.total_unrealized_usdt, (v) => `当前浮盈 ${fmtNum(v, 2, true)} U`);
+  } else {
+    uplEl.textContent = `当前浮盈 ${fmtNum(sum.total_unrealized_usdt, 2, true)} U`;
+  }
 
   const allPods = ov.pods || [];
   const pods = allPods.filter((p) => p.enabled || p.running || Math.abs(Number(p.virtual_qty || 0)) > 1e-9);
@@ -232,9 +254,16 @@ async function refreshDeskOverview() {
   const okxEq = sum.okx_usdt_equity !== null && sum.okx_usdt_equity !== undefined
     ? sum.okx_usdt_equity
     : sum.okx_usdt_free;
-  $("deskKpiOkxUsdt").textContent = okxEq !== null && okxEq !== undefined
-    ? `${fmtNum(okxEq)} U`
-    : "待连接同步";
+  const okxEqEl = $("deskKpiOkxUsdt");
+  if (okxEq !== null && okxEq !== undefined) {
+    if (window.QLMotion) {
+      QLMotion.tweenNumber(okxEqEl, okxEq, (v) => `${fmtNum(v)} U`);
+    } else {
+      okxEqEl.textContent = `${fmtNum(okxEq)} U`;
+    }
+  } else {
+    okxEqEl.textContent = "待连接同步";
+  }
   const okxSubEl = $("deskKpiOkxSub");
   if (okxSubEl) {
     if (sum.okx_usdt_free !== null && sum.okx_usdt_free !== undefined && sum.okx_usdt_frozen !== null && sum.okx_usdt_frozen !== undefined) {
@@ -626,7 +655,11 @@ function _toggleFormulaPanel(container, toggleBtn) {
   });
   if (!panel) return;
   const next = toggleBtn.getAttribute("aria-expanded") !== "true";
-  panel.style.display = next ? "block" : "none";
+  if (window.QLMotion) {
+    QLMotion.toggleCollapse(panel, next);
+  } else {
+    panel.style.display = next ? "block" : "none";
+  }
   toggleBtn.setAttribute("aria-expanded", next ? "true" : "false");
   toggleBtn.classList.toggle("open", next);
   toggleBtn.textContent = `算量 ${next ? "▴" : "▾"}`;
@@ -912,8 +945,9 @@ function renderFillsTable(data) {
       ? `<span class="fill-coin-drill" style="cursor:default;"><span class="fill-coin-tag">${escHtml(coinTag)}</span><span class="fill-strat-sub">${escHtml(stratSub)}</span></span>`
       : `<button class="fill-coin-drill" type="button" data-pod-drill="${escHtml(f.pod_id)}" title="点击查看 ${escHtml(coinTag + ' · ' + stratSub)} 详情与权益曲线"><span class="fill-coin-tag">${escHtml(coinTag)}</span><span class="fill-strat-sub">${escHtml(stratSub)}</span></button>`;
 
+    const fillKey = String(f.id || `${f.ts_bj}_${f.pod_id}_${f.action}_${idx}`);
     mobHtml.push(`
-      <div class="fill-mobile-card">
+      <div class="fill-mobile-card" data-fill-key="${escHtml(fillKey)}">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
           <div style="display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:wrap;">
             ${_renderActionBadge(f.action)}
@@ -941,7 +975,7 @@ function renderFillsTable(data) {
       : "";
 
     return `
-      <tr>
+      <tr data-fill-key="${escHtml(fillKey)}">
         <td class="tabular muted" style="font-size:12px;">${escHtml(f.ts_bj)}</td>
         <td>${coinCellHtml}</td>
         <td><div class="fill-act-cell">${_renderActionBadge(f.action)}${reasonHtml}${mergeBtn}${fTbl.btnHtml}</div>${triggerHtml}${fTbl.panelHtml}</td>
@@ -954,6 +988,10 @@ function renderFillsTable(data) {
     `;
   }).join("");
   if (mobBox) mobBox.innerHTML = mobHtml.join("");
+  if (window.QLMotion && page === 1) {
+    QLMotion.highlightNewItems(tbody, "tr[data-fill-key]", "data-fill-key", "deskFills");
+    if (mobBox) QLMotion.highlightNewItems(mobBox, ".fill-mobile-card[data-fill-key]", "data-fill-key", "deskFillsMob");
+  }
   if (pagerBar) {
     renderPaginationBar(pagerBar, {
       total,
@@ -1095,8 +1133,9 @@ function renderDeskEvents() {
     const detailHtml = e.detail
       ? `<div class="ev-detail-line tabular">${_formatEventDetailHtml(e.detail)}</div>`
       : "";
+    const evKey = `${e.ts_bj || ""}|${e.pod_id || ""}|${e.tag || ""}|${e.action_cn || ""}|${e.title || ""}`;
     return `
-    <div class="event-row">
+    <div class="event-row" data-ev-key="${escHtml(evKey)}">
       <span class="muted tabular">${escHtml(e.ts_bj)}</span>
       <span class="event-tag ${escHtml(e.level)}">${escHtml(e.tag)}</span>
       <div>
@@ -1108,6 +1147,9 @@ function renderDeskEvents() {
       </div>
     </div>`;
   }).join("");
+  if (window.QLMotion && page === 1) {
+    QLMotion.highlightNewItems(evBox, ".event-row[data-ev-key]", "data-ev-key", "deskEvents");
+  }
 
   if (pagerBar) {
     renderPaginationBar(pagerBar, {
