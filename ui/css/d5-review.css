@@ -1,0 +1,13 @@
+#d5Review {padding:16px; margin:12px 0; min-width:0}
+#d5Review summary {cursor:pointer; font-size:15px}
+#d5Review summary span {font-size:12px; margin-left:8px}
+#d5Report {line-height:1.65; font-variant-numeric:tabular-nums; font-size:13px; overflow-wrap:anywhere}
+#d5Report .columns {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px}
+#d5Report section {padding:12px; border:1px solid var(--border); border-radius:10px}
+#d5Report strong {font-size:15px}
+#d5Report p {margin:10px 0}
+#d5Report .votes {display:grid; grid-template-columns:repeat(4,1fr); gap:4px; margin:10px 0}
+#d5Report .votes span {background:var(--accent-soft); border-radius:5px; text-align:center; font-size:12px; padding:4px 0}
+#d5Report .votes b {display:block}
+#d5Report .warning {color:#c17d21}
+@media(max-width:1050px){#d5Report .columns {grid-template-columns:1fr}}

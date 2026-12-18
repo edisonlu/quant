@@ -32,6 +32,7 @@ from pods_store import load_pods_config
 from pods_store import read_all_pod_ledgers
 from users_store import UserRecord
 from web import state as st
+from scripts import review_models
 from web.reconciliation import compare_positions
 
 router = APIRouter()
@@ -758,6 +759,33 @@ def paper_snapshot():
                     positions={c:float(data["coins"][c]["qty"]) for c in ("BTC","ETH","SOL")})
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+class ReviewProvider(BaseModel):
+    provider: Literal["off","openai","gemini","deepseek","qwen","compatible"]
+
+
+@router.get("/api/admin/d5-provider")
+def provider_settings(_admin: UserRecord = Depends(st.require_admin)):
+    return {"provider":review_models.selection()}
+
+
+@router.put("/api/admin/d5-provider")
+def set_provider(payload: ReviewProvider, _admin: UserRecord = Depends(st.require_admin)):
+    review_models.select(payload.provider)
+    return {"provider":payload.provider}
+
+
+@router.get("/api/desk/d5-review")
+def d5_review(user: UserRecord = Depends(st.current_user)):
+    """Public simulation only. The web process never invokes a model."""
+    path = st.OUTPUT_DIR / "momentum/analysis/public.json"
+    try:
+        return json.loads(path.read_text(encoding="utf8"))
+    except FileNotFoundError:
+        return {"pending": True}
+    except (OSError, ValueError) as exc:
+        raise HTTPException(503, "模拟复盘快照暂不可读") from exc
 
 
 @router.get("/api/desk/overview")

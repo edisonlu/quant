@@ -35,6 +35,7 @@
         var seg = rawHash.split("/")[0];
         var map = {
           desk: "desk", demo: "desk",
+          ai: "ai",
           pods: "pods",
           strategies: "strategies",
           research: "research", portfolio: "research", sensitivity: "research", compare: "research",
@@ -49,13 +50,14 @@
   <style>
     html:not(.app-hydrated) .view { display: none !important; }
     html:not(.app-hydrated)[data-boot-view="desk"] #view-desk,
+    html:not(.app-hydrated)[data-boot-view="ai"] #view-ai,
     html:not(.app-hydrated)[data-boot-view="pods"] #view-pods,
     html:not(.app-hydrated)[data-boot-view="strategies"] #view-strategies,
     html:not(.app-hydrated)[data-boot-view="research"] #view-research,
     html:not(.app-hydrated)[data-boot-view="settings"] #view-settings { display: block !important; }
   </style>
   <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=30" />
+  <link rel="stylesheet" href="/static/css/app.css?v=31" />
   <link rel="stylesheet" href="/static/css/d5-review.css?v=1">
 </head>
 <body>
@@ -134,6 +136,11 @@
         <button class="nav-btn active" data-view="desk" title="交易总台">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
           <span class="nav-label">交易总台</span>
+        </button>
+
+        <button class="nav-btn" data-view="ai" title="AI 行情分析中心">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v16h18M6 15l4-5 4 4 6-7M15 7h5v5"/></svg>
+          <span class="nav-label">AI 行情分析中心</span>
         </button>
 
         <div class="nav-group-label">策略与仓位</div>
@@ -262,11 +269,6 @@
           </div>
           <p class="muted tabular d5-paper-bar" id="d5Paper" hidden></p>
         </div>
-
-        <details class="panel" id="d5Review">
-          <summary><strong>AI 行情分析中心</strong> <span class="muted">D5 · 公共模拟复盘</span></summary>
-          <div id="d5Report" aria-live="polite">展开后读取最新快照</div>
-        </details>
 
         <!-- Band 2: Full-Width Positions & Execution Panel -->
         <div class="panel">
@@ -442,6 +444,16 @@
       </section>
 
       <!-- View 2: Research Archive (Consolidated Portfolio / Sensitivity / Compare) -->
+      <section class="view" id="view-ai">
+        <div class="panel" id="d5Review">
+          <div class="panel-header">
+            <span class="panel-title">D5 · 公共模拟复盘</span>
+            <button type="button" class="btn btn-sm" id="refreshD5">刷新快照</button>
+          </div>
+          <div id="d5Report" aria-live="polite">正在读取最新快照…</div>
+        </div>
+      </section>
+
       <section class="view" id="view-research">
         <div class="panel research-nav-panel" style="margin-bottom:14px; padding:0 16px;">
           <div class="tab-bar" role="tablist" aria-label="历史研究归档模块" style="border-bottom:none;">
@@ -1191,6 +1203,23 @@
                 <button class="btn btn-sm" id="btnRefreshUsers" type="button">刷新列表</button>
               </div>
             </div>
+            <details id="reviewSettings" style="margin-bottom:12px; border:1px solid var(--border); border-radius:8px; padding:8px 12px;">
+              <summary style="cursor:pointer">D5 模拟审核 · 全局模型服务</summary>
+              <form id="reviewProviderForm" style="display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-top:12px">
+                <label for="reviewProvider">模型服务</label>
+                <select id="reviewProvider" disabled>
+                  <option value="off">关闭 AI 审核</option>
+                  <option value="openai">OpenAI</option>
+                  <option value="gemini">Google Gemini</option>
+                  <option value="deepseek">DeepSeek</option>
+                  <option value="qwen">通义千问 · 百炼</option>
+                  <option value="compatible">其他 OpenAI 兼容服务</option>
+                </select>
+                <button class="btn btn-sm" type="submit" disabled>保存选择</button>
+              </form>
+              <p class="muted">密钥与模型由服务器配置。只影响新开仓审核，可能产生 API 费用。</p>
+              <div class="muted" id="reviewConfigStatus" role="status"></div>
+            </details>
             <details id="adminCreateUserDrawer" style="margin-bottom:12px; border:1px solid var(--border); border-radius:8px; padding:8px 12px; background:var(--bg-elevated);">
               <summary style="cursor:pointer; font-weight:600; font-size:13px;">+ 管理员新增用户</summary>
               <form id="adminCreateUserForm" style="margin-top:10px;">
@@ -1332,10 +1361,10 @@
   <script src="/static/js/vendor/anime.min.js?v=1"></script>
   <script src="/static/js/vendor/ola.min.js?v=1"></script>
   <script src="/static/js/motion.js?v=1"></script>
-  <script src="/static/js/core.js?v=27"></script>
-  <script src="/static/js/settings.js?v=7"></script>
+  <script src="/static/js/core.js?v=28"></script>
+  <script src="/static/js/settings.js?v=8"></script>
   <script src="/static/js/desk.js?v=29"></script>
-  <script src="/static/js/d5-review.js?v=1"></script>
+  <script src="/static/js/d5-review.js?v=3"></script>
   <script src="/static/js/backtest.js?v=5"></script>
   <script src="/static/js/pods.js?v=22"></script>
   <script src="/static/js/workshop.js?v=18"></script>

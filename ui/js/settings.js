@@ -59,6 +59,29 @@ function setAdmBanner(kind, msg) {
   b.textContent = msg || "";
 }
 
+async function loadReviewProvider(save = false) {
+  const select = $("reviewProvider");
+  const button = $("reviewProviderForm").querySelector("button");
+  const status = $("reviewConfigStatus");
+  select.disabled = button.disabled = true;
+  try {
+    const data = await apiFetch("/api/admin/d5-provider", save ?
+      {method:"PUT",body:JSON.stringify({provider:select.value})} : {cache:"no-store"});
+    select.value = data.provider;
+    select.disabled = button.disabled = false;
+    status.textContent = save ? "已保存。分析进程下次刷新时读取，状态见交易总台。" : "";
+  } catch (err) {
+    status.textContent = err.message;
+  }
+}
+$("reviewSettings").addEventListener("toggle", e => {
+  if (e.target.open) loadReviewProvider();
+});
+$("reviewProviderForm").addEventListener("submit", e => {
+  e.preventDefault();
+  loadReviewProvider(true);
+});
+
 async function loadAdminUsers() {
   if (!state.currentUser || state.currentUser.role !== "admin") return;
   const body = $("adminUsersBody");

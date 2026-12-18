@@ -147,6 +147,7 @@ if ($("themeToggleBtn")) {
     btn.classList.remove("is-spinning");
     void btn.offsetWidth;
     btn.classList.add("is-spinning");
+    if (ev.detail > 0) btn.blur();
   });
 }
 
@@ -168,6 +169,7 @@ applyTheme(state.themePref, false);
 
 const VIEW_TITLES = {
   desk: "交易总台",
+  ai: "AI 行情分析中心",
   pods: "币种管理",
   strategies: "策略工坊",
   research: "历史研究归档",
@@ -424,8 +426,8 @@ function unlockPageScroll() {
   }
 }
 
-const _MORE_DRAWER_VIEWS = new Set(["research", "settings"]);
-const _VALID_VIEWS = new Set(["desk", "pods", "strategies", "research", "settings"]);
+const _MORE_DRAWER_VIEWS = new Set(["ai", "research", "settings"]);
+const _VALID_VIEWS = new Set(["desk", "ai", "pods", "strategies", "research", "settings"]);
 const _VALID_RESEARCH_TABS = new Set(["portfolio", "sensitivity", "compare", "pods_bt"]);
 const _VALID_DESK_TABS = new Set(["fills", "curve", "events", "tickers"]);
 
@@ -538,6 +540,7 @@ function switchView(view, opts = {}) {
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === targetView));
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${targetView}`));
   if (window.QLMotion) QLMotion.enterView($(`view-${targetView}`));
+  if (targetView === "ai") $("refreshD5").click();
   document.querySelectorAll(".mobile-tab-btn").forEach((b) => {
     if (b.dataset.view) {
       b.classList.toggle("active", b.dataset.view === targetView);
