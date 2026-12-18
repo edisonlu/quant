@@ -198,32 +198,15 @@ function renderDeskScopeSelect(pods, ov) {
 function renderDeskHeroSection(ov) {
   if (!ov) return;
   const sum = ov.summary || {};
-  const allPods = ov.pods || [];
-  const selectedPid = state.deskSelectedPodId || "";
-  const selPod = selectedPid ? allPods.find((p) => p.pod_id === selectedPid) : null;
 
-  let scopeTitle = "策略总权益";
-  let netPnl = Number(sum.total_pnl_usdt || 0);
-  let retPct = Number(sum.total_return_pct || 0);
-  let eqNow = Number(sum.total_equity_usdt || 0);
-  let initCap = Number(sum.total_initial_usdt || 0);
-  let budgetCap = sum.total_budget_usdt !== undefined ? Number(sum.total_budget_usdt) : initCap;
-  let unrealized = Number(sum.total_unrealized_usdt || 0);
-  let posText = `${sum.active_positions || 0} 持仓 / ${sum.running_pods || 0} 运行`;
-  let curve = ov.portfolio_curve;
-
-  if (selPod) {
-    scopeTitle = `${formatCoinProfileTitle(selPod)} · 本仓权益`;
-    initCap = Number(selPod.initial_usdt || 0);
-    eqNow = Number(selPod.equity_usdt || 0);
-    netPnl = eqNow - initCap;
-    retPct = Number(selPod.return_pct || 0);
-    budgetCap = Number(sum.total_initial_usdt || initCap || 1);
-    unrealized = Number(selPod.unrealized_usdt || 0);
-    const sideCn = selPod.side === "LONG" ? "持多" : (selPod.side === "SHORT" ? "持空" : "空仓");
-    posText = `${sideCn} · ${selPod.running ? "运行中" : "已停止"}`;
-    curve = (ov.pod_curves && ov.pod_curves[selPod.pod_id]) || ov.portfolio_curve;
-  }
+  const scopeTitle = "策略总权益";
+  const netPnl = Number(sum.total_pnl_usdt || 0);
+  const retPct = Number(sum.total_return_pct || 0);
+  const eqNow = Number(sum.total_equity_usdt || 0);
+  const initCap = Number(sum.total_initial_usdt || 0);
+  const budgetCap = sum.total_budget_usdt !== undefined ? Number(sum.total_budget_usdt) : initCap;
+  const unrealized = Number(sum.total_unrealized_usdt || 0);
+  const posText = `${sum.active_positions || 0} 持仓 / ${sum.running_pods || 0} 运行`;
 
   const scopeEl = $("deskHeroScopeLabel");
   if (scopeEl) scopeEl.textContent = scopeTitle;
@@ -255,9 +238,7 @@ function renderDeskHeroSection(ov) {
 
   const initEl = $("deskKpiInitial");
   if (initEl) {
-    initEl.textContent = selPod
-      ? `${fmtNum(initCap)} U (${selPod.leverage}x)`
-      : `${fmtNum(initCap)} / ${fmtNum(budgetCap)} U`;
+    initEl.textContent = `${fmtNum(initCap)} / ${fmtNum(budgetCap)} U`;
   }
 
   const meterFill = $("deskBudgetMeterFill");
@@ -306,8 +287,44 @@ function renderDeskHeroSection(ov) {
       okxSubEl.title = "";
     }
   }
+}
 
-  renderDeskHeroCurve(curve);
+function renderDeskCurvePane(ov) {
+  if (!ov) return;
+  const sum = ov.summary || {};
+  const allPods = ov.pods || [];
+  const selectedPid = state.deskSelectedPodId || "";
+  const selPod = selectedPid ? allPods.find((p) => p.pod_id === selectedPid) : null;
+
+  let netPnl = Number(sum.total_pnl_usdt || 0);
+  let retPct = Number(sum.total_return_pct || 0);
+  let eqNow = Number(sum.total_equity_usdt || 0);
+  let curve = ov.portfolio_curve;
+
+  if (selPod) {
+    const initCap = Number(selPod.initial_usdt || 0);
+    eqNow = Number(selPod.equity_usdt || 0);
+    netPnl = eqNow - initCap;
+    retPct = Number(selPod.return_pct || 0);
+    curve = (ov.pod_curves && ov.pod_curves[selPod.pod_id]) || ov.portfolio_curve;
+  }
+
+  const metaEl = $("deskCurveScopeMeta");
+  if (metaEl) {
+    const pnlCls = clsSigned(netPnl);
+    metaEl.innerHTML = `权益 <b style="color:var(--ink-primary);">${fmtNum(eqNow)} U</b> · 净盈亏 <span class="${pnlCls}" style="font-weight:600;">${fmtNum(netPnl, 2, true)} U (${fmtNum(retPct, 2, true)}%)</span>`;
+  }
+
+  const peakEl = $("deskCurvePeak");
+  if (peakEl) {
+    const pk = Number((curve && curve.peak_pnl_usdt) || 0);
+    peakEl.textContent = `峰值 ${fmtNum(pk, 2, true)} U`;
+  }
+
+  const chartEl = $("deskHeroChart");
+  if (chartEl && chartEl.offsetParent !== null && chartEl.clientWidth > 0) {
+    renderDeskHeroCurve(curve);
+  }
 }
 
 async function refreshDeskOverview() {
@@ -332,6 +349,7 @@ async function refreshDeskOverview() {
 
   renderDeskScopeSelect(pods, ov);
   renderDeskHeroSection(ov);
+  renderDeskCurvePane(ov);
 
   const warns = ov.warnings || [];
   state.deskWarnings = warns;
@@ -1636,7 +1654,7 @@ if ($("deskScopeSelect")) {
   $("deskScopeSelect").addEventListener("change", (ev) => {
     state.deskSelectedPodId = ev.target.value || "";
     if (state.lastOverview) {
-      renderDeskHeroSection(state.lastOverview);
+      renderDeskCurvePane(state.lastOverview);
     }
   });
 }
@@ -1726,7 +1744,7 @@ if ($("deskCurveModeSeg")) {
       b.classList.toggle("active", b === btn);
     });
     if (state.lastOverview) {
-      renderDeskHeroSection(state.lastOverview);
+      renderDeskCurvePane(state.lastOverview);
     }
   });
 }

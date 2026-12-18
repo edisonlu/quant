@@ -55,7 +55,8 @@
     html:not(.app-hydrated)[data-boot-view="settings"] #view-settings { display: block !important; }
   </style>
   <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=28" />
+  <link rel="stylesheet" href="/static/css/app.css?v=29" />
+  <link rel="stylesheet" href="/static/css/d5-review.css?v=1">
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -203,13 +204,12 @@
     <main class="main">
       <!-- View 1: Trading Desk -->
       <section class="view active" id="view-desk">
-        <!-- Band 1: Unified Asset Overview Hero -->
+        <!-- Band 1: Compact Asset Overview Hero -->
         <div class="desk-hero">
           <div class="desk-hero-bar-head">
             <div class="hero-head-left">
-              <select id="deskScopeSelect" class="filter-select hero-scope-select" aria-label="切换资产曲线范围">
-                <option value="">全部运行策略</option>
-              </select>
+              <span class="kpi-label" id="deskHeroScopeLabel" style="margin:0;">策略总权益</span>
+              <span class="hero-pnl-pill tabular" id="deskKpiRetPill">--</span>
               <span class="desk-live-chip" title="交易台实时行情与账户同步">
                 <span class="desk-live-dot"></span>
                 <span class="muted tabular" id="deskLastSync">每 3 秒同步</span>
@@ -229,12 +229,8 @@
             </div>
           </div>
 
-          <div class="desk-hero-body">
-            <div class="hero-metrics-col">
-              <div class="hero-scope-head">
-                <span class="kpi-label" id="deskHeroScopeLabel" style="margin:0;">策略总权益</span>
-                <span class="hero-pnl-pill tabular" id="deskKpiRetPill">--</span>
-              </div>
+          <div class="desk-hero-summary">
+            <div class="hero-primary-col">
               <div class="hero-equity-row">
                 <span class="hero-equity-val tabular" id="deskKpiEquity">--</span>
                 <span class="hero-pnl-delta tabular" id="deskKpiPnl">--</span>
@@ -242,43 +238,35 @@
               <div class="hero-meter-track" title="已分配本金占总仓位上限比例">
                 <div class="hero-meter-fill" id="deskBudgetMeterFill" style="width:0%;"></div>
               </div>
-              <div class="hero-kpi-grid">
-                <div class="hero-kpi-item">
-                  <div class="kpi-label">OKX 账户总权益</div>
-                  <div class="kpi-val tabular" id="deskKpiOkxUsdt">--</div>
-                  <div class="muted hero-kpi-sub tabular" id="deskKpiOkxSub">可用 -- · 冻结 --</div>
-                </div>
-                <div class="hero-kpi-item">
-                  <div class="kpi-label">当前浮盈</div>
-                  <div class="kpi-val tabular" id="deskKpiUnrealized">--</div>
-                </div>
-                <div class="hero-kpi-item">
-                  <div class="kpi-label">持仓 / 运行</div>
-                  <div class="kpi-val tabular" id="deskKpiPos">0 / 0</div>
-                </div>
-                <div class="hero-kpi-item">
-                  <div class="kpi-label">已分配本金</div>
-                  <div class="kpi-val tabular" id="deskKpiInitial">--</div>
-                </div>
-              </div>
-              <p class="muted tabular d5-paper-bar" id="d5Paper" hidden></p>
             </div>
 
-            <div class="hero-curve-col">
-              <div class="hero-curve-head">
-                <div style="display:flex; align-items:center; gap:8px; min-width:0;">
-                  <span class="kpi-label" style="margin:0;">收益曲线</span>
-                  <span class="muted tabular hero-curve-peak" id="deskCurvePeak"></span>
-                </div>
-                <div class="curve-mode-seg" id="deskCurveModeSeg" role="group" aria-label="曲线指标切换">
-                  <button type="button" class="curve-mode-btn active" data-curve-mode="pnl">净盈亏</button>
-                  <button type="button" class="curve-mode-btn" data-curve-mode="eq">策略权益</button>
-                </div>
+            <div class="hero-kpi-grid">
+              <div class="hero-kpi-item">
+                <div class="kpi-label">OKX 账户总权益</div>
+                <div class="kpi-val tabular" id="deskKpiOkxUsdt">--</div>
+                <div class="muted hero-kpi-sub tabular" id="deskKpiOkxSub">可用 -- · 冻结 --</div>
               </div>
-              <div id="deskHeroChart" class="hero-curve-chart"></div>
+              <div class="hero-kpi-item">
+                <div class="kpi-label">当前浮盈</div>
+                <div class="kpi-val tabular" id="deskKpiUnrealized">--</div>
+              </div>
+              <div class="hero-kpi-item">
+                <div class="kpi-label">持仓 / 运行</div>
+                <div class="kpi-val tabular" id="deskKpiPos">0 / 0</div>
+              </div>
+              <div class="hero-kpi-item">
+                <div class="kpi-label">已分配本金</div>
+                <div class="kpi-val tabular" id="deskKpiInitial">--</div>
+              </div>
             </div>
           </div>
+          <p class="muted tabular d5-paper-bar" id="d5Paper" hidden></p>
         </div>
+
+        <details class="panel" id="d5Review">
+          <summary><strong>AI 行情分析中心</strong> <span class="muted">D5 · 公共模拟复盘</span></summary>
+          <div id="d5Report" aria-live="polite">展开后读取最新快照</div>
+        </details>
 
         <!-- Band 2: Full-Width Positions & Execution Panel -->
         <div class="panel">
@@ -327,10 +315,11 @@
           </div>
         </div>
 
-        <!-- Band 3: Full-Width Bottom Tabs (Fills / Events / Tickers) -->
+        <!-- Band 3: Full-Width Bottom Tabs (Fills / Curve / Events / Tickers) -->
         <div class="panel desk-tabs-panel" style="margin-top:14px;">
           <div class="tab-bar" role="tablist" aria-label="交易台辅助面板">
             <button class="tab-btn active" type="button" data-desk-tab="fills">成交明细</button>
+            <button class="tab-btn" type="button" data-desk-tab="curve">收益曲线</button>
             <button class="tab-btn" type="button" data-desk-tab="events">信号事件时间线</button>
             <button class="tab-btn" type="button" data-desk-tab="tickers">24H 行情水位</button>
           </div>
@@ -395,6 +384,25 @@
               </div>
               <div class="pager-bar" id="fillsPaginationBar" style="display:none;"></div>
             </div>
+          </div>
+
+          <div class="sub-pane" id="desk-pane-curve">
+            <div class="desk-curve-toolbar">
+              <div class="desk-curve-toolbar-left">
+                <select id="deskScopeSelect" class="filter-select hero-scope-select" aria-label="切换资产曲线范围">
+                  <option value="">全部运行策略</option>
+                </select>
+                <span class="muted tabular desk-curve-scope-meta" id="deskCurveScopeMeta"></span>
+              </div>
+              <div class="desk-curve-toolbar-right">
+                <span class="muted tabular hero-curve-peak" id="deskCurvePeak"></span>
+                <div class="curve-mode-seg" id="deskCurveModeSeg" role="group" aria-label="曲线指标切换">
+                  <button type="button" class="curve-mode-btn active" data-curve-mode="pnl">净盈亏</button>
+                  <button type="button" class="curve-mode-btn" data-curve-mode="eq">策略权益</button>
+                </div>
+              </div>
+            </div>
+            <div id="deskHeroChart" class="hero-curve-chart"></div>
           </div>
 
           <div class="sub-pane" id="desk-pane-events">
@@ -1324,9 +1332,10 @@
   <script src="/static/js/vendor/anime.min.js?v=1"></script>
   <script src="/static/js/vendor/ola.min.js?v=1"></script>
   <script src="/static/js/motion.js?v=1"></script>
-  <script src="/static/js/core.js?v=24"></script>
+  <script src="/static/js/core.js?v=25"></script>
   <script src="/static/js/settings.js?v=7"></script>
-  <script src="/static/js/desk.js?v=27"></script>
+  <script src="/static/js/desk.js?v=28"></script>
+  <script src="/static/js/d5-review.js?v=1"></script>
   <script src="/static/js/backtest.js?v=5"></script>
   <script src="/static/js/pods.js?v=22"></script>
   <script src="/static/js/workshop.js?v=18"></script>

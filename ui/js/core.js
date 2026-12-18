@@ -118,6 +118,7 @@ function applyTheme(pref, rerenderCharts = false) {
   }
   if (rerenderCharts) {
     [
+      typeof renderDeskCurvePane === "function" ? () => { if (state.lastOverview) renderDeskCurvePane(state.lastOverview); } : null,
       typeof renderPortfolioView === "function" ? renderPortfolioView : null,
       typeof renderSensitivityView === "function" ? renderSensitivityView : null,
       typeof renderPodsBacktestChartAndTable === "function" ? renderPodsBacktestChartAndTable : null,
@@ -393,7 +394,7 @@ function unlockPageScroll() {
 const _MORE_DRAWER_VIEWS = new Set(["research", "settings"]);
 const _VALID_VIEWS = new Set(["desk", "pods", "strategies", "research", "settings"]);
 const _VALID_RESEARCH_TABS = new Set(["portfolio", "sensitivity", "compare", "pods_bt"]);
-const _VALID_DESK_TABS = new Set(["fills", "events", "tickers"]);
+const _VALID_DESK_TABS = new Set(["fills", "curve", "events", "tickers"]);
 
 function openDrawer() {
   if (!document.body.classList.contains("drawer-open")) {
@@ -453,6 +454,14 @@ function switchDeskTab(tab) {
     if (pane) pane.classList.toggle("active", t === clean);
   });
   if (window.QLMotion) QLMotion.enterTabPane($(`desk-pane-${clean}`));
+  if (clean === "curve") {
+    setTimeout(() => {
+      if (typeof renderDeskCurvePane === "function" && state.lastOverview) {
+        renderDeskCurvePane(state.lastOverview);
+      }
+      if (state.charts && state.charts.deskHero) state.charts.deskHero.resize();
+    }, 30);
+  }
 }
 
 function switchResearchTab(tab, opts = {}) {
