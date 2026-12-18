@@ -280,6 +280,7 @@ function resetUserSessionState() {
   if (typeof resetStrategyBuilder === "function") resetStrategyBuilder();
   state.prevPrices = {};
   state.deskSelectedPodId = "";
+  if ($("deskScopeSelect")) $("deskScopeSelect").value = "";
   state.fillsFilter = { podId: "", category: "all", outcome: "", page: 1, pageSize: 20 };
   document.querySelectorAll("#fillsOutcomeTabs .filter-pill").forEach((b) => {
     b.classList.toggle("active", b.dataset.fillOutcome === "");
@@ -392,7 +393,7 @@ function unlockPageScroll() {
 const _MORE_DRAWER_VIEWS = new Set(["research", "settings"]);
 const _VALID_VIEWS = new Set(["desk", "pods", "strategies", "research", "settings"]);
 const _VALID_RESEARCH_TABS = new Set(["portfolio", "sensitivity", "compare", "pods_bt"]);
-const _VALID_DESK_TABS = new Set(["fills", "tickers"]);
+const _VALID_DESK_TABS = new Set(["fills", "events", "tickers"]);
 
 function openDrawer() {
   if (!document.body.classList.contains("drawer-open")) {
@@ -441,11 +442,6 @@ function syncRouteUrl(view, researchTab) {
 }
 
 function switchDeskTab(tab) {
-  if (tab === "events") {
-    const sb = $("deskEventsSidebar");
-    if (sb) sb.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    return;
-  }
   const clean = _VALID_DESK_TABS.has(tab) ? tab : "fills";
   state.deskTab = clean;
   try { sessionStorage.setItem("quant_lab_desk_tab", clean); } catch (_) {}

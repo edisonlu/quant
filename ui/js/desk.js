@@ -172,84 +172,27 @@ async function refreshPositionCheck(force = false) {
 
 $("btnPositionCheck").addEventListener("click", () => refreshPositionCheck(true));
 
-function renderDeskLiveTicker(tickers, pods) {
-  const box = $("deskLiveTicker");
-  if (!box) return;
-  const activeCoins = [...new Set((pods || []).map((p) => String(p.coin || "").toUpperCase()).filter(Boolean))];
-  const order = activeCoins.length ? activeCoins : Object.keys(tickers || {});
-  const chips = [];
-  order.forEach((c) => {
-    const t = tickers && tickers[c];
-    if (!t || t.last === undefined || t.last === null) return;
-    const d = c === "BTC" ? 1 : (c === "DOGE" || c === "XRP" || c === "ADA" ? 4 : 2);
-    const chg = Number(t.change_24h_pct || 0);
-    chips.push(`
-      <span class="live-tk-chip tabular">
-        <span class="live-tk-coin">${escHtml(c)}</span>
-        <span class="live-tk-px">${fmtNum(t.last, d)}</span>
-        <span class="live-tk-chg ${clsSigned(chg)}">${fmtNum(chg, 2, true)}%</span>
-      </span>
-    `);
-  });
-  box.innerHTML = chips.join("");
-}
-
-function renderDeskSwitcher(pods, ov) {
-  const stripEl = $("deskPnlStrip");
-  if (!stripEl) return;
+function renderDeskScopeSelect(pods, ov) {
+  const sel = $("deskScopeSelect");
+  if (!sel) return;
   const sum = (ov && ov.summary) || {};
   const list = pods || [];
   if (state.deskSelectedPodId && !list.some((p) => p.pod_id === state.deskSelectedPodId)) {
     state.deskSelectedPodId = "";
   }
-  if (!list.length) {
-    stripEl.style.display = "none";
-    return;
-  }
-  stripEl.style.display = "grid";
-  const allPnl = Number(sum.total_pnl_usdt || 0);
-  const allRet = Number(sum.total_return_pct || 0);
-  const allSelected = state.deskSelectedPodId === "";
-  const cards = [`
-    <button type="button" class="strat-sw-card accent-all ${allSelected ? "is-selected" : ""}" data-select-pod="" title="查看全部启用策略汇总">
-      <div class="sw-top-line">
-        <span class="sw-badge">ALL</span>
-        <span class="sw-meta-tag tabular">${sum.running_pods || 0}/${list.length} 运行</span>
-      </div>
-      <div class="sw-title">全部策略汇总</div>
-      <div class="sw-eq tabular">${fmtNum(sum.total_equity_usdt)} <span class="sw-unit">U</span></div>
-      <div class="sw-foot tabular">
-        <span class="${clsSigned(allRet)} sw-ret">${fmtNum(allRet, 2, true)}%</span>
-        <span class="${clsSigned(allPnl)} sw-pnl">${fmtNum(allPnl, 2, true)} U</span>
-      </div>
-    </button>
-  `];
-
-  list.forEach((p, idx) => {
+  const opts = [
+    `<option value="">全部运行策略 (${sum.running_pods || 0}/${list.length})</option>`,
+  ];
+  list.forEach((p) => {
     const ret = Number(p.return_pct || 0);
-    const pnl = Number(p.equity_usdt || 0) - Number(p.initial_usdt || 0);
-    const selected = state.deskSelectedPodId === p.pod_id;
-    const posBadge = p.side === "LONG"
-      ? `<span class="sw-pos-tag is-long">多</span>`
-      : (p.side === "SHORT" ? `<span class="sw-pos-tag is-short">空</span>` : `<span class="sw-pos-tag">空仓</span>`);
-    const accentCls = `accent-${idx % 4}`;
     const shortStrat = typeof formatProfileShort === "function" ? formatProfileShort(p) : (p.name || p.pod_id);
-    cards.push(`
-      <button type="button" class="strat-sw-card ${accentCls} ${selected ? "is-selected" : ""}" data-select-pod="${escHtml(p.pod_id)}" title="点击切换总台视图至 ${escHtml(formatCoinProfileTitle(p))}">
-        <div class="sw-top-line">
-          <span class="sw-coin-tf"><span class="dot ${p.running ? "running" : ""}"></span>${escHtml(p.coin)} · ${escHtml(p.timeframe || "")}</span>
-          ${posBadge}
-        </div>
-        <div class="sw-title">${escHtml(shortStrat)}</div>
-        <div class="sw-eq tabular">${fmtNum(p.equity_usdt)} <span class="sw-unit">U</span></div>
-        <div class="sw-foot tabular">
-          <span class="${clsSigned(ret)} sw-ret">${fmtNum(ret, 2, true)}%</span>
-          <span class="${clsSigned(pnl)} sw-pnl">${fmtNum(pnl, 2, true)} U</span>
-        </div>
-      </button>
-    `);
+    const sideStr = p.side === "LONG" ? "多" : (p.side === "SHORT" ? "空" : "空仓");
+    opts.push(
+      `<option value="${escHtml(p.pod_id)}">${escHtml(p.coin)} · ${escHtml(p.timeframe || "")} · ${escHtml(shortStrat)} (${sideStr} · ${fmtNum(ret, 2, true)}%)</option>`
+    );
   });
-  stripEl.innerHTML = cards.join("");
+  sel.innerHTML = opts.join("");
+  sel.value = state.deskSelectedPodId || "";
 }
 
 function renderDeskHeroSection(ov) {
@@ -259,18 +202,18 @@ function renderDeskHeroSection(ov) {
   const selectedPid = state.deskSelectedPodId || "";
   const selPod = selectedPid ? allPods.find((p) => p.pod_id === selectedPid) : null;
 
-  let scopeTitle = "全部运行策略 · 累计净盈亏";
+  let scopeTitle = "策略总权益";
   let netPnl = Number(sum.total_pnl_usdt || 0);
   let retPct = Number(sum.total_return_pct || 0);
   let eqNow = Number(sum.total_equity_usdt || 0);
   let initCap = Number(sum.total_initial_usdt || 0);
   let budgetCap = sum.total_budget_usdt !== undefined ? Number(sum.total_budget_usdt) : initCap;
   let unrealized = Number(sum.total_unrealized_usdt || 0);
-  let posText = `${sum.active_positions || 0} 持仓 / ${sum.running_pods || 0} 币运行`;
+  let posText = `${sum.active_positions || 0} 持仓 / ${sum.running_pods || 0} 运行`;
   let curve = ov.portfolio_curve;
 
   if (selPod) {
-    scopeTitle = `${formatCoinProfileTitle(selPod)} · 累计净盈亏`;
+    scopeTitle = `${formatCoinProfileTitle(selPod)} · 本仓权益`;
     initCap = Number(selPod.initial_usdt || 0);
     eqNow = Number(selPod.equity_usdt || 0);
     netPnl = eqNow - initCap;
@@ -287,7 +230,7 @@ function renderDeskHeroSection(ov) {
 
   const pnlEl = $("deskKpiPnl");
   if (pnlEl) {
-    pnlEl.className = `hero-pnl-giant tabular ${clsSigned(netPnl)}`;
+    pnlEl.className = `hero-pnl-delta tabular ${clsSigned(netPnl)}`;
     if (window.QLMotion) {
       QLMotion.tweenNumber(pnlEl, netPnl, (v) => `${fmtNum(v, 2, true)} U`);
     } else {
@@ -335,13 +278,6 @@ function renderDeskHeroSection(ov) {
 
   const posEl = $("deskKpiPos");
   if (posEl) posEl.textContent = posText;
-
-  const peakVal = Number((curve && curve.peak_pnl_usdt) || 0);
-  const peakHeroEl = $("deskHeroPeakVal");
-  if (peakHeroEl) {
-    peakHeroEl.className = `kpi-val tabular ${clsSigned(peakVal)}`;
-    peakHeroEl.textContent = `${fmtNum(peakVal, 2, true)} U`;
-  }
 
   const okxEq = sum.okx_usdt_equity !== null && sum.okx_usdt_equity !== undefined
     ? sum.okx_usdt_equity
@@ -394,8 +330,7 @@ async function refreshDeskOverview() {
   const allPods = ov.pods || [];
   const pods = allPods.filter((p) => p.enabled || p.running || Math.abs(Number(p.virtual_qty || 0)) > 1e-9);
 
-  renderDeskLiveTicker(ov.tickers || {}, pods);
-  renderDeskSwitcher(pods, ov);
+  renderDeskScopeSelect(pods, ov);
   renderDeskHeroSection(ov);
 
   const warns = ov.warnings || [];
@@ -724,11 +659,12 @@ function renderDeskHeroCurve(curve) {
   const baseline = mode === "eq" ? initUsdt : 0;
   const latestVal = values.length ? values[values.length - 1] : baseline;
   const isUp = latestVal >= baseline - 1e-6;
-  const strokeColor = isUp ? "#10b981" : "#f05252";
-  const areaTop = isUp ? "rgba(16, 185, 129, 0.32)" : "rgba(240, 82, 82, 0.28)";
-  const areaMid = isUp ? "rgba(16, 185, 129, 0.10)" : "rgba(240, 82, 82, 0.08)";
-  const areaBot = isUp ? "rgba(16, 185, 129, 0.00)" : "rgba(240, 82, 82, 0.00)";
-  const glowColor = isUp ? "rgba(16, 185, 129, 0.45)" : "rgba(240, 82, 82, 0.45)";
+  const isLight = document.documentElement.dataset.theme === "light";
+  const strokeColor = isUp
+    ? (isLight ? "#059669" : "#10b981")
+    : (isLight ? "#dc2626" : "#ef4444");
+  const areaTop = isUp ? "rgba(16, 185, 129, 0.18)" : "rgba(239, 68, 68, 0.18)";
+  const areaBot = isUp ? "rgba(16, 185, 129, 0.01)" : "rgba(239, 68, 68, 0.01)";
 
   const peakEl = $("deskCurvePeak");
   if (peakEl) {
@@ -741,24 +677,22 @@ function renderDeskHeroCurve(curve) {
     : { tooltipBg: "#171A20", tooltipBorder: "#353C4A", tooltipText: "#ECEFF4", axisLabel: "#8A94A6", axisLine: "#262B35", splitLine: "#1E232D" };
   const chart = ensureChart("deskHero", "deskHeroChart");
   if (!chart) return;
-  const endTag = mode === "eq" ? `${fmtNum(latestVal, 2)} U` : `${fmtNum(latestVal, 2, true)} U`;
-  const lastIdx = Math.max(0, values.length - 1);
   chart.setOption({
     backgroundColor: "transparent",
-    animationDuration: 320,
-    grid: { top: 22, right: 18, bottom: 22, left: 54 },
+    animationDuration: 260,
+    grid: { top: 12, right: 12, bottom: 20, left: 48 },
     tooltip: {
       trigger: "axis",
       confine: true,
-      axisPointer: { type: "line", lineStyle: { color: strokeColor, width: 1, type: "dashed", opacity: 0.7 } },
+      axisPointer: { type: "line", lineStyle: { color: strokeColor, width: 1, type: "dashed", opacity: 0.65 } },
       backgroundColor: ct.tooltipBg,
       borderColor: ct.tooltipBorder,
-      textStyle: { color: ct.tooltipText, fontSize: 12 },
+      textStyle: { color: ct.tooltipText, fontSize: 11.5 },
       formatter: (params) => {
         const item = Array.isArray(params) ? params[0] : params;
         const p = pts[item.dataIndex];
         if (!p) return "";
-        const pnlColor = p.pnl >= 0 ? "#10b981" : "#f05252";
+        const pnlColor = p.pnl >= 0 ? "#10b981" : "#ef4444";
         return `<div style="font-variant-numeric:tabular-nums;">`
           + `<div style="opacity:0.75;margin-bottom:3px;">${escHtml(p.ts)}</div>`
           + `<div>净盈亏：<b style="color:${pnlColor}">${fmtNum(p.pnl, 2, true)} U</b></div>`
@@ -771,16 +705,16 @@ function renderDeskHeroCurve(curve) {
       boundaryGap: false,
       data: dates,
       axisLine: { lineStyle: { color: ct.axisLine } },
-      axisLabel: { color: ct.axisLabel, fontSize: 10.5, hideOverlap: true },
+      axisLabel: { color: ct.axisLabel, fontSize: 10, hideOverlap: true },
       axisTick: { show: false },
     },
     yAxis: {
       type: "value",
       scale: true,
-      splitNumber: 4,
+      splitNumber: 3,
       axisLabel: {
         color: ct.axisLabel,
-        fontSize: 10.5,
+        fontSize: 10,
         formatter: (v) => (mode === "eq" ? `${Number(v).toFixed(0)}` : `${v >= 0 ? "+" : ""}${Number(v).toFixed(0)}`),
       },
       splitLine: { lineStyle: { color: ct.splitLine, type: "dashed" } },
@@ -791,39 +725,20 @@ function renderDeskHeroCurve(curve) {
       smooth: 0.25,
       showSymbol: pts.length <= 2,
       symbolSize: 5,
-      lineStyle: { width: 2.5, color: strokeColor, shadowColor: glowColor, shadowBlur: 10 },
+      lineStyle: { width: 2, color: strokeColor },
       itemStyle: { color: strokeColor },
       areaStyle: {
         color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
           { offset: 0, color: areaTop },
-          { offset: 0.55, color: areaMid },
           { offset: 1, color: areaBot },
         ]),
       },
       markLine: {
         silent: true,
         symbol: "none",
-        lineStyle: { color: ct.axisLabel, type: "dashed", width: 1, opacity: 0.5 },
+        lineStyle: { color: ct.axisLabel, type: "dashed", width: 1, opacity: 0.45 },
         label: { show: false },
         data: [{ yAxis: baseline }],
-      },
-      markPoint: {
-        symbol: "circle",
-        symbolSize: 7,
-        itemStyle: { color: strokeColor, borderColor: ct.tooltipBg, borderWidth: 2 },
-        label: {
-          show: true,
-          position: "top",
-          distance: 6,
-          formatter: endTag,
-          backgroundColor: strokeColor,
-          color: "#ffffff",
-          fontWeight: 700,
-          fontSize: 10.5,
-          padding: [2, 6],
-          borderRadius: 999,
-        },
-        data: [{ coord: [lastIdx, latestVal] }],
       },
     }],
   }, false);
@@ -1239,24 +1154,22 @@ function renderFillsTable(data) {
     const fillKey = String(f.id || `${f.ts_bj}_${f.pod_id}_${f.action}_${idx}`);
     mobHtml.push(`
       <div class="fill-mobile-card" data-fill-key="${escHtml(fillKey)}">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-          <div style="display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:wrap;">
+        <div class="fill-mob-head">
+          <div class="fill-mob-tags">
             ${_renderActionBadge(f.action)}
-            ${holdPillHtml}
-            ${mergeBtn}
             ${coinCellHtml}
           </div>
-          <span class="muted tabular" style="font-size:11.5px; flex-shrink:0;">${escHtml(f.ts_bj)}</span>
+          <span class="muted tabular fill-mob-ts">${escHtml(f.ts_bj)}</span>
         </div>
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; font-size:12.5px;">
-          <div class="tabular">${qtyDetail.primaryHtml}${qtyDetail.subHtml}</div>
-          <span style="flex-shrink:0;">净盈亏: ${pnlStr}</span>
+        <div class="fill-mob-main">
+          <div class="tabular fill-mob-qty">${qtyDetail.primaryHtml}${qtyDetail.subHtml}</div>
+          <div class="fill-mob-pnl tabular"><span class="muted" style="font-size:11px;">净盈亏 </span>${pnlStr}</div>
         </div>
         ${triggerHtml}
         ${fMob.panelHtml}
-        <div style="display:flex; justify-content:space-between; align-items:center; font-size:11.5px; gap:6px; flex-wrap:wrap;" class="muted">
-          <span style="display:inline-flex; align-items:center; gap:5px; flex-wrap:wrap;">${reasonMain ? escHtml(reasonMain) + (isNonTrade ? "" : " · ") : ""}${isNonTrade ? "" : `持仓 ${posChange}`}${fMob.btnHtml}</span>
-          <span>${isNonTrade ? `权益 ${eqStr}` : `费 ${feeStr} · 权益 ${eqStr}`}</span>
+        <div class="fill-mob-foot muted">
+          <span class="fill-mob-meta">${holdPillHtml}${mergeBtn}${fMob.btnHtml}${reasonMain ? `<span>${escHtml(reasonMain)}</span>` : ""}${isNonTrade ? "" : `<span>持仓 ${posChange}</span>`}</span>
+          <span class="tabular">${isNonTrade ? `权益 ${eqStr}` : `费 ${feeStr} · 权益 ${eqStr}`}</span>
         </div>
         ${hasSub ? `<div class="fill-mobile-sub" data-merge-panel="${escHtml(mergeKey)}" style="display:none;">${_buildSubFillsListHtml(f.sub_fills, d, coinTag)}</div>` : ""}
       </div>
@@ -1719,25 +1632,11 @@ const _onDeskPodCtlClick = (ev) => {
   if (!btn) return;
   handleSinglePodAction(btn.dataset.podId, btn.dataset.podAction, btn).catch(() => {});
 };
-if ($("deskPnlStrip")) {
-  $("deskPnlStrip").addEventListener("click", (ev) => {
-    const card = ev.target.closest("[data-select-pod]");
-    if (!card) return;
-    const pid = card.dataset.selectPod || "";
-    state.deskSelectedPodId = pid;
+if ($("deskScopeSelect")) {
+  $("deskScopeSelect").addEventListener("change", (ev) => {
+    state.deskSelectedPodId = ev.target.value || "";
     if (state.lastOverview) {
-      const allPods = state.lastOverview.pods || [];
-      const pods = allPods.filter((p) => p.enabled || p.running || Math.abs(Number(p.virtual_qty || 0)) > 1e-9);
-      renderDeskSwitcher(pods, state.lastOverview);
       renderDeskHeroSection(state.lastOverview);
-      if (state.eventsFilter) {
-        const matched = pid ? allPods.find((x) => x.pod_id === pid) : null;
-        state.eventsFilter.podId = pid;
-        state.eventsFilter.coin = matched && matched.coin ? String(matched.coin).toUpperCase() : "";
-        state.eventsFilter.page = 1;
-        _syncEventsPodTabs(pods);
-        renderDeskEvents();
-      }
     }
   });
 }

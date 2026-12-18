@@ -55,7 +55,7 @@
     html:not(.app-hydrated)[data-boot-view="settings"] #view-settings { display: block !important; }
   </style>
   <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=27" />
+  <link rel="stylesheet" href="/static/css/app.css?v=28" />
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -203,245 +203,233 @@
     <main class="main">
       <!-- View 1: Trading Desk -->
       <section class="view active" id="view-desk">
-        <!-- Band 1: Command & Live Ticker Bar -->
-        <div class="desk-cmd-bar">
-          <div class="desk-cmd-left">
-            <span class="desk-live-badge" title="交易台实时行情与账户同步">
-              <span class="live-pulse-dot"></span>
-              <span class="live-badge-txt">LIVE</span>
-              <span class="muted tabular" id="deskLastSync">每 3 秒同步</span>
-            </span>
-            <div class="desk-live-ticker" id="deskLiveTicker"></div>
-          </div>
-          <div class="desk-cmd-right">
-            <div class="countdown-pill">
-              <span>下次收线</span>
-              <b id="deskCountdown">--:--:--</b>
+        <!-- Band 1: Unified Asset Overview Hero -->
+        <div class="desk-hero">
+          <div class="desk-hero-bar-head">
+            <div class="hero-head-left">
+              <select id="deskScopeSelect" class="filter-select hero-scope-select" aria-label="切换资产曲线范围">
+                <option value="">全部运行策略</option>
+              </select>
+              <span class="desk-live-chip" title="交易台实时行情与账户同步">
+                <span class="desk-live-dot"></span>
+                <span class="muted tabular" id="deskLastSync">每 3 秒同步</span>
+              </span>
             </div>
-            <div class="btn-row desk-cmd-actions" style="margin-top:0;">
-              <button class="btn btn-sm" id="btnCheckDemo">连通性预检</button>
-              <button class="btn btn-profit btn-sm" id="btnStartDemo">全部启动</button>
-              <button class="btn btn-danger btn-sm" id="btnStopDemo" disabled>全部停止</button>
-              <button class="btn btn-danger btn-sm" id="btnCloseAllDemo" disabled title="市价平掉所有未平持仓并停止全部运行中的币种策略">全平并停止</button>
+            <div class="hero-head-right">
+              <div class="countdown-pill">
+                <span>下次收线</span>
+                <b id="deskCountdown">--:--:--</b>
+              </div>
+              <div class="btn-row desk-cmd-actions" style="margin-top:0;">
+                <button class="btn btn-sm" id="btnCheckDemo">连通性预检</button>
+                <button class="btn btn-profit btn-sm" id="btnStartDemo">全部启动</button>
+                <button class="btn btn-danger btn-sm" id="btnStopDemo" disabled>全部停止</button>
+                <button class="btn btn-danger btn-sm" id="btnCloseAllDemo" disabled title="市价平掉所有未平持仓并停止全部运行中的币种策略">全平并停止</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="desk-hero-body">
+            <div class="hero-metrics-col">
+              <div class="hero-scope-head">
+                <span class="kpi-label" id="deskHeroScopeLabel" style="margin:0;">策略总权益</span>
+                <span class="hero-pnl-pill tabular" id="deskKpiRetPill">--</span>
+              </div>
+              <div class="hero-equity-row">
+                <span class="hero-equity-val tabular" id="deskKpiEquity">--</span>
+                <span class="hero-pnl-delta tabular" id="deskKpiPnl">--</span>
+              </div>
+              <div class="hero-meter-track" title="已分配本金占总仓位上限比例">
+                <div class="hero-meter-fill" id="deskBudgetMeterFill" style="width:0%;"></div>
+              </div>
+              <div class="hero-kpi-grid">
+                <div class="hero-kpi-item">
+                  <div class="kpi-label">OKX 账户总权益</div>
+                  <div class="kpi-val tabular" id="deskKpiOkxUsdt">--</div>
+                  <div class="muted hero-kpi-sub tabular" id="deskKpiOkxSub">可用 -- · 冻结 --</div>
+                </div>
+                <div class="hero-kpi-item">
+                  <div class="kpi-label">当前浮盈</div>
+                  <div class="kpi-val tabular" id="deskKpiUnrealized">--</div>
+                </div>
+                <div class="hero-kpi-item">
+                  <div class="kpi-label">持仓 / 运行</div>
+                  <div class="kpi-val tabular" id="deskKpiPos">0 / 0</div>
+                </div>
+                <div class="hero-kpi-item">
+                  <div class="kpi-label">已分配本金</div>
+                  <div class="kpi-val tabular" id="deskKpiInitial">--</div>
+                </div>
+              </div>
+              <p class="muted tabular d5-paper-bar" id="d5Paper" hidden></p>
+            </div>
+
+            <div class="hero-curve-col">
+              <div class="hero-curve-head">
+                <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+                  <span class="kpi-label" style="margin:0;">收益曲线</span>
+                  <span class="muted tabular hero-curve-peak" id="deskCurvePeak"></span>
+                </div>
+                <div class="curve-mode-seg" id="deskCurveModeSeg" role="group" aria-label="曲线指标切换">
+                  <button type="button" class="curve-mode-btn active" data-curve-mode="pnl">净盈亏</button>
+                  <button type="button" class="curve-mode-btn" data-curve-mode="eq">策略权益</button>
+                </div>
+              </div>
+              <div id="deskHeroChart" class="hero-curve-chart"></div>
             </div>
           </div>
         </div>
 
-        <!-- Band 2: Strategy Portfolio Switcher Cards -->
-        <div class="desk-switcher-strip" id="deskPnlStrip" aria-label="策略组合切换"></div>
-
-        <!-- Band 3: Hero Portfolio Terminal (Left 40% Metrics / Right 60% Interactive Curve) -->
-        <div class="desk-hero-terminal">
-          <div class="hero-left-col">
-            <div class="hero-scope-head">
-              <span class="hero-scope-label" id="deskHeroScopeLabel">全部运行策略 · 累计净盈亏</span>
-              <span class="hero-pnl-pill tabular" id="deskKpiRetPill">--</span>
+        <!-- Band 2: Full-Width Positions & Execution Panel -->
+        <div class="panel">
+          <div class="panel-header">
+            <span class="panel-title">实时持仓与执行台</span>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <button class="btn btn-sm warn-pill-btn" id="btnDeskWarns" type="button" style="display:none;">⚠ 0 条提示</button>
             </div>
-            <div class="hero-pnl-giant tabular" id="deskKpiPnl">--</div>
-            <div class="hero-kpi-matrix">
-              <div class="hero-matrix-cell">
-                <div class="kpi-label">策略权益</div>
-                <div class="kpi-val tabular" id="deskKpiEquity">--</div>
-                <div class="hero-meter-track" title="已分配本金占总仓位上限比例">
-                  <div class="hero-meter-fill" id="deskBudgetMeterFill" style="width:0%;"></div>
-                </div>
-              </div>
-              <div class="hero-matrix-cell">
-                <div class="kpi-label">OKX 账户总权益</div>
-                <div class="kpi-val tabular" id="deskKpiOkxUsdt">--</div>
-                <div class="muted hero-kpi-sub tabular" id="deskKpiOkxSub">可用 -- · 冻结 --</div>
-              </div>
-              <div class="hero-matrix-cell">
-                <div class="kpi-label">当前浮盈</div>
-                <div class="kpi-val tabular" id="deskKpiUnrealized">--</div>
-              </div>
-              <div class="hero-matrix-cell">
-                <div class="kpi-label">活跃持仓 / 运行</div>
-                <div class="kpi-val tabular" id="deskKpiPos">0 / 0</div>
-              </div>
-              <div class="hero-matrix-cell">
-                <div class="kpi-label">已分配本金</div>
-                <div class="kpi-val tabular" id="deskKpiInitial">--</div>
-              </div>
-              <div class="hero-matrix-cell">
-                <div class="kpi-label">历史峰值盈亏</div>
-                <div class="kpi-val tabular" id="deskHeroPeakVal">--</div>
-              </div>
-            </div>
-            <p class="muted tabular d5-paper-bar" id="d5Paper" hidden></p>
           </div>
-
-          <div class="hero-right-col">
-            <div class="hero-curve-head">
-              <div style="display:flex; align-items:center; gap:8px; min-width:0;">
-                <span class="kpi-label" style="margin:0;">收益曲线</span>
-                <span class="muted tabular hero-curve-peak" id="deskCurvePeak"></span>
-              </div>
-              <div class="curve-mode-seg" id="deskCurveModeSeg" role="group" aria-label="曲线指标切换">
-                <button type="button" class="curve-mode-btn active" data-curve-mode="pnl">净盈亏</button>
-                <button type="button" class="curve-mode-btn" data-curve-mode="eq">策略权益</button>
-              </div>
+          <div class="position-check">
+            <div class="position-check-head">
+              <strong>持仓对账</strong>
+              <span id="positionCheckStatus" role="status">尚未核对</span>
+              <button type="button" class="btn btn-sm" id="btnPositionCheck">立即核对</button>
             </div>
-            <div id="deskHeroChart" class="hero-curve-chart"></div>
+            <details id="positionCheckDetails" hidden>
+              <summary>查看逐合约明细</summary>
+              <div class="muted">仅核对 USDT 永续持仓，数量单位为张。结果为只读快照，成交期间请稍后复核。</div>
+              <div id="positionCheckRows"></div>
+            </details>
+          </div>
+          <div class="table-wrap" id="deskPositionsTableWrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>币种 / 策略</th>
+                  <th>标的 / 周期</th>
+                  <th>方向 / 持仓</th>
+                  <th>最新价 (24H)</th>
+                  <th>开仓均价</th>
+                  <th>未实现盈亏</th>
+                  <th class="sltp-col">止损 → 止盈</th>
+                  <th>当前权益 (收益率)</th>
+                  <th>最近收线判定</th>
+                  <th>成交 / 胜率</th>
+                  <th>状态 / 控制</th>
+                </tr>
+              </thead>
+              <tbody id="deskPositionsBody">
+                <tr><td colspan="11" class="muted" style="text-align:center; padding:18px;">正在加载持仓与实时行情...</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="desk-pod-cards" id="deskPositionsMobile">
+            <div class="muted" style="text-align:center; padding:16px;">正在加载持仓与实时行情...</div>
           </div>
         </div>
 
-        <!-- Band 4: Lower Dual-Column Workspace (Left Main + Right Permanent Live Log Feed) -->
-        <div class="desk-workspace-split">
-          <div class="desk-workspace-main">
-            <div class="panel">
-              <div class="panel-header">
-                <span class="panel-title">实时持仓与执行台</span>
-                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                  <button class="btn btn-sm warn-pill-btn" id="btnDeskWarns" type="button" style="display:none;">⚠ 0 条提示</button>
+        <!-- Band 3: Full-Width Bottom Tabs (Fills / Events / Tickers) -->
+        <div class="panel desk-tabs-panel" style="margin-top:14px;">
+          <div class="tab-bar" role="tablist" aria-label="交易台辅助面板">
+            <button class="tab-btn active" type="button" data-desk-tab="fills">成交明细</button>
+            <button class="tab-btn" type="button" data-desk-tab="events">信号事件时间线</button>
+            <button class="tab-btn" type="button" data-desk-tab="tickers">24H 行情水位</button>
+          </div>
+
+          <div class="sub-pane active" id="desk-pane-fills">
+            <div id="deskFillsPanel">
+              <div class="fill-filter-bar">
+                <div class="filter-pills" id="fillsCoinTabs">
+                  <button class="filter-pill active" type="button" data-fill-coin="">全部币种</button>
+                </div>
+                <div class="filter-pills" id="fillsOutcomeTabs" role="group" aria-label="按盈亏筛选">
+                  <button class="filter-pill active" type="button" data-fill-outcome="">全部</button>
+                  <button class="filter-pill" type="button" data-fill-outcome="win">盈利</button>
+                  <button class="filter-pill" type="button" data-fill-outcome="loss">亏损</button>
+                </div>
+                <div class="fill-filter-selects">
+                  <select id="fillsProfileSelect" class="filter-select" aria-label="按策略方案筛选">
+                    <option value="">全部方案</option>
+                  </select>
+                  <select id="fillsCatSelect" class="filter-select" aria-label="按成交动作筛选">
+                    <option value="all">全部动作</option>
+                    <option value="close">平仓与止盈</option>
+                    <option value="open">开仓与加仓</option>
+                    <option value="adjust">资金费率与校准</option>
+                  </select>
+                  <select id="fillsDaysSelect" class="filter-select" aria-label="按时间范围筛选">
+                    <option value="">全部时间</option>
+                    <option value="1">今日</option>
+                    <option value="7">近 7 天</option>
+                    <option value="30">近 30 天</option>
+                  </select>
+                  <span class="fill-toolbar-sep" aria-hidden="true"></span>
+                  <button class="btn btn-sm btn-ghost-muted" id="btnSyncFunding" title="系统每天 00:05 / 08:05 / 16:05 自动同步 8h 资金费率，也可点击立即手动补拉">同步资金费率</button>
+                  <button class="btn btn-sm btn-ghost-muted" id="btnBackfillFills" title="从历史日志补录尚未入库的成交记录">补录日志</button>
+                  <button class="btn btn-sm" id="btnRefreshFills">刷新</button>
                 </div>
               </div>
-              <div class="position-check">
-                <div class="position-check-head">
-                  <strong>持仓对账</strong>
-                  <span id="positionCheckStatus" role="status">尚未核对</span>
-                  <button type="button" class="btn btn-sm" id="btnPositionCheck">立即核对</button>
-                </div>
-                <details id="positionCheckDetails" hidden>
-                  <summary>查看逐合约明细</summary>
-                  <div class="muted">仅核对 USDT 永续持仓，数量单位为张。结果为只读快照，成交期间请稍后复核。</div>
-                  <div id="positionCheckRows"></div>
-                </details>
+              <div class="fill-kpi-strip" id="fillsSummaryStrip">
+                <span class="muted">正在加载成交统计...</span>
               </div>
-              <div class="table-wrap" id="deskPositionsTableWrap">
+              <div class="table-wrap" id="deskFillsTableWrap">
                 <table>
                   <thead>
                     <tr>
-                      <th>币种 / 策略</th>
-                      <th>标的 / 周期</th>
-                      <th>方向 / 持仓</th>
-                      <th>最新价 (24H)</th>
-                      <th>开仓均价</th>
-                      <th>未实现盈亏</th>
-                      <th class="sltp-col">止损 → 止盈</th>
-                      <th>当前权益 (收益率)</th>
-                      <th>最近收线判定</th>
-                      <th>成交 / 胜率</th>
-                      <th>状态 / 控制</th>
+                      <th>时间 (北京时间)</th>
+                      <th>币种 / 策略方案</th>
+                      <th>动作 / 原因</th>
+                      <th class="num">成交价 × 张数 (折合币量/名义)</th>
+                      <th class="num">单笔净盈亏</th>
+                      <th class="num">手续费</th>
+                      <th class="num">持仓变化</th>
+                      <th class="num">成交后权益</th>
                     </tr>
                   </thead>
-                  <tbody id="deskPositionsBody">
-                    <tr><td colspan="11" class="muted" style="text-align:center; padding:18px;">正在加载持仓与实时行情...</td></tr>
+                  <tbody id="deskFillsBody">
+                    <tr><td colspan="8" class="muted" style="text-align:center; padding:18px;">正在加载成交明细...</td></tr>
                   </tbody>
                 </table>
               </div>
-              <div class="desk-pod-cards" id="deskPositionsMobile">
-                <div class="muted" style="text-align:center; padding:16px;">正在加载持仓与实时行情...</div>
+              <div class="fill-mobile-cards" id="deskFillsMobile">
+                <div class="muted" style="text-align:center; padding:14px;">正在加载成交明细...</div>
               </div>
-            </div>
-
-            <div class="panel desk-tabs-panel" style="margin-top:14px;">
-              <div class="tab-bar" role="tablist" aria-label="交易台辅助面板">
-                <button class="tab-btn active" type="button" data-desk-tab="fills">成交明细</button>
-                <button class="tab-btn" type="button" data-desk-tab="tickers">24H 行情水位</button>
-              </div>
-
-              <div class="sub-pane active" id="desk-pane-fills">
-                <div id="deskFillsPanel">
-                  <div class="fill-filter-bar">
-                    <div class="filter-pills" id="fillsCoinTabs">
-                      <button class="filter-pill active" type="button" data-fill-coin="">全部币种</button>
-                    </div>
-                    <div class="filter-pills" id="fillsOutcomeTabs" role="group" aria-label="按盈亏筛选">
-                      <button class="filter-pill active" type="button" data-fill-outcome="">全部</button>
-                      <button class="filter-pill" type="button" data-fill-outcome="win">盈利</button>
-                      <button class="filter-pill" type="button" data-fill-outcome="loss">亏损</button>
-                    </div>
-                    <div class="fill-filter-selects">
-                      <select id="fillsProfileSelect" class="filter-select" aria-label="按策略方案筛选">
-                        <option value="">全部方案</option>
-                      </select>
-                      <select id="fillsCatSelect" class="filter-select" aria-label="按成交动作筛选">
-                        <option value="all">全部动作</option>
-                        <option value="close">平仓与止盈</option>
-                        <option value="open">开仓与加仓</option>
-                        <option value="adjust">资金费率与校准</option>
-                      </select>
-                      <select id="fillsDaysSelect" class="filter-select" aria-label="按时间范围筛选">
-                        <option value="">全部时间</option>
-                        <option value="1">今日</option>
-                        <option value="7">近 7 天</option>
-                        <option value="30">近 30 天</option>
-                      </select>
-                      <span class="fill-toolbar-sep" aria-hidden="true"></span>
-                      <button class="btn btn-sm btn-ghost-muted" id="btnSyncFunding" title="系统每天 00:05 / 08:05 / 16:05 自动同步 8h 资金费率，也可点击立即手动补拉">同步资金费率</button>
-                      <button class="btn btn-sm btn-ghost-muted" id="btnBackfillFills" title="从历史日志补录尚未入库的成交记录">补录日志</button>
-                      <button class="btn btn-sm" id="btnRefreshFills">刷新</button>
-                    </div>
-                  </div>
-                  <div class="fill-kpi-strip" id="fillsSummaryStrip">
-                    <span class="muted">正在加载成交统计...</span>
-                  </div>
-                  <div class="table-wrap" id="deskFillsTableWrap">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>时间 (北京时间)</th>
-                          <th>币种 / 策略方案</th>
-                          <th>动作 / 原因</th>
-                          <th class="num">成交价 × 张数 (折合币量/名义)</th>
-                          <th class="num">单笔净盈亏</th>
-                          <th class="num">手续费</th>
-                          <th class="num">持仓变化</th>
-                          <th class="num">成交后权益</th>
-                        </tr>
-                      </thead>
-                      <tbody id="deskFillsBody">
-                        <tr><td colspan="8" class="muted" style="text-align:center; padding:18px;">正在加载成交明细...</td></tr>
-                      </tbody>
-                    </table>
-                  </div>
-                  <div class="fill-mobile-cards" id="deskFillsMobile">
-                    <div class="muted" style="text-align:center; padding:14px;">正在加载成交明细...</div>
-                  </div>
-                  <div class="pager-bar" id="fillsPaginationBar" style="display:none;"></div>
-                </div>
-              </div>
-
-              <div class="sub-pane" id="desk-pane-tickers">
-                <div class="panel-header" style="margin-bottom:8px;">
-                  <span class="muted" style="font-size:12px;">OKX 永续合约实时 24H 价格区间</span>
-                </div>
-                <div class="ticker-stack" id="deskTickersBox">
-                  <div class="muted" style="padding:12px 4px;">正在获取实时行情...</div>
-                </div>
-              </div>
+              <div class="pager-bar" id="fillsPaginationBar" style="display:none;"></div>
             </div>
           </div>
 
-          <aside class="panel desk-live-sidebar" id="deskEventsSidebar">
+          <div class="sub-pane" id="desk-pane-events">
             <div class="panel-header" style="margin-bottom:8px;">
-              <div style="display:flex; align-items:center; gap:7px;">
-                <span class="live-pulse-dot"></span>
-                <span class="panel-title">策略实时动态 · LOG</span>
-              </div>
-              <span class="muted" style="font-size:11px;">近 200 条</span>
+              <span class="muted" style="font-size:12px;">已自动过滤心跳杂讯 · 最多保留最近 200 条关键事件与收线判定</span>
             </div>
-            <div class="sidebar-filter-stack">
+            <div class="fill-filter-bar" style="border:1px solid var(--border); border-radius:8px; margin-bottom:10px;">
               <div class="filter-pills" id="eventsCoinTabs">
-                <button class="filter-pill active" type="button" data-ev-coin="">全部</button>
+                <button class="filter-pill active" type="button" data-ev-coin="">全部币种</button>
               </div>
-              <div class="sidebar-filter-row">
+              <div class="fill-filter-selects">
                 <select id="eventsProfileSelect" class="filter-select" aria-label="按策略方案筛选事件">
                   <option value="">全部方案</option>
                 </select>
                 <div class="filter-pills" id="eventsLevelTabs">
-                  <button class="filter-pill active" type="button" data-ev-level="all">全部</button>
-                  <button class="filter-pill" type="button" data-ev-level="key">关键</button>
-                  <button class="filter-pill" type="button" data-ev-level="eval">判定</button>
+                  <button class="filter-pill active" type="button" data-ev-level="all">全部事件</button>
+                  <button class="filter-pill" type="button" data-ev-level="key">仅关键（成交·信号·告警）</button>
+                  <button class="filter-pill" type="button" data-ev-level="eval">收线判定</button>
                 </div>
               </div>
             </div>
-            <div class="event-list sidebar-event-list" id="deskEventsList">
+            <div class="event-list" id="deskEventsList">
               <div class="muted" style="padding:12px 4px;">暂无关键事件，启动币种策略后将实时显示预热、K线收线判定与成交记录。</div>
             </div>
-            <div class="pager-bar" id="eventsPaginationBar" style="display:none; margin-top:8px; border:1px solid var(--border); border-radius:8px;"></div>
-          </aside>
+            <div class="pager-bar" id="eventsPaginationBar" style="display:none; margin-top:10px; border:1px solid var(--border); border-radius:8px;"></div>
+          </div>
+
+          <div class="sub-pane" id="desk-pane-tickers">
+            <div class="panel-header" style="margin-bottom:8px;">
+              <span class="muted" style="font-size:12px;">OKX 永续合约实时 24H 价格区间</span>
+            </div>
+            <div class="ticker-stack" id="deskTickersBox">
+              <div class="muted" style="padding:12px 4px;">正在获取实时行情...</div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -1336,9 +1324,9 @@
   <script src="/static/js/vendor/anime.min.js?v=1"></script>
   <script src="/static/js/vendor/ola.min.js?v=1"></script>
   <script src="/static/js/motion.js?v=1"></script>
-  <script src="/static/js/core.js?v=23"></script>
+  <script src="/static/js/core.js?v=24"></script>
   <script src="/static/js/settings.js?v=7"></script>
-  <script src="/static/js/desk.js?v=26"></script>
+  <script src="/static/js/desk.js?v=27"></script>
   <script src="/static/js/backtest.js?v=5"></script>
   <script src="/static/js/pods.js?v=22"></script>
   <script src="/static/js/workshop.js?v=18"></script>
