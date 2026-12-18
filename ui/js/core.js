@@ -31,6 +31,12 @@ const state = {
   deskTickCount: 0,
   deskCurveMode: "pnl",
   deskSelectedPodId: "",
+  expandedFormulaKeys: new Set(),
+  expandedMergeKeys: new Set(),
+  lastFillsSignature: "",
+  latestOverviewFillTotal: null,
+  lastSyncedFillsTotal: null,
+  visibilityBound: false,
   fillsFilter: { coin: "", podId: "", category: "all", outcome: "", days: "", page: 1, pageSize: 20 },
   eventsFilter: { coin: "", podId: "", level: "all", page: 1, pageSize: 20 },
   podsFilter: { page: 1, pageSize: 6 },
@@ -137,7 +143,10 @@ if ($("themeToggleBtn")) {
     const curEff = resolveEffectiveTheme(state.themePref);
     const next = curEff === "light" ? "dark" : "light";
     applyTheme(next, true);
-    showToast(`界面主题已切换为「${_THEME_LABELS[next]}」`, "info", 1800);
+    const btn = $("themeToggleBtn");
+    btn.classList.remove("is-spinning");
+    void btn.offsetWidth;
+    btn.classList.add("is-spinning");
   });
 }
 
@@ -146,10 +155,6 @@ document.querySelectorAll("[data-theme-pref]").forEach((btn) => {
     ev.preventDefault();
     const pref = btn.dataset.themePref || "system";
     applyTheme(pref, true);
-    const msg = pref === "system"
-      ? `界面主题已设为「跟随系统（当前${_THEME_LABELS[resolveEffectiveTheme("system")]}）」`
-      : `界面主题已切换为「${_THEME_LABELS[pref]}」`;
-    showToast(msg, "info", 1800);
   });
 });
 if (_sysDarkQuery) {
@@ -213,14 +218,37 @@ function setAuthMode(mode) {
   }, 40);
 }
 
-function showToast(message, type = "info", duration = 3200) {
+const _TOAST_ICONS = {
+  ok: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5 8.5 6.5 11.5 12.5 5"/></svg>',
+  err: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4.5" y1="4.5" x2="11.5" y2="11.5"/><line x1="11.5" y1="4.5" x2="4.5" y2="11.5"/></svg>',
+  warn: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="4.5" x2="8" y2="8.5"/><circle cx="8" cy="11.2" r="0.6" fill="currentColor"/></svg>',
+  info: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.2" r="0.6" fill="currentColor"/><line x1="8" y1="8" x2="8" y2="11.5"/></svg>',
+};
+
+function showToast(message, type = "info", duration = 2600) {
   const stack = $("toastStack");
-  if (!stack || !message) return;
+  const msg = String(message || "").trim();
+  if (!stack || !msg) return;
+  const cleanType = ["ok", "err", "warn", "info"].includes(type) ? type : "info";
+  Array.from(stack.children).forEach((el) => {
+    if (el.dataset && el.dataset.toastMsg === msg && el.parentNode) {
+      el.parentNode.removeChild(el);
+    }
+  });
   const item = document.createElement("div");
-  item.className = `toast-item ${type}`;
-  item.textContent = String(message);
+  item.className = `toast-item ${cleanType}`;
+  item.dataset.toastMsg = msg;
+  const icon = document.createElement("span");
+  icon.className = "toast-icon";
+  icon.setAttribute("aria-hidden", "true");
+  icon.innerHTML = _TOAST_ICONS[cleanType];
+  const text = document.createElement("span");
+  text.className = "toast-msg";
+  text.textContent = msg;
+  item.appendChild(icon);
+  item.appendChild(text);
   stack.appendChild(item);
-  while (stack.children.length > 4) {
+  while (stack.children.length > 2) {
     stack.removeChild(stack.firstChild);
   }
   setTimeout(() => {
@@ -281,6 +309,11 @@ function resetUserSessionState() {
   if (typeof resetStrategyBuilder === "function") resetStrategyBuilder();
   state.prevPrices = {};
   state.deskSelectedPodId = "";
+  if (state.expandedFormulaKeys) state.expandedFormulaKeys.clear();
+  if (state.expandedMergeKeys) state.expandedMergeKeys.clear();
+  state.lastFillsSignature = "";
+  state.latestOverviewFillTotal = null;
+  state.lastSyncedFillsTotal = null;
   if ($("deskScopeSelect")) $("deskScopeSelect").value = "";
   state.fillsFilter = { podId: "", category: "all", outcome: "", page: 1, pageSize: 20 };
   document.querySelectorAll("#fillsOutcomeTabs .filter-pill").forEach((b) => {

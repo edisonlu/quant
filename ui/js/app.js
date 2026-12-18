@@ -1,26 +1,41 @@
-function startPollingLoop() {
-  if (state.logTimer) return;
-  state.logTimer = setInterval(async () => {
-    if (state.deskRefreshing) return;
-    state.deskRefreshing = true;
-    try {
-      if (state.activeView === "desk" && !document.hidden) refreshPositionCheck();
-      const st = await refreshDemoStatus();
-      if (state.activeView === "desk") {
-        await refreshDeskOverview();
-        state.deskTickCount = (state.deskTickCount || 0) + 1;
-        if (state.deskTickCount % 2 === 0 && Number(state.fillsFilter.page || 1) === 1) {
-          await refreshDeskFills();
-        }
+async function _runPollingTick(forceFills = false) {
+  if (document.hidden || state.deskRefreshing) return;
+  state.deskRefreshing = true;
+  try {
+    if (state.activeView === "desk" && !document.hidden) refreshPositionCheck();
+    const st = await refreshDemoStatus();
+    if (state.activeView === "desk") {
+      await refreshDeskOverview();
+      state.deskTickCount = (state.deskTickCount || 0) + 1;
+      const onFirstPage = Number(state.fillsFilter.page || 1) === 1;
+      const fillTotalChanged = state.latestOverviewFillTotal !== null
+        && state.latestOverviewFillTotal !== state.lastSyncedFillsTotal;
+      if (onFirstPage && (forceFills || fillTotalChanged || state.deskTickCount % 10 === 0)) {
+        await refreshDeskFills();
       }
-      const diag = $("settingsDiagPanel");
-      if (state.activeView === "settings" && diag && diag.open && st && st.running) {
-        await refreshLogs();
-      }
-    } catch (_) {
-    } finally {
-      state.deskRefreshing = false;
     }
+    const diag = $("settingsDiagPanel");
+    if (state.activeView === "settings" && diag && diag.open && st && st.running) {
+      await refreshLogs();
+    }
+  } catch (_) {
+  } finally {
+    state.deskRefreshing = false;
+  }
+}
+
+function startPollingLoop() {
+  if (!state.visibilityBound) {
+    state.visibilityBound = true;
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && state.workbenchStarted) {
+        _runPollingTick(true);
+      }
+    });
+  }
+  if (state.logTimer) return;
+  state.logTimer = setInterval(() => {
+    _runPollingTick(false);
   }, 3000);
 }
 

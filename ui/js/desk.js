@@ -345,6 +345,10 @@ async function refreshDeskOverview() {
   const hadOverview = Boolean(state.lastOverview);
   state.lastOverview = ov;
   const allPods = ov.pods || [];
+  state.latestOverviewFillTotal = allPods.reduce(
+    (acc, p) => acc + Number((p.fill_count !== null && p.fill_count !== undefined ? p.fill_count : p.trades) || 0),
+    0
+  );
   const pods = allPods.filter((p) => p.enabled || p.running || Math.abs(Number(p.virtual_qty || 0)) > 1e-9);
 
   renderDeskScopeSelect(pods, ov);
@@ -804,7 +808,8 @@ function _renderMergeToggleBtn(f, mergeKey) {
     return "";
   }
   const n = Number(f.fill_count);
-  return `<button type="button" class="fill-merge-toggle" data-merge-toggle="${escHtml(mergeKey)}" data-count="${n}" aria-expanded="false" title="同一订单被交易所拆分为 ${n} 笔部分成交，点击展开/收起明细">含 ${n} 笔撮合 ▾</button>`;
+  const isOpen = Boolean(state.expandedMergeKeys && state.expandedMergeKeys.has(mergeKey));
+  return `<button type="button" class="fill-merge-toggle${isOpen ? " open" : ""}" data-merge-toggle="${escHtml(mergeKey)}" data-count="${n}" aria-expanded="${isOpen ? "true" : "false"}" title="同一订单被交易所拆分为 ${n} 笔部分成交，点击展开/收起明细">含 ${n} 笔撮合 ${isOpen ? "▴" : "▾"}</button>`;
 }
 
 const CONTRACT_FACE_VALUE_FALLBACK = {
@@ -861,9 +866,10 @@ function _splitFillReason(reason) {
 
 function _renderFormulaCollapsible(formula, key) {
   if (!formula) return { btnHtml: "", panelHtml: "" };
+  const isOpen = Boolean(state.expandedFormulaKeys && state.expandedFormulaKeys.has(key));
   return {
-    btnHtml: `<button type="button" class="fill-formula-toggle" data-formula-toggle="${escHtml(key)}" aria-expanded="false" title="查看本次下单数量的具体计算公式">算量 ▾</button>`,
-    panelHtml: `<div class="fill-sizing-note tabular" data-formula-panel="${escHtml(key)}" style="display:none;">${escHtml(formula)}</div>`,
+    btnHtml: `<button type="button" class="fill-formula-toggle${isOpen ? " open" : ""}" data-formula-toggle="${escHtml(key)}" aria-expanded="${isOpen ? "true" : "false"}" title="查看本次下单数量的具体计算公式">算量 ${isOpen ? "▴" : "▾"}</button>`,
+    panelHtml: `<div class="fill-sizing-note tabular" data-formula-panel="${escHtml(key)}" style="display:${isOpen ? "block" : "none"};">${escHtml(formula)}</div>`,
   };
 }
 
@@ -877,6 +883,10 @@ function _toggleFormulaPanel(container, toggleBtn) {
   });
   if (!panel) return;
   const next = toggleBtn.getAttribute("aria-expanded") !== "true";
+  if (state.expandedFormulaKeys) {
+    if (next) state.expandedFormulaKeys.add(key);
+    else state.expandedFormulaKeys.delete(key);
+  }
   if (window.QLMotion) {
     QLMotion.toggleCollapse(panel, next);
   } else {
@@ -1003,6 +1013,10 @@ function _toggleMergePanel(container, toggleBtn) {
   if (!panel) return;
   const expanded = toggleBtn.getAttribute("aria-expanded") === "true";
   const next = !expanded;
+  if (state.expandedMergeKeys) {
+    if (next) state.expandedMergeKeys.add(key);
+    else state.expandedMergeKeys.delete(key);
+  }
   const isTr = panel.tagName === "TR";
   panel.style.display = next ? (isTr ? "table-row" : "flex") : "none";
   toggleBtn.setAttribute("aria-expanded", next ? "true" : "false");
@@ -1076,8 +1090,52 @@ function _syncFillsFilters(podsMeta, availableCoins) {
   if (daysSel) daysSel.value = String(state.fillsFilter.days || "");
 }
 
+function _buildFillsSignature(data) {
+  const flt = state.fillsFilter || {};
+  const sum = (data && data.summary) || {};
+  const fills = (data && data.fills) || [];
+  const head = [
+    flt.coin || "",
+    flt.podId || "",
+    flt.category || "all",
+    flt.outcome || "",
+    flt.days || "",
+    flt.page || 1,
+    flt.pageSize || 20,
+    (data && data.total) || 0,
+    sum.total_fills || 0,
+    sum.closing_fills || 0,
+    sum.raw_fills || 0,
+    sum.realized_pnl_usdt || 0,
+    sum.total_fees_usdt || 0,
+    sum.adjust_count || 0,
+    sum.adjust_pnl_usdt || 0,
+    sum.net_pnl_usdt || 0,
+    sum.win_rate_pct ?? "",
+    sum.maker_ratio_pct ?? "",
+  ].join(":");
+  const rowsSig = fills.map((f) => [
+    f.id ?? "",
+    f.ts_bj || "",
+    f.action || "",
+    f.price ?? "",
+    f.qty ?? "",
+    f.net_pnl_usdt ?? "",
+    f.fill_count ?? "",
+    f.hold_hours ?? "",
+    f.equity_after ?? "",
+  ].join("|")).join(";");
+  return `${head}#${rowsSig}`;
+}
+
 function renderFillsTable(data) {
   _syncFillsFilters(data.pods_meta, data.available_coins);
+  const tbody = $("deskFillsBody");
+  const sig = _buildFillsSignature(data);
+  if (sig === state.lastFillsSignature && tbody && tbody.dataset.rendered === "1") {
+    return;
+  }
+
   const metaMap = {};
   (state.fillsPodsMeta || []).forEach((m) => { metaMap[m.pod_id] = m; });
 
@@ -1104,7 +1162,6 @@ function renderFillsTable(data) {
   }
 
   const fills = data.fills || [];
-  const tbody = $("deskFillsBody");
   const mobBox = $("deskFillsMobile");
   const pagerBar = $("fillsPaginationBar");
   const total = Number(data.total || 0);
@@ -1122,6 +1179,8 @@ function renderFillsTable(data) {
     tbody.innerHTML = `<tr><td colspan="8" class="muted" style="text-align:center; padding:18px;">暂无匹配的成交记录。</td></tr>`;
     if (mobBox) mobBox.innerHTML = `<div class="muted" style="text-align:center; padding:14px;">暂无匹配的成交记录。</div>`;
     if (pagerBar) pagerBar.style.display = "none";
+    if (tbody) tbody.dataset.rendered = "1";
+    state.lastFillsSignature = sig;
     return;
   }
 
@@ -1141,9 +1200,11 @@ function renderFillsTable(data) {
           strategy_id: f.strategy_id || (meta ? meta.strategy_id : ""),
           name: f.pod_name || (meta ? meta.name : ""),
         });
-    const mergeKey = `f_${f.id || idx}_${idx}`;
+    const fillKey = String(f.id || `${f.ts_bj}_${f.pod_id}_${f.action}_${f.qty}_${idx}`);
+    const mergeKey = `f_${fillKey}`;
     const hasSub = !isNonTrade && Number(f.fill_count || 1) > 1 && Array.isArray(f.sub_fills) && f.sub_fills.length > 1;
     const mergeBtn = hasSub ? _renderMergeToggleBtn(f, mergeKey) : "";
+    const mergeOpen = Boolean(state.expandedMergeKeys && state.expandedMergeKeys.has(mergeKey));
     const { main: reasonMain, trigger: reasonTrigger, formula: sizingFormula } = _splitFillReason(f.reason);
     const reasonHtml = reasonMain ? `<span class="muted" style="font-size:11.5px; margin-left:4px;">${escHtml(reasonMain)}</span>` : "";
     const triggerHtml = reasonTrigger ? `<div class="fill-trigger-note tabular">${escHtml(reasonTrigger)}</div>` : "";
@@ -1169,7 +1230,6 @@ function renderFillsTable(data) {
       ? `<span class="fill-coin-drill" style="cursor:default;"><span class="fill-coin-tag">${escHtml(coinTag)}</span><span class="fill-strat-sub">${escHtml(stratSub)}</span></span>`
       : `<button class="fill-coin-drill" type="button" data-pod-drill="${escHtml(f.pod_id)}" title="点击查看 ${escHtml(coinTag + ' · ' + stratSub)} 详情与权益曲线"><span class="fill-coin-tag">${escHtml(coinTag)}</span><span class="fill-strat-sub">${escHtml(stratSub)}</span></button>`;
 
-    const fillKey = String(f.id || `${f.ts_bj}_${f.pod_id}_${f.action}_${idx}`);
     mobHtml.push(`
       <div class="fill-mobile-card" data-fill-key="${escHtml(fillKey)}">
         <div class="fill-mob-head">
@@ -1189,12 +1249,12 @@ function renderFillsTable(data) {
           <span class="fill-mob-meta">${holdPillHtml}${mergeBtn}${fMob.btnHtml}${reasonMain ? `<span>${escHtml(reasonMain)}</span>` : ""}${isNonTrade ? "" : `<span>持仓 ${posChange}</span>`}</span>
           <span class="tabular">${isNonTrade ? `权益 ${eqStr}` : `费 ${feeStr} · 权益 ${eqStr}`}</span>
         </div>
-        ${hasSub ? `<div class="fill-mobile-sub" data-merge-panel="${escHtml(mergeKey)}" style="display:none;">${_buildSubFillsListHtml(f.sub_fills, d, coinTag)}</div>` : ""}
+        ${hasSub ? `<div class="fill-mobile-sub" data-merge-panel="${escHtml(mergeKey)}" style="display:${mergeOpen ? "flex" : "none"};">${_buildSubFillsListHtml(f.sub_fills, d, coinTag)}</div>` : ""}
       </div>
     `);
 
     const subRowHtml = hasSub
-      ? `<tr class="fill-sub-row" data-merge-panel="${escHtml(mergeKey)}" style="display:none;"><td colspan="8">${_buildSubFillsTableHtml(f.sub_fills, d, coinTag)}</td></tr>`
+      ? `<tr class="fill-sub-row" data-merge-panel="${escHtml(mergeKey)}" style="display:${mergeOpen ? "table-row" : "none"};"><td colspan="8">${_buildSubFillsTableHtml(f.sub_fills, d, coinTag)}</td></tr>`
       : "";
 
     return `
@@ -1211,6 +1271,8 @@ function renderFillsTable(data) {
     `;
   }).join("");
   if (mobBox) mobBox.innerHTML = mobHtml.join("");
+  if (tbody) tbody.dataset.rendered = "1";
+  state.lastFillsSignature = sig;
   if (window.QLMotion && page === 1) {
     QLMotion.highlightNewItems(tbody, "tr[data-fill-key]", "data-fill-key", "deskFills");
     if (mobBox) QLMotion.highlightNewItems(mobBox, ".fill-mobile-card[data-fill-key]", "data-fill-key", "deskFillsMob");
@@ -1248,6 +1310,9 @@ async function refreshDeskFills() {
   params.set("offset", String((page - 1) * pageSize));
   const data = await apiFetch(`/api/desk/fills?${params.toString()}`);
   renderFillsTable(data);
+  if (state.latestOverviewFillTotal !== null) {
+    state.lastSyncedFillsTotal = state.latestOverviewFillTotal;
+  }
   return data;
 }
 

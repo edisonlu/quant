@@ -3030,48 +3030,86 @@ tr.row-short td:first-child { box-shadow: inset 3px 0 0 var(--loss); }
 .sub-pane { display: none; }
 .sub-pane.active { display: block; }
 
-/* Sonner-style Toast Stack */
+/* Top-center Compact Pill Toast Stack */
 .toast-stack {
   position: fixed;
-  right: 20px;
-  bottom: 20px;
+  top: calc(14px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  transform: translateX(-50%);
   z-index: 1500;
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 8px;
-  max-width: 360px;
+  width: max-content;
+  max-width: min(92vw, 380px);
   pointer-events: none;
 }
 .toast-item {
   pointer-events: auto;
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border-strong);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
-  color: var(--ink-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px 8px 11px;
+  width: fit-content;
+  max-width: min(92vw, 380px);
+  border-radius: 999px;
+  background: rgba(24, 31, 44, 0.94);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #F1F5F9;
   font-size: 12.5px;
-  line-height: 1.45;
-  animation: toastIn 0.18s cubic-bezier(0.2, 0, 0, 1);
+  font-weight: 500;
+  line-height: 1.35;
+  animation: toastIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 :root[data-theme="light"] .toast-item,
 html.theme-light .toast-item {
-  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.12);
+  background: rgba(15, 23, 42, 0.9);
+  border-color: rgba(15, 23, 42, 0.16);
+  color: #F8FAFC;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.2);
 }
-.toast-item.ok { border-left: 3px solid var(--profit); }
-.toast-item.err { border-left: 3px solid var(--loss); }
-.toast-item.info { border-left: 3px solid var(--accent); }
+.toast-icon {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.toast-item.ok .toast-icon {
+  color: #34D399;
+  background: rgba(16, 185, 129, 0.18);
+}
+.toast-item.err .toast-icon {
+  color: #F87171;
+  background: rgba(239, 68, 68, 0.2);
+}
+.toast-item.warn .toast-icon {
+  color: #FBBF24;
+  background: rgba(245, 158, 11, 0.2);
+}
+.toast-item.info .toast-icon {
+  color: #60A5FA;
+  background: rgba(59, 130, 246, 0.2);
+}
+.toast-msg {
+  word-break: break-word;
+}
 .toast-item.leaving {
   opacity: 0;
-  transform: translateY(6px);
+  transform: translateY(-6px) scale(0.96);
   transition: opacity 0.16s ease, transform 0.16s ease;
 }
 @keyframes toastIn {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; transform: translateY(-8px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 /* Price Tick Flash */
@@ -3170,10 +3208,12 @@ html.theme-light .toast-item {
   .tab-btn { padding: 9px 10px; font-size: 12.5px; }
   .tab-btn.active::after { left: 8px; right: 8px; }
   .toast-stack {
-    left: 12px;
-    right: 12px;
-    bottom: calc(68px + env(safe-area-inset-bottom, 0px));
-    max-width: none;
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    left: 50%;
+    right: auto;
+    bottom: auto;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 24px);
   }
   .pager-bar {
     flex-direction: column;
@@ -3495,6 +3535,13 @@ tr.ql-row-fresh td,
 
 .btn {
   transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+@keyframes qlThemeSpin {
+  0% { transform: rotate(-90deg) scale(0.85); opacity: 0.7; }
+  100% { transform: rotate(0deg) scale(1); opacity: 1; }
+}
+.theme-cycle-btn.is-spinning svg {
+  animation: qlThemeSpin 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .btn:active:not(:disabled) {
   transform: scale(0.975);
