@@ -170,7 +170,6 @@ applyTheme(state.themePref, false);
 const VIEW_TITLES = {
   desk: "交易总台",
   strategy_hub: "策略中心",
-  research: "研究与体检",
   ai: "AI 中心",
   settings: "系统设置",
 };
@@ -443,10 +442,10 @@ function unlockPageScroll() {
 }
 
 const _MORE_DRAWER_VIEWS = new Set([]);
-const _VALID_VIEWS = new Set(["desk", "strategy_hub", "research", "ai", "settings"]);
+const _VALID_VIEWS = new Set(["desk", "strategy_hub", "ai", "settings"]);
 const _VALID_RESEARCH_TABS = new Set(["diagnostics", "experiments", "archive"]);
 const _VALID_ARCHIVE_TABS = new Set(["portfolio", "sensitivity", "compare", "pods_bt"]);
-const _VALID_STRAT_TABS = new Set(["run", "library", "editor"]);
+const _VALID_STRAT_TABS = new Set(["run", "library", "diagnostics", "editor", "archive"]);
 const _VALID_AI_TABS = new Set(["audit", "trader", "researcher"]);
 const _VALID_DESK_TABS = new Set(["fills", "curve", "flow", "events", "tickers"]);
 
@@ -500,13 +499,16 @@ function parseRouteFromHash() {
   if (seg === "desk" || seg === "demo") return { view: "desk", researchTab: null };
   if (seg === "pods") return { view: "strategy_hub", stratTab: "run" };
   if (seg === "strategies") return { view: "strategy_hub", stratTab: "library" };
-  if (seg === "strategy_hub") return { view: "strategy_hub", stratTab: _VALID_STRAT_TABS.has(sub) ? sub : "run" };
+  if (seg === "strategy_hub") {
+    return { view: "strategy_hub", stratTab: _VALID_STRAT_TABS.has(sub) ? sub : "run" };
+  }
   if (seg === "portfolio" || seg === "sensitivity" || seg === "compare" || seg === "pods_bt") {
-    return { view: "research", researchTab: "archive", archiveTab: seg };
+    return { view: "strategy_hub", stratTab: "archive", archiveTab: seg };
   }
   if (seg === "research") {
-    if (_VALID_ARCHIVE_TABS.has(sub)) return { view: "research", researchTab: "archive", archiveTab: sub };
-    return { view: "research", researchTab: _VALID_RESEARCH_TABS.has(sub) ? sub : "diagnostics" };
+    if (_VALID_ARCHIVE_TABS.has(sub)) return { view: "strategy_hub", stratTab: "archive", archiveTab: sub };
+    if (sub === "archive") return { view: "strategy_hub", stratTab: "archive" };
+    return { view: "strategy_hub", stratTab: "diagnostics" };
   }
   if (seg === "ai") return { view: "ai", aiTab: _VALID_AI_TABS.has(sub) ? sub : "audit" };
   if (_VALID_VIEWS.has(seg)) return { view: seg, researchTab: null };
@@ -515,7 +517,6 @@ function parseRouteFromHash() {
 
 function syncRouteUrl(view, subTab) {
   let routePath = `/${view}`;
-  if (view === "research") routePath = `/research/${subTab || state.researchTab || "diagnostics"}`;
   if (view === "strategy_hub") routePath = `/strategy_hub/${subTab || state.stratTab || "run"}`;
   if (view === "ai") routePath = `/ai/${subTab || state.aiTab || "audit"}`;
   try { sessionStorage.setItem("quant_lab_last_view", routePath); } catch (_) {}
@@ -556,8 +557,13 @@ function switchStrategyTab(tab, opts = {}) {
   });
   const runPane = $("strat-pane-run");
   const wsPane = $("strat-pane-workshop");
+  const diagPane = $("strat-pane-diagnostics");
+  const archPane = $("strat-pane-archive");
   if (runPane) runPane.classList.toggle("active", clean === "run");
   if (wsPane) wsPane.classList.toggle("active", clean === "library" || clean === "editor");
+  if (diagPane) diagPane.classList.toggle("active", clean === "diagnostics");
+  if (archPane) archPane.classList.toggle("active", clean === "archive");
+
   if (clean === "run" && state.podsData && typeof renderPodsView === "function") {
     renderPodsView();
   }
@@ -570,6 +576,15 @@ function switchStrategyTab(tab, opts = {}) {
     if (clean === "editor" && typeof renderPreviewBacktestChart === "function") {
       setTimeout(() => renderPreviewBacktestChart(), 50);
     }
+  }
+  if (clean === "diagnostics") {
+    if (state.workbenchStarted && typeof refreshPlatformDiagnostics === "function") {
+      refreshPlatformDiagnostics().catch(() => {});
+    }
+    if ($("refreshD5")) $("refreshD5").click();
+  }
+  if (clean === "archive") {
+    switchArchiveTab(opts.archiveTab || state.archiveTab || "portfolio");
   }
   if (state.activeView === "strategy_hub" && !opts.fromHash) {
     syncRouteUrl("strategy_hub", clean);
@@ -596,35 +611,11 @@ function switchArchiveTab(tab) {
 }
 
 function switchResearchTab(tab, opts = {}) {
-  let clean = tab;
-  if (_VALID_ARCHIVE_TABS.has(clean)) {
-    opts.archiveTab = clean;
-    clean = "archive";
+  if (_VALID_ARCHIVE_TABS.has(tab) || tab === "archive") {
+    switchStrategyTab("archive", { archiveTab: _VALID_ARCHIVE_TABS.has(tab) ? tab : opts.archiveTab, fromHash: opts.fromHash });
+    return;
   }
-  clean = _VALID_RESEARCH_TABS.has(clean) ? clean : "diagnostics";
-  state.researchTab = clean;
-  document.querySelectorAll("[data-research-tab]").forEach((b) => {
-    b.classList.toggle("active", b.dataset.researchTab === clean);
-  });
-  _VALID_RESEARCH_TABS.forEach((t) => {
-    const pane = $(`research-pane-${t}`);
-    if (pane) pane.classList.toggle("active", t === clean);
-  });
-  if (window.QLMotion) QLMotion.enterTabPane($(`research-pane-${clean}`));
-  if (clean === "diagnostics" || clean === "experiments") {
-    if (state.workbenchStarted && typeof refreshPlatformDiagnostics === "function") {
-      refreshPlatformDiagnostics().catch(() => {});
-    }
-    if (clean === "experiments" && $("refreshD5")) {
-      $("refreshD5").click();
-    }
-  }
-  if (clean === "archive") {
-    switchArchiveTab(opts.archiveTab || state.archiveTab || "portfolio");
-  }
-  if (state.activeView === "research" && !opts.fromHash) {
-    syncRouteUrl("research", clean);
-  }
+  switchStrategyTab("diagnostics", { fromHash: opts.fromHash });
 }
 
 function switchAiTab(tab, opts = {}) {
@@ -658,12 +649,17 @@ function switchView(view, opts = {}) {
   let stratTab = opts.stratTab || null;
   let aiTab = opts.aiTab || null;
   if (_VALID_ARCHIVE_TABS.has(view)) {
-    targetView = "research";
-    resTab = "archive";
+    targetView = "strategy_hub";
+    stratTab = "archive";
     opts.archiveTab = view;
-  } else if (_VALID_RESEARCH_TABS.has(view)) {
-    targetView = "research";
-    resTab = view;
+  } else if (view === "research" || _VALID_RESEARCH_TABS.has(view)) {
+    targetView = "strategy_hub";
+    if (opts.researchTab && (_VALID_ARCHIVE_TABS.has(opts.researchTab) || opts.researchTab === "archive")) {
+      stratTab = "archive";
+      if (_VALID_ARCHIVE_TABS.has(opts.researchTab)) opts.archiveTab = opts.researchTab;
+    } else {
+      stratTab = "diagnostics";
+    }
   } else if (view === "pods") {
     targetView = "strategy_hub";
     stratTab = "run";
@@ -696,16 +692,13 @@ function switchView(view, opts = {}) {
     window.scrollTo({ top: 0, behavior: "auto" });
   }
   if (targetView === "strategy_hub") {
-    switchStrategyTab(stratTab || state.stratTab || "run", { fromHash: true });
-  }
-  if (targetView === "research") {
-    switchResearchTab(resTab || state.researchTab || "diagnostics", { archiveTab: opts.archiveTab, fromHash: true });
+    switchStrategyTab(stratTab || state.stratTab || "run", { archiveTab: opts.archiveTab, fromHash: true });
   }
   if (targetView === "ai") {
     switchAiTab(aiTab || state.aiTab || "audit", { fromHash: true });
   }
   if (!opts.fromHash) {
-    const sub = targetView === "research" ? state.researchTab : (targetView === "strategy_hub" ? state.stratTab : (targetView === "ai" ? state.aiTab : null));
+    const sub = targetView === "strategy_hub" ? state.stratTab : (targetView === "ai" ? state.aiTab : null);
     syncRouteUrl(targetView, sub);
   }
   if (targetView === "settings" && state.currentUser?.role === "admin") {

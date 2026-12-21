@@ -10,6 +10,7 @@
   };
   let _lcCache = [];
   let _lcFilter = "";
+  let _diagScope = "active";
 
   function _signedCls(v) {
     const n = Number(v || 0);
@@ -77,6 +78,20 @@
       ? s.pods.map((p) => `<div class="drawer-fill-item" style="display:flex;justify-content:space-between;align-items:center;"><span><b>${escHtml(p.coins.join("/"))}</b> · ${escHtml(p.timeframe)} · ${fmtNum(p.capital_usdt, 0)} U</span><span class="${p.running ? "pos" : "muted"}">${p.running ? "运行中" : (p.enabled ? "已停止" : "待命")}</span></div>`).join("")
       : `<div class="muted" style="font-size:12px;">暂未挂载到任何运行仓位。</div>`;
 
+    const offD = s.offline_diag || null;
+    const offHtml = offD ? `
+      <div class="panel" style="margin:0;padding:12px;">
+        <div style="font-weight:600;font-size:12.5px;margin-bottom:8px;">历史回测体检（MFE / MAE · 样本 ${offD.samples} 笔）</div>
+        <div class="drawer-kpis">
+          <div class="drawer-kpi"><div class="drawer-kpi-label">回测净盈亏</div><div class="drawer-kpi-val tabular ${_signedCls(offD.net)}">${fmtNum(offD.net, 2, true)} U</div></div>
+          <div class="drawer-kpi"><div class="drawer-kpi-label">平均 MFE</div><div class="drawer-kpi-val tabular pos">${offD.mfe !== null ? `${fmtNum(offD.mfe, 2)}%` : "-"}</div></div>
+          <div class="drawer-kpi"><div class="drawer-kpi-label">平均 MAE</div><div class="drawer-kpi-val tabular neg">${offD.mae !== null ? `${fmtNum(offD.mae, 2)}%` : "-"}</div></div>
+          <div class="drawer-kpi"><div class="drawer-kpi-label">盈利捕获率</div><div class="drawer-kpi-val tabular">${offD.capture !== null ? `${fmtNum(offD.capture, 1)}%` : "-"}</div></div>
+        </div>
+        ${(offD.regimes && offD.regimes.length) ? `<div style="margin-top:8px;font-size:11.5px;" class="muted">状态适配：${offD.regimes.slice(0, 4).map((r) => `${escHtml(r.coin)}·${escHtml(r.trend)}/${escHtml(r.volatility)} <b class="${_signedCls(r.net)}">${fmtNum(r.net, 1, true)}U</b>`).join(" · ")}</div>` : ""}
+      </div>
+    ` : "";
+
     body.innerHTML = `
       <div class="drawer-kpis">
         <div class="drawer-kpi"><div class="drawer-kpi-label">生命周期</div><div class="drawer-kpi-val">${escHtml(s.status_label)}</div></div>
@@ -84,6 +99,7 @@
         <div class="drawer-kpi"><div class="drawer-kpi-label">胜率</div><div class="drawer-kpi-val tabular">${s.win_rate_pct !== null && s.win_rate_pct !== undefined ? `${fmtNum(s.win_rate_pct, 0)}%` : "-"}</div></div>
         <div class="drawer-kpi"><div class="drawer-kpi-label">累计净盈亏</div><div class="drawer-kpi-val tabular ${_signedCls(s.net_pnl_usdt)}">${fmtNum(s.net_pnl_usdt || 0, 2, true)} U</div></div>
       </div>
+      ${offHtml}
       <div class="panel" style="margin:0;padding:12px;">
         <div style="font-weight:600;font-size:12.5px;margin-bottom:6px;">策略说明</div>
         <div class="muted" style="font-size:12.5px;line-height:1.55;">${escHtml(s.description || "暂无备注说明。")}</div>
@@ -144,12 +160,16 @@
     }
   }
 
-  // ===== 2. Research: Diagnostics & SOP/History =====
-  async function refreshPlatformDiagnostics() {
+  // ===== 2. Strategy Diagnostics (Active vs All + Offline MFE/MAE & Factors) =====
+  async function refreshPlatformDiagnostics(scopeOverride) {
+    if (scopeOverride === "active" || scopeOverride === "all") _diagScope = scopeOverride;
     const strip = $("diagSummaryStrip");
     if (!strip) return;
+    document.querySelectorAll("#diagScopeSeg [data-diag-scope]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.diagScope === _diagScope);
+    });
     try {
-      const data = await apiFetch("/api/research/diagnostics", { cache: "no-store" });
+      const data = await apiFetch(`/api/research/diagnostics?scope=${encodeURIComponent(_diagScope)}`, { cache: "no-store" });
       const live = data.live || {};
       strip.innerHTML = `
         <div class="diag-kpi"><span class="muted">闭环交易</span><b class="tabular">${live.closing_trades || 0} 笔</b></div>
@@ -227,12 +247,21 @@
               </tr>
             `).join("");
           }
+          const facBody = $("diagOfflineFactorsBody");
+          if (facBody) {
+            facBody.innerHTML = (off.factors || []).slice(0, 24).map((r) => `
+              <tr>
+                <td class="muted">${escHtml(r.key)}</td>
+                <td><b>${escHtml(r.factor)}</b></td>
+                <td class="num tabular">${r.n} / ${r.other_n}</td>
+                <td class="num tabular ${_signedCls(r.mean)}">${fmtNum(r.mean, 2, true)}</td>
+                <td class="num tabular ${_signedCls(r.diff)}"><b>${fmtNum(r.diff, 2, true)}</b></td>
+                <td class="num tabular ${_signedCls(r.net)}">${fmtNum(r.net, 2, true)}</td>
+              </tr>
+            `).join("");
+          }
         }
       }
-
-      const docs = data.docs || {};
-      if ($("researchSopBox")) $("researchSopBox").textContent = docs.sop_md || "暂未找到 docs/RESEARCH_SOP.md";
-      if ($("researchHistoryBox")) $("researchHistoryBox").textContent = docs.history_md || "暂未找到 docs/RESEARCH_HISTORY.md";
     } catch (err) {
       strip.innerHTML = `<div class="neg" style="font-size:12.5px;">读取体检失败: ${escHtml(err.message)}</div>`;
     }
@@ -329,7 +358,13 @@
   }
   if ($("btnCloseStratDetail")) $("btnCloseStratDetail").addEventListener("click", closeStratDetailDrawer);
   if ($("stratDetailBackdrop")) $("stratDetailBackdrop").addEventListener("click", closeStratDetailDrawer);
-  if ($("btnRefreshDiagnostics")) $("btnRefreshDiagnostics").addEventListener("click", refreshPlatformDiagnostics);
+  if ($("btnRefreshDiagnostics")) $("btnRefreshDiagnostics").addEventListener("click", () => refreshPlatformDiagnostics());
+  if ($("diagScopeSeg")) {
+    $("diagScopeSeg").addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-diag-scope]");
+      if (btn) refreshPlatformDiagnostics(btn.dataset.diagScope);
+    });
+  }
   if ($("btnRefreshAiAudit")) $("btnRefreshAiAudit").addEventListener("click", refreshAiAudit);
 
   if ($("btnRunBypassAudit")) {

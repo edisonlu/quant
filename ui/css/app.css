@@ -1450,7 +1450,7 @@ details.raw-drawer .terminal {
 
   .mobile-tabbar {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     position: fixed;
     left: 0;
     right: 0;
@@ -4344,6 +4344,14 @@ body {
   .desk-tab-curve-mobile {
     display: inline-flex;
   }
+  .workshop-topbar .tab-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .workshop-topbar .tab-bar::-webkit-scrollbar { display: none; }
+  .workshop-topbar .tab-btn { flex: 0 0 auto; white-space: nowrap; }
   .desk-curve-desktop-col {
     display: none;
   }

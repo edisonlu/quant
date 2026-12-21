@@ -726,10 +726,66 @@ def _load_offline_research(output_dir: Path) -> dict[str, Any]:
     }
 
 
+def match_offline_for_strategy(
+    strategy_id: str,
+    strategy_name: str,
+    offline: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Map a registered strategy to its offline MFE/MAE & regime research rows."""
+    if not offline or not offline.get("has_offline"):
+        return None
+    sid = str(strategy_id or "").lower()
+    sname = str(strategy_name or "").lower()
+    keys: set[str] = set()
+    if "atr_trend" in sid or "atr 趋势" in sname or "atr趋势" in sname:
+        keys.add("atr4h")
+    if "tsmom" in sid or "d5" in sname or "动量" in sname and "神经" not in sname:
+        keys.update({"D5", "momentum", "B15"})
+    if "neural" in sid or "神经动量" in sname:
+        keys.add("nm_1h_4h_be")
+    if "dip" in sid or "回调" in sname:
+        keys.add("dip_4h_1d_hwr")
+    if "grid" in sid or "网格" in sname:
+        keys.add("grid_15m_wide")
+    if "鳄鱼" in sname or "碎形" in sname or "fractal" in sid or "alligator" in sid:
+        keys.update({"fractal4h", "fa_1h_4h_be"})
+    if "turtle" in sid or "海龟" in sname:
+        keys.add("turtle")
+    if "squeeze" in sid or "收缩" in sname:
+        keys.add("squeeze")
+    if not keys:
+        return None
+
+    sum_rows = [r for r in (offline.get("summary") or []) if r.get("strategy") in keys and int(r.get("n") or 0) > 0]
+    reg_rows = [r for r in (offline.get("regime") or []) if r.get("strategy") in keys and int(r.get("n") or 0) > 0]
+    if not sum_rows:
+        return None
+    total_n = sum(int(r["n"]) for r in sum_rows)
+    w_mfe = sum(float(r["mfe"]) * int(r["n"]) for r in sum_rows if r.get("mfe") is not None)
+    n_mfe = sum(int(r["n"]) for r in sum_rows if r.get("mfe") is not None)
+    w_mae = sum(float(r["mae"]) * int(r["n"]) for r in sum_rows if r.get("mae") is not None)
+    n_mae = sum(int(r["n"]) for r in sum_rows if r.get("mae") is not None)
+    w_cap = sum(float(r["capture"]) * int(r["n"]) for r in sum_rows if r.get("capture") is not None)
+    n_cap = sum(int(r["n"]) for r in sum_rows if r.get("capture") is not None)
+    net_sum = sum(float(r.get("net") or 0.0) for r in sum_rows)
+    fee_sum = sum(float(r.get("fees") or 0.0) for r in sum_rows)
+    return {
+        "samples": total_n,
+        "net": round(net_sum, 2),
+        "fees": round(fee_sum, 2),
+        "mfe": round(w_mfe / n_mfe, 2) if n_mfe else None,
+        "mae": round(w_mae / n_mae, 2) if n_mae else None,
+        "capture": round(w_cap / n_cap, 1) if n_cap else None,
+        "rows": sum_rows[:6],
+        "regimes": reg_rows[:8],
+    }
+
+
 def build_diagnostics(
     fills_db: FillsDB,
     pod_name_map: dict[str, dict[str, str]],
     output_dir: Path,
+    active_pod_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     """Build live tenant attribution + offline MFE/MAE & regime research report."""
     fills_db.init_db()
@@ -739,10 +795,21 @@ def build_diagnostics(
             for r in conn.execute("SELECT * FROM pod_fills ORDER BY ts_utc ASC, id ASC;").fetchall()
         ]
 
+    active_coins: set[str] = set()
+    if active_pod_ids is not None:
+        for pid in active_pod_ids:
+            meta = pod_name_map.get(pid) or {}
+            c = str(meta.get("coin") or "").upper()
+            if c:
+                for part in c.split("/"):
+                    if part.strip():
+                        active_coins.add(part.strip())
+
     total_fees = 0.0
     total_funding = 0.0
     total_gross = 0.0
     total_net = 0.0
+    filtered_count = 0
     closing_pnls: list[float] = []
     by_strat: dict[str, dict[str, Any]] = {}
     by_coin: dict[str, dict[str, Any]] = {}
@@ -751,6 +818,15 @@ def build_diagnostics(
         act = str(r.get("action") or "")
         pid = str(r.get("pod_id") or "")
         coin = str(r.get("coin") or "").upper() or "账户"
+        if active_pod_ids is not None:
+            if act == "FUNDING":
+                if active_coins and coin not in active_coins:
+                    continue
+            elif act == "ADJUSTMENT":
+                continue
+            elif pid not in active_pod_ids:
+                continue
+        filtered_count += 1
         meta = pod_name_map.get(pid) or {}
         strat_key = str(r.get("strategy_id") or meta.get("strategy_id") or ("__funding__" if act in _NON_TRADE_ACTIONS else pid or "other"))
         fee = _safe_float(r.get("fee_usdt"))
@@ -867,7 +943,7 @@ def build_diagnostics(
 
     return {
         "live": {
-            "total_fills": len(rows),
+            "total_fills": filtered_count,
             "closing_trades": len(closing_pnls),
             "win_rate_pct": round(wins_all / len(closing_pnls) * 100.0, 1) if closing_pnls else None,
             "gross_pnl_usdt": round(total_gross, 2),

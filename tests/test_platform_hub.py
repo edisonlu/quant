@@ -178,10 +178,47 @@ class PlatformHubTests(unittest.TestCase):
                     "trade_id": "today_1",
                 }
             )
+            fills.record_fill(
+                {
+                    "ts_utc": now_iso,
+                    "pod_id": "p_old",
+                    "strategy_id": "s_old",
+                    "coin": "ETH",
+                    "action": "CLOSE_LONG",
+                    "qty": 1.0,
+                    "price": 1500.0,
+                    "fee_usdt": 1.0,
+                    "realized_pnl_usdt": -19.0,
+                    "trade_id": "old_1",
+                }
+            )
             self.assertEqual(hub.compute_today_realized_pnl(fills, ["p1"]), 5.0)
-            diag = hub.build_diagnostics(fills, {"p1": {"name": "SOL 趋势", "strategy_id": "s1"}}, Path(tmp))
-            self.assertEqual(diag["live"]["closing_trades"], 1)
-            self.assertEqual(diag["live"]["net_pnl_usdt"], 5.0)
+            pm = {"p1": {"name": "SOL 趋势", "strategy_id": "s1", "coin": "SOL"}}
+            diag_all = hub.build_diagnostics(fills, pm, Path(tmp))
+            self.assertEqual(diag_all["live"]["closing_trades"], 2)
+            self.assertEqual(diag_all["live"]["net_pnl_usdt"], -15.0)
+            diag_act = hub.build_diagnostics(fills, pm, Path(tmp), active_pod_ids={"p1"})
+            self.assertEqual(diag_act["live"]["closing_trades"], 1)
+            self.assertEqual(diag_act["live"]["net_pnl_usdt"], 5.0)
+
+    def test_match_offline_for_strategy(self) -> None:
+        offline = {
+            "has_offline": True,
+            "summary": [
+                {"strategy": "fractal4h", "coin": "BTC", "n": 10, "net": 50.0, "fees": 2.0, "mfe": 4.0, "mae": -1.0, "capture": 65.0},
+                {"strategy": "fractal4h", "coin": "ETH", "n": 10, "net": 30.0, "fees": 1.5, "mfe": 3.0, "mae": -1.2, "capture": 55.0},
+            ],
+            "regime": [
+                {"strategy": "fractal4h", "coin": "BTC", "trend": "trend", "volatility": "high", "n": 5, "net": 40.0},
+            ],
+        }
+        m = hub.match_offline_for_strategy("cust_u1_abc", "BTC · 4H · 鳄鱼碎形 P2", offline)
+        self.assertIsNotNone(m)
+        self.assertEqual(m["samples"], 20)
+        self.assertEqual(m["net"], 80.0)
+        self.assertEqual(m["mfe"], 3.5)
+        self.assertEqual(m["capture"], 60.0)
+        self.assertIsNone(hub.match_offline_for_strategy("unknown_id", "未知策略", offline))
 
     def test_platform_routes_registered(self) -> None:
         from web.routers import platform as pr

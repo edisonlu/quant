@@ -67,9 +67,13 @@ def api_strategies_lifecycle(user: UserRecord = Depends(st.current_user)) -> dic
     ledger = read_all_pod_ledgers(ws.state_dir)
     stored_map = _lifecycle_store().list_map(user.id)
     fills_db = FillsDB(ws.fills_db_path)
-    pod_name_map = {p.pod_id: {"name": p.name, "strategy_id": p.strategy_id} for p in cfg.pods}
+    pod_name_map = {
+        p.pod_id: {"name": p.name, "strategy_id": p.strategy_id, "coin": "/".join(p.coins)}
+        for p in cfg.pods
+    }
     diag = hub.build_diagnostics(fills_db, pod_name_map, st.OUTPUT_DIR)
     strat_perf = {x["key"]: x for x in diag["live"]["by_strategy"]}
+    offline = diag.get("offline") or {}
 
     all_strats = list_registered_strategies(user_id=user.id, db_path=st.strategies_db.db_path)
     items: list[dict[str, Any]] = []
@@ -113,6 +117,7 @@ def api_strategies_lifecycle(user: UserRecord = Depends(st.current_user)) -> dic
                 "net_pnl_usdt": round(float(perf.get("net") if perf else (realized_sum - fees_sum)), 2),
                 "fees_usdt": round(float(perf.get("fees") if perf else fees_sum), 4),
                 "profit_factor": perf.get("profit_factor"),
+                "offline_diag": hub.match_offline_for_strategy(sid, str(s.get("name") or ""), offline),
                 "pods": [
                     {
                         "pod_id": p.pod_id,
@@ -151,17 +156,24 @@ def api_update_strategy_lifecycle(
 
 
 @router.get("/api/research/diagnostics")
-def api_research_diagnostics(user: UserRecord = Depends(st.current_user)) -> dict[str, Any]:
+def api_research_diagnostics(
+    scope: Literal["active", "all"] = "active",
+    user: UserRecord = Depends(st.current_user),
+) -> dict[str, Any]:
     ws = st.tenant_ws(user)
     cfg = load_pods_config(ws.pods_path, create_if_missing=True)
-    pod_name_map = {p.pod_id: {"name": p.name, "strategy_id": p.strategy_id} for p in cfg.pods}
-    diag = hub.build_diagnostics(FillsDB(ws.fills_db_path), pod_name_map, st.OUTPUT_DIR)
+    proc_map = (st.get_proc_mgr(ws).status().get("pods") or {})
+    pod_name_map = {
+        p.pod_id: {"name": p.name, "strategy_id": p.strategy_id, "coin": "/".join(p.coins)}
+        for p in cfg.pods
+    }
+    active_ids: set[str] | None = None
+    if scope == "active":
+        active_ids = {p.pod_id for p in cfg.pods if p.enabled or (proc_map.get(p.pod_id) or {}).get("running")}
+    diag = hub.build_diagnostics(FillsDB(ws.fills_db_path), pod_name_map, st.OUTPUT_DIR, active_pod_ids=active_ids)
     return {
+        "scope": scope,
         **diag,
-        "docs": {
-            "sop_md": _read_doc("docs/RESEARCH_SOP.md"),
-            "history_md": _read_doc("docs/RESEARCH_HISTORY.md"),
-        },
     }
 
 

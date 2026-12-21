@@ -36,7 +36,7 @@
         var map = {
           desk: "desk", demo: "desk",
           strategy_hub: "strategy_hub", pods: "strategy_hub", strategies: "strategy_hub",
-          research: "research", portfolio: "research", sensitivity: "research", compare: "research",
+          research: "strategy_hub", portfolio: "strategy_hub", sensitivity: "strategy_hub", compare: "strategy_hub", pods_bt: "strategy_hub",
           ai: "ai",
           settings: "settings"
         };
@@ -50,12 +50,11 @@
     html:not(.app-hydrated) .view { display: none !important; }
     html:not(.app-hydrated)[data-boot-view="desk"] #view-desk,
     html:not(.app-hydrated)[data-boot-view="strategy_hub"] #view-strategy_hub,
-    html:not(.app-hydrated)[data-boot-view="research"] #view-research,
     html:not(.app-hydrated)[data-boot-view="ai"] #view-ai,
     html:not(.app-hydrated)[data-boot-view="settings"] #view-settings { display: block !important; }
   </style>
   <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=32" />
+  <link rel="stylesheet" href="/static/css/app.css?v=33" />
   <link rel="stylesheet" href="/static/css/d5-review.css?v=1">
   <link rel="stylesheet" href="/static/css/settings-layout.css?v=1">
   <link rel="stylesheet" href="/static/css/market-review.css?v=1">
@@ -142,11 +141,6 @@
         <button class="nav-btn" data-view="strategy_hub" title="策略中心">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L3 7l9 5 9-5-9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg>
           <span class="nav-label">策略中心</span>
-        </button>
-
-        <button class="nav-btn" data-view="research" title="研究与体检">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 15 4-4 4 3 5-6"/></svg>
-          <span class="nav-label">研究与体检</span>
         </button>
 
         <button class="nav-btn" data-view="ai" title="AI 中心">
@@ -576,388 +570,6 @@
         </div>
       </section>
 
-      <!-- View 3: Research & Strategy Diagnostics -->
-      <section class="view" id="view-research">
-        <div class="panel research-nav-panel" style="margin-bottom:14px; padding:0 16px;">
-          <div class="tab-bar" role="tablist" aria-label="研究与体检模块" style="border-bottom:none;">
-            <button class="tab-btn active" type="button" data-research-tab="diagnostics">策略体检</button>
-            <button class="tab-btn" type="button" data-research-tab="experiments">SOP 与实验记录</button>
-            <button class="tab-btn" type="button" data-research-tab="archive">历史回测归档</button>
-          </div>
-        </div>
-
-        <div class="sub-pane active" id="research-pane-diagnostics">
-          <div class="panel" style="margin-bottom:14px;">
-            <div class="panel-header">
-              <span class="panel-title">策略体检与亏损归因（线上实盘/模拟账本）</span>
-              <button type="button" class="btn btn-sm" id="btnRefreshDiagnostics">刷新体检</button>
-            </div>
-            <div class="diag-kpi-grid" id="diagSummaryStrip">
-              <div class="muted">正在计算账户归因...</div>
-            </div>
-            <div class="diag-insights" id="diagInsightsList"></div>
-            <div class="table-wrap" style="margin-top:12px;">
-              <table>
-                <thead>
-                  <tr>
-                    <th>策略</th>
-                    <th class="num">成交 / 平仓</th>
-                    <th class="num">胜率</th>
-                    <th class="num">毛利</th>
-                    <th class="num">手续费</th>
-                    <th class="num">净盈亏</th>
-                    <th class="num">盈亏比 PF</th>
-                    <th class="num">去最佳单后</th>
-                  </tr>
-                </thead>
-                <tbody id="diagStrategyBody"></tbody>
-              </table>
-            </div>
-          </div>
-
-          <div class="panel" id="diagOfflineSection" style="display:none;">
-            <div class="panel-header">
-              <span class="panel-title">历史回测 MFE / MAE 与市场状态适用性（离线归因报告）</span>
-              <span class="muted" style="font-size:11.5px;">含交易费 · 资金费 · 去前 5% 极端盈利</span>
-            </div>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>来源</th>
-                    <th>策略</th>
-                    <th>币种</th>
-                    <th class="num">样本</th>
-                    <th class="num">净盈亏</th>
-                    <th class="num">手续费</th>
-                    <th class="num">胜率</th>
-                    <th class="num">MFE%</th>
-                    <th class="num">MAE%</th>
-                    <th class="num">盈利捕获%</th>
-                    <th class="num">去前5%净利</th>
-                  </tr>
-                </thead>
-                <tbody id="diagOfflineSummaryBody"></tbody>
-              </table>
-            </div>
-            <div class="table-wrap" style="margin-top:14px;">
-              <table>
-                <thead>
-                  <tr>
-                    <th>策略</th>
-                    <th>币种</th>
-                    <th>趋势环境</th>
-                    <th>波动环境</th>
-                    <th class="num">样本</th>
-                    <th class="num">净盈亏</th>
-                    <th class="num">胜率</th>
-                    <th class="num">MFE%</th>
-                    <th class="num">MAE%</th>
-                  </tr>
-                </thead>
-                <tbody id="diagOfflineRegimeBody"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-
-        <div class="sub-pane" id="research-pane-experiments">
-          <div class="panel" id="d5Review" style="margin-bottom:14px;">
-            <div class="panel-header">
-              <span class="panel-title">D5 · 公共模拟复盘（A 原始 / B 四周期 / C AI）</span>
-              <button type="button" class="btn btn-sm" id="refreshD5">刷新快照</button>
-            </div>
-            <div id="d5Report" aria-live="polite">正在读取最新快照…</div>
-          </div>
-
-          <div class="panel" style="margin-bottom:14px;">
-            <div class="panel-header">
-              <span class="panel-title">研究历史与失败记录（docs/RESEARCH_HISTORY.md）</span>
-            </div>
-            <pre class="md-doc-box" id="researchHistoryBox">正在加载...</pre>
-          </div>
-
-          <div class="panel">
-            <div class="panel-header">
-              <span class="panel-title">加密永续策略研究规范（docs/RESEARCH_SOP.md）</span>
-            </div>
-            <pre class="md-doc-box" id="researchSopBox">正在加载...</pre>
-          </div>
-        </div>
-
-        <div class="sub-pane" id="research-pane-archive">
-          <div class="panel" style="margin-bottom:14px; padding:0 16px;">
-            <div class="tab-bar" role="tablist" aria-label="历史回测归档子页" style="border-bottom:none;">
-              <button class="tab-btn active" type="button" data-archive-tab="portfolio">多币种组合回测</button>
-              <button class="tab-btn" type="button" data-archive-tab="sensitivity">参数敏感性检验</button>
-              <button class="tab-btn" type="button" data-archive-tab="compare">策略 A vs B 对比</button>
-              <button class="tab-btn" type="button" data-archive-tab="pods_bt">多仓组合回测</button>
-            </div>
-          </div>
-
-          <div class="sub-pane active" id="research-pane-portfolio">
-        <div class="toolbar">
-          <div class="field toolbar-wide">
-            <label>历史样本周期</label>
-            <div class="seg-group">
-              <button class="seg-btn active" data-period="2024">2024 牛市</button>
-              <button class="seg-btn" data-period="2026">2026 年初至今</button>
-            </div>
-          </div>
-          <div class="field">
-            <label for="btExchange">合约规格</label>
-            <select id="btExchange">
-              <option value="okx" selected>OKX 永续</option>
-              <option value="binance">Binance 永续</option>
-            </select>
-          </div>
-          <div class="field toolbar-wide">
-            <label>币种组合</label>
-            <div class="checks">
-              <label class="check-item"><input type="checkbox" class="bt-coin" value="BTC" checked /> BTC</label>
-              <label class="check-item"><input type="checkbox" class="bt-coin" value="ETH" checked /> ETH</label>
-              <label class="check-item"><input type="checkbox" class="bt-coin" value="SOL" checked /> SOL</label>
-            </div>
-          </div>
-          <div class="field">
-            <label for="btDonchian">Donchian</label>
-            <input type="number" id="btDonchian" value="25" min="5" max="100" />
-          </div>
-          <div class="field">
-            <label for="btEr">ER 阈值</label>
-            <input type="number" id="btEr" value="0.28" step="0.02" min="0" max="1" />
-          </div>
-          <div class="field">
-            <label for="btTrail">Trail 倍数</label>
-            <input type="number" id="btTrail" value="3.0" step="0.1" min="1" max="10" />
-          </div>
-          <div class="field">
-            <label for="btRisk">单币风险 %</label>
-            <input type="number" id="btRisk" value="0.6" step="0.1" min="0.1" max="5" />
-          </div>
-          <div class="field">
-            <label for="btLev">单币杠杆上限</label>
-            <input type="number" id="btLev" value="0.8" step="0.1" min="0.2" max="3" />
-          </div>
-          <div class="toolbar-wide">
-            <button class="btn btn-primary" id="btnRunBacktest">运行自定义回测</button>
-          </div>
-        </div>
-
-        <div class="status-banner" id="btRunBanner" style="margin-bottom:12px;"></div>
-
-        <div class="kpi-strip" id="btKpiStrip"></div>
-
-        <div class="charts-2">
-          <div class="panel">
-            <div class="panel-header">
-              <span class="panel-title" id="equityChartTitle">账户净值曲线对比（初始 1,000.00 USDT）</span>
-              <span class="muted" style="font-size:12px;">计入 VIP0 手续费 + 1 tick 滑点 + 8h 资金费率</span>
-            </div>
-            <div class="chart-box" id="chartEquity"></div>
-          </div>
-          <div class="panel">
-            <div class="panel-header">
-              <span class="panel-title">回撤曲线（Drawdown %）</span>
-              <span class="muted" style="font-size:12px;">含自定义参数实测回撤</span>
-            </div>
-            <div class="chart-box small" id="chartDrawdown"></div>
-          </div>
-        </div>
-
-        <div class="stack">
-          <div class="panel" id="customBreakdownPanel" style="display:none;">
-            <div class="panel-header">
-              <span class="panel-title">自定义回测 · 分币种贡献拆解</span>
-            </div>
-            <div class="table-scroll-hint">← 左右滑动查看完整数据 →</div>
-            <div class="table-wrap table-sticky-col">
-              <table>
-                <thead>
-                  <tr>
-                    <th>币种</th>
-                    <th>交易次数</th>
-                    <th>盈利次数</th>
-                    <th>手续费 (USDT)</th>
-                    <th>资金费率净收支</th>
-                    <th>净盈亏 (USDT)</th>
-                  </tr>
-                </thead>
-                <tbody id="customBreakdownBody"></tbody>
-              </table>
-            </div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-header">
-              <span class="panel-title">单币种 vs BTC+ETH+SOL 组合对比（预设基准，初始 1,000 USDT）</span>
-            </div>
-            <div class="table-scroll-hint">← 左右滑动查看完整数据 →</div>
-            <div class="table-wrap table-sticky-col">
-              <table>
-                <thead>
-                  <tr>
-                    <th>策略</th>
-                    <th>天数</th>
-                    <th>期末净值</th>
-                    <th>净盈亏</th>
-                    <th>收益率</th>
-                    <th>最大回撤</th>
-                    <th>夏普</th>
-                    <th>交易数 (胜率)</th>
-                    <th>手续费</th>
-                    <th>资金费率</th>
-                  </tr>
-                </thead>
-                <tbody id="portfolioTableBody"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-        </div>
-
-        <div class="sub-pane" id="research-pane-sensitivity">
-        <div class="kpi-strip" id="sensKpiStrip"></div>
-
-        <div class="panel" style="margin-bottom: 16px;">
-          <div class="panel-header">
-            <span class="panel-title">27 组参数稳健性热力图（颜色 = 两期复利后净值 USDT，初始 1,000）</span>
-            <div class="seg-group">
-              <button class="seg-btn active" data-trail="2.5">Trail = 2.5</button>
-              <button class="seg-btn" data-trail="3.0">Trail = 3.0</button>
-              <button class="seg-btn" data-trail="3.5">Trail = 3.5</button>
-            </div>
-          </div>
-          <div class="chart-box tall" id="chartHeatmap"></div>
-        </div>
-
-        <div class="panel">
-          <div class="panel-header">
-            <span class="panel-title">27 组参数完整明细（按两期复利净值降序）</span>
-          </div>
-          <div class="table-scroll-hint">← 左右滑动查看完整数据 →</div>
-          <div class="table-wrap table-sticky-col">
-            <table>
-              <thead>
-                <tr>
-                  <th>Donchian</th>
-                  <th>ER 阈值</th>
-                  <th>Trail 倍数</th>
-                  <th>2024 收益 %</th>
-                  <th>2024 回撤 %</th>
-                  <th>2024 夏普</th>
-                  <th>2026 收益 %</th>
-                  <th>2026 回撤 %</th>
-                  <th>2026 夏普</th>
-                  <th>两期复利净值</th>
-                  <th>最差回撤 %</th>
-                  <th>双期均盈利</th>
-                </tr>
-              </thead>
-              <tbody id="sensTableBody"></tbody>
-            </table>
-          </div>
-        </div>
-        </div>
-
-        <div class="sub-pane" id="research-pane-compare">
-        <div class="panel" style="margin-bottom: 16px;">
-          <div class="panel-header">
-            <span class="panel-title">策略 A（永续趋势）vs 策略 B（期现 / 跨所资金费率套利）全量对比</span>
-            <span class="muted" style="font-size:12px;">初始资金均为 1,000.00 USDT</span>
-          </div>
-          <div class="table-scroll-hint">← 左右滑动查看完整数据 →</div>
-          <div class="table-wrap table-sticky-col">
-            <table>
-              <thead>
-                <tr>
-                  <th>周期</th>
-                  <th>策略</th>
-                  <th>天数</th>
-                  <th>期末净值</th>
-                  <th>净盈亏</th>
-                  <th>收益率</th>
-                  <th>年化收益</th>
-                  <th>最大回撤</th>
-                  <th>夏普</th>
-                  <th>交易数</th>
-                  <th>手续费</th>
-                  <th>资金费率</th>
-                </tr>
-              </thead>
-              <tbody id="compareTableBody"></tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="panel">
-          <div class="panel-header">
-            <span class="panel-title">小资金（&lt; 1,000 USDT）选型结论</span>
-          </div>
-          <div style="font-size:13.5px; color:var(--ink-body); line-height:1.75;">
-            <div>• <strong>主推策略 A（4h 多空 ATR 趋势）</strong>：2024 牛市与 2026 熊市均实现正收益，27 组邻近参数在两个周期全部盈利，具备穿越牛熊的结构性优势；多币种组合下建议单币风险降至 <span class="tabular">0.5%~0.6%</span> 控制相关性回撤。</div>
-            <div>• <strong>策略 B1（单所期现套利）</strong>：回撤极低（<span class="tabular">-0.07% ~ -0.24%</span>），但 1,000U 在 2024 仅赚 <span class="tabular">+56U</span>、2026 熊市仅 <span class="tabular">+10.12U</span>，小资金绝对收益偏低。</div>
-            <div>• <strong>策略 B2（币安↔OKX 跨所费率差）</strong>：2026 重叠期双所 BTC 费率 3 期均值最大仅 <span class="tabular">0.00715%</span>，远低于 4 条腿 Maker <span class="tabular">0.08%</span> / Taker <span class="tabular">0.24%</span> 往返成本，因此实测 0 开仓。</div>
-          </div>
-        </div>
-        </div>
-
-        <div class="sub-pane" id="research-pane-pods_bt">
-          <div class="panel pods-bt-empty" id="podsBtEmptyState">
-            <div style="font-size:15px; font-weight:700; color:var(--ink-primary); margin-bottom:6px;">尚未生成多仓逐仓历史回测</div>
-            <div class="muted" style="font-size:13px; max-width:560px; margin:0 auto 14px; line-height:1.65;">
-              此处按独立仓管理中配置的仓位与资金分配，模拟 2024 牛市与 2026 熊市历史行情（含 OKX 手续费、滑点与 8h 资金费率），生成多仓独立复利收益率曲线与逐仓对比明细。
-            </div>
-            <div style="display:flex; justify-content:center; gap:10px; flex-wrap:wrap;">
-              <button class="btn btn-primary" id="btnResearchRunPodsBt" type="button">运行多仓逐仓回测</button>
-              <button class="btn" id="btnResearchGotoPods" type="button">前往配置独立仓</button>
-            </div>
-          </div>
-
-          <div id="podsBtContent" style="display:none;">
-            <div class="panel" style="margin-bottom: 16px;">
-              <div class="panel-header">
-                <span class="panel-title">多仓独立复利收益率曲线（各仓独立本金 vs 合并总账户）</span>
-                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                  <div class="seg-group" id="podsPeriodSeg">
-                    <button class="seg-btn active" data-period="2024">2024 牛市</button>
-                    <button class="seg-btn" data-period="2026">2026 熊市 YTD</button>
-                  </div>
-                  <button class="btn btn-sm" id="btnResearchRerunPodsBt" type="button">重新运行回测</button>
-                </div>
-              </div>
-              <div class="chart-box" id="chartPodsEquity"></div>
-            </div>
-
-            <div class="panel">
-              <div class="panel-header">
-                <span class="panel-title">各独立仓历史回测明细（含 OKX 手续费 + 滑点 + 8h 资金费率）</span>
-              </div>
-              <div class="table-scroll-hint">← 左右滑动查看完整数据 →</div>
-              <div class="table-wrap table-sticky-col">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>周期</th>
-                      <th>仓位名称</th>
-                      <th>初始本金</th>
-                      <th>期末净值</th>
-                      <th>收益率</th>
-                      <th>最大回撤</th>
-                      <th>夏普</th>
-                      <th>交易数</th>
-                      <th>胜率</th>
-                      <th>手续费</th>
-                      <th>资金费率</th>
-                    </tr>
-                  </thead>
-                  <tbody id="podsSummaryBody"></tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
 
       <!-- View 4: Strategy Center (Merged Pods Run + 5-State Lifecycle Library + Editor/Backtest) -->
       <section class="view" id="view-strategy_hub">
@@ -965,7 +577,9 @@
           <div class="tab-bar" role="tablist" aria-label="策略中心视图" style="border-bottom:none;">
             <button class="tab-btn active" type="button" data-strat-tab="run">运行与仓位</button>
             <button class="tab-btn" type="button" data-strat-tab="library">策略库与生命周期</button>
+            <button class="tab-btn" type="button" data-strat-tab="diagnostics">策略体检</button>
             <button class="tab-btn" type="button" data-strat-tab="editor">编辑与回测</button>
+            <button class="tab-btn" type="button" data-strat-tab="archive">历史回测</button>
           </div>
           <div class="workshop-topbar-actions">
             <button class="btn btn-sm" id="btnRefreshCustomStrats" type="button">刷新</button>
@@ -1392,6 +1006,383 @@
           </div>
         </div>
         </div>
+
+        <div class="sub-pane" id="strat-pane-diagnostics">
+          <div class="panel" style="margin-bottom:14px;">
+            <div class="panel-header">
+              <span class="panel-title">策略体检与亏损归因</span>
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <div class="seg-group" id="diagScopeSeg" role="group" aria-label="体检统计范围">
+                  <button class="seg-btn active" type="button" data-diag-scope="active">当前在跑</button>
+                  <button class="seg-btn" type="button" data-diag-scope="all">全部历史</button>
+                </div>
+                <button type="button" class="btn btn-sm" id="btnRefreshDiagnostics">刷新体检</button>
+              </div>
+            </div>
+            <div class="diag-kpi-grid" id="diagSummaryStrip">
+              <div class="muted">正在计算账户归因...</div>
+            </div>
+            <div class="diag-insights" id="diagInsightsList"></div>
+            <div class="table-wrap" style="margin-top:12px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>策略</th>
+                    <th class="num">成交 / 平仓</th>
+                    <th class="num">胜率</th>
+                    <th class="num">毛利</th>
+                    <th class="num">手续费</th>
+                    <th class="num">净盈亏</th>
+                    <th class="num">盈亏比 PF</th>
+                    <th class="num">去最佳单后</th>
+                  </tr>
+                </thead>
+                <tbody id="diagStrategyBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel" id="diagOfflineSection" style="display:none;">
+            <div class="panel-header">
+              <span class="panel-title">历史回测 MFE / MAE 与市场状态适用性（离线归因报告）</span>
+              <span class="muted" style="font-size:11.5px;">含交易费 · 资金费 · 去前 5% 极端盈利</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>来源</th>
+                    <th>策略</th>
+                    <th>币种</th>
+                    <th class="num">样本</th>
+                    <th class="num">净盈亏</th>
+                    <th class="num">手续费</th>
+                    <th class="num">胜率</th>
+                    <th class="num">MFE%</th>
+                    <th class="num">MAE%</th>
+                    <th class="num">盈利捕获%</th>
+                    <th class="num">去前5%净利</th>
+                  </tr>
+                </thead>
+                <tbody id="diagOfflineSummaryBody"></tbody>
+              </table>
+            </div>
+            <div class="table-wrap" style="margin-top:14px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>策略</th>
+                    <th>币种</th>
+                    <th>趋势环境</th>
+                    <th>波动环境</th>
+                    <th class="num">样本</th>
+                    <th class="num">净盈亏</th>
+                    <th class="num">胜率</th>
+                    <th class="num">MFE%</th>
+                    <th class="num">MAE%</th>
+                  </tr>
+                </thead>
+                <tbody id="diagOfflineRegimeBody"></tbody>
+              </table>
+            </div>
+            <div class="table-wrap" style="margin-top:14px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>策略键</th>
+                    <th>条件因子</th>
+                    <th class="num">样本 / 对照</th>
+                    <th class="num">条件均盈</th>
+                    <th class="num">超额差值</th>
+                    <th class="num">条件净利</th>
+                  </tr>
+                </thead>
+                <tbody id="diagOfflineFactorsBody"></tbody>
+              </table>
+            </div>
+          </div>
+        
+          <div class="panel" id="d5Review" style="margin-top:14px;">
+            <div class="panel-header">
+              <span class="panel-title">D5 · 公共模拟复盘（A 原始 / B 四周期 / C AI）</span>
+              <button type="button" class="btn btn-sm" id="refreshD5">刷新快照</button>
+            </div>
+            <div id="d5Report" aria-live="polite">正在读取最新快照…</div>
+          </div>
+        </div>
+
+        <div class="sub-pane" id="strat-pane-archive">
+          <div class="panel" style="margin-bottom:14px; padding:0 16px;">
+            <div class="tab-bar" role="tablist" aria-label="历史回测归档子页" style="border-bottom:none;">
+              <button class="tab-btn active" type="button" data-archive-tab="portfolio">多币种组合回测</button>
+              <button class="tab-btn" type="button" data-archive-tab="sensitivity">参数敏感性检验</button>
+              <button class="tab-btn" type="button" data-archive-tab="compare">策略 A vs B 对比</button>
+              <button class="tab-btn" type="button" data-archive-tab="pods_bt">多仓组合回测</button>
+            </div>
+          </div>
+
+          <div class="sub-pane active" id="research-pane-portfolio">
+        <div class="toolbar">
+          <div class="field toolbar-wide">
+            <label>历史样本周期</label>
+            <div class="seg-group">
+              <button class="seg-btn active" data-period="2024">2024 牛市</button>
+              <button class="seg-btn" data-period="2026">2026 年初至今</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="btExchange">合约规格</label>
+            <select id="btExchange">
+              <option value="okx" selected>OKX 永续</option>
+              <option value="binance">Binance 永续</option>
+            </select>
+          </div>
+          <div class="field toolbar-wide">
+            <label>币种组合</label>
+            <div class="checks">
+              <label class="check-item"><input type="checkbox" class="bt-coin" value="BTC" checked /> BTC</label>
+              <label class="check-item"><input type="checkbox" class="bt-coin" value="ETH" checked /> ETH</label>
+              <label class="check-item"><input type="checkbox" class="bt-coin" value="SOL" checked /> SOL</label>
+            </div>
+          </div>
+          <div class="field">
+            <label for="btDonchian">Donchian</label>
+            <input type="number" id="btDonchian" value="25" min="5" max="100" />
+          </div>
+          <div class="field">
+            <label for="btEr">ER 阈值</label>
+            <input type="number" id="btEr" value="0.28" step="0.02" min="0" max="1" />
+          </div>
+          <div class="field">
+            <label for="btTrail">Trail 倍数</label>
+            <input type="number" id="btTrail" value="3.0" step="0.1" min="1" max="10" />
+          </div>
+          <div class="field">
+            <label for="btRisk">单币风险 %</label>
+            <input type="number" id="btRisk" value="0.6" step="0.1" min="0.1" max="5" />
+          </div>
+          <div class="field">
+            <label for="btLev">单币杠杆上限</label>
+            <input type="number" id="btLev" value="0.8" step="0.1" min="0.2" max="3" />
+          </div>
+          <div class="toolbar-wide">
+            <button class="btn btn-primary" id="btnRunBacktest">运行自定义回测</button>
+          </div>
+        </div>
+
+        <div class="status-banner" id="btRunBanner" style="margin-bottom:12px;"></div>
+
+        <div class="kpi-strip" id="btKpiStrip"></div>
+
+        <div class="charts-2">
+          <div class="panel">
+            <div class="panel-header">
+              <span class="panel-title" id="equityChartTitle">账户净值曲线对比（初始 1,000.00 USDT）</span>
+              <span class="muted" style="font-size:12px;">计入 VIP0 手续费 + 1 tick 滑点 + 8h 资金费率</span>
+            </div>
+            <div class="chart-box" id="chartEquity"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-header">
+              <span class="panel-title">回撤曲线（Drawdown %）</span>
+              <span class="muted" style="font-size:12px;">含自定义参数实测回撤</span>
+            </div>
+            <div class="chart-box small" id="chartDrawdown"></div>
+          </div>
+        </div>
+
+        <div class="stack">
+          <div class="panel" id="customBreakdownPanel" style="display:none;">
+            <div class="panel-header">
+              <span class="panel-title">自定义回测 · 分币种贡献拆解</span>
+            </div>
+            <div class="table-scroll-hint">← 左右滑动查看完整数据 →</div>
+            <div class="table-wrap table-sticky-col">
+              <table>
+                <thead>
+                  <tr>
+                    <th>币种</th>
+                    <th>交易次数</th>
+                    <th>盈利次数</th>
+                    <th>手续费 (USDT)</th>
+                    <th>资金费率净收支</th>
+                    <th>净盈亏 (USDT)</th>
+                  </tr>
+                </thead>
+                <tbody id="customBreakdownBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <span class="panel-title">单币种 vs BTC+ETH+SOL 组合对比（预设基准，初始 1,000 USDT）</span>
+            </div>
+            <div class="table-scroll-hint">← 左右滑动查看完整数据 →</div>
+            <div class="table-wrap table-sticky-col">
+              <table>
+                <thead>
+                  <tr>
+                    <th>策略</th>
+                    <th>天数</th>
+                    <th>期末净值</th>
+                    <th>净盈亏</th>
+                    <th>收益率</th>
+                    <th>最大回撤</th>
+                    <th>夏普</th>
+                    <th>交易数 (胜率)</th>
+                    <th>手续费</th>
+                    <th>资金费率</th>
+                  </tr>
+                </thead>
+                <tbody id="portfolioTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        </div>
+
+        <div class="sub-pane" id="research-pane-sensitivity">
+        <div class="kpi-strip" id="sensKpiStrip"></div>
+
+        <div class="panel" style="margin-bottom: 16px;">
+          <div class="panel-header">
+            <span class="panel-title">27 组参数稳健性热力图（颜色 = 两期复利后净值 USDT，初始 1,000）</span>
+            <div class="seg-group">
+              <button class="seg-btn active" data-trail="2.5">Trail = 2.5</button>
+              <button class="seg-btn" data-trail="3.0">Trail = 3.0</button>
+              <button class="seg-btn" data-trail="3.5">Trail = 3.5</button>
+            </div>
+          </div>
+          <div class="chart-box tall" id="chartHeatmap"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <span class="panel-title">27 组参数完整明细（按两期复利净值降序）</span>
+          </div>
+          <div class="table-scroll-hint">← 左右滑动查看完整数据 →</div>
+          <div class="table-wrap table-sticky-col">
+            <table>
+              <thead>
+                <tr>
+                  <th>Donchian</th>
+                  <th>ER 阈值</th>
+                  <th>Trail 倍数</th>
+                  <th>2024 收益 %</th>
+                  <th>2024 回撤 %</th>
+                  <th>2024 夏普</th>
+                  <th>2026 收益 %</th>
+                  <th>2026 回撤 %</th>
+                  <th>2026 夏普</th>
+                  <th>两期复利净值</th>
+                  <th>最差回撤 %</th>
+                  <th>双期均盈利</th>
+                </tr>
+              </thead>
+              <tbody id="sensTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+        </div>
+
+        <div class="sub-pane" id="research-pane-compare">
+        <div class="panel" style="margin-bottom: 16px;">
+          <div class="panel-header">
+            <span class="panel-title">策略 A（永续趋势）vs 策略 B（期现 / 跨所资金费率套利）全量对比</span>
+            <span class="muted" style="font-size:12px;">初始资金均为 1,000.00 USDT</span>
+          </div>
+          <div class="table-scroll-hint">← 左右滑动查看完整数据 →</div>
+          <div class="table-wrap table-sticky-col">
+            <table>
+              <thead>
+                <tr>
+                  <th>周期</th>
+                  <th>策略</th>
+                  <th>天数</th>
+                  <th>期末净值</th>
+                  <th>净盈亏</th>
+                  <th>收益率</th>
+                  <th>年化收益</th>
+                  <th>最大回撤</th>
+                  <th>夏普</th>
+                  <th>交易数</th>
+                  <th>手续费</th>
+                  <th>资金费率</th>
+                </tr>
+              </thead>
+              <tbody id="compareTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <span class="panel-title">小资金（&lt; 1,000 USDT）选型结论</span>
+          </div>
+          <div style="font-size:13.5px; color:var(--ink-body); line-height:1.75;">
+            <div>• <strong>主推策略 A（4h 多空 ATR 趋势）</strong>：2024 牛市与 2026 熊市均实现正收益，27 组邻近参数在两个周期全部盈利，具备穿越牛熊的结构性优势；多币种组合下建议单币风险降至 <span class="tabular">0.5%~0.6%</span> 控制相关性回撤。</div>
+            <div>• <strong>策略 B1（单所期现套利）</strong>：回撤极低（<span class="tabular">-0.07% ~ -0.24%</span>），但 1,000U 在 2024 仅赚 <span class="tabular">+56U</span>、2026 熊市仅 <span class="tabular">+10.12U</span>，小资金绝对收益偏低。</div>
+            <div>• <strong>策略 B2（币安↔OKX 跨所费率差）</strong>：2026 重叠期双所 BTC 费率 3 期均值最大仅 <span class="tabular">0.00715%</span>，远低于 4 条腿 Maker <span class="tabular">0.08%</span> / Taker <span class="tabular">0.24%</span> 往返成本，因此实测 0 开仓。</div>
+          </div>
+        </div>
+        </div>
+
+        <div class="sub-pane" id="research-pane-pods_bt">
+          <div class="panel pods-bt-empty" id="podsBtEmptyState">
+            <div style="font-size:15px; font-weight:700; color:var(--ink-primary); margin-bottom:6px;">尚未生成多仓逐仓历史回测</div>
+            <div class="muted" style="font-size:13px; max-width:560px; margin:0 auto 14px; line-height:1.65;">
+              此处按独立仓管理中配置的仓位与资金分配，模拟 2024 牛市与 2026 熊市历史行情（含 OKX 手续费、滑点与 8h 资金费率），生成多仓独立复利收益率曲线与逐仓对比明细。
+            </div>
+            <div style="display:flex; justify-content:center; gap:10px; flex-wrap:wrap;">
+              <button class="btn btn-primary" id="btnResearchRunPodsBt" type="button">运行多仓逐仓回测</button>
+              <button class="btn" id="btnResearchGotoPods" type="button">前往配置独立仓</button>
+            </div>
+          </div>
+
+          <div id="podsBtContent" style="display:none;">
+            <div class="panel" style="margin-bottom: 16px;">
+              <div class="panel-header">
+                <span class="panel-title">多仓独立复利收益率曲线（各仓独立本金 vs 合并总账户）</span>
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                  <div class="seg-group" id="podsPeriodSeg">
+                    <button class="seg-btn active" data-period="2024">2024 牛市</button>
+                    <button class="seg-btn" data-period="2026">2026 熊市 YTD</button>
+                  </div>
+                  <button class="btn btn-sm" id="btnResearchRerunPodsBt" type="button">重新运行回测</button>
+                </div>
+              </div>
+              <div class="chart-box" id="chartPodsEquity"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <span class="panel-title">各独立仓历史回测明细（含 OKX 手续费 + 滑点 + 8h 资金费率）</span>
+              </div>
+              <div class="table-scroll-hint">← 左右滑动查看完整数据 →</div>
+              <div class="table-wrap table-sticky-col">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>周期</th>
+                      <th>仓位名称</th>
+                      <th>初始本金</th>
+                      <th>期末净值</th>
+                      <th>收益率</th>
+                      <th>最大回撤</th>
+                      <th>夏普</th>
+                      <th>交易数</th>
+                      <th>胜率</th>
+                      <th>手续费</th>
+                      <th>资金费率</th>
+                    </tr>
+                  </thead>
+                  <tbody id="podsSummaryBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- View 6: System & API Credentials Settings -->
@@ -1608,10 +1599,6 @@
       <svg viewBox="0 0 24 24"><path d="M12 2L3 7l9 5 9-5-9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg>
       <span>策略</span>
     </button>
-    <button class="mobile-tab-btn" type="button" data-view="research">
-      <svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m7 15 4-4 4 3 5-6"/></svg>
-      <span>研究</span>
-    </button>
     <button class="mobile-tab-btn" type="button" data-view="ai">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12"/></svg>
       <span>AI</span>
@@ -1682,7 +1669,7 @@
   <script src="/static/js/vendor/anime.min.js?v=1"></script>
   <script src="/static/js/vendor/ola.min.js?v=1"></script>
   <script src="/static/js/motion.js?v=1"></script>
-  <script src="/static/js/core.js?v=36"></script>
+  <script src="/static/js/core.js?v=37"></script>
   <script src="/static/js/market-review.js?v=2"></script>
   <script src="/static/js/active-paper.js?v=8"></script>
   <script src="/static/js/settings.js?v=9"></script>
@@ -1692,7 +1679,7 @@
   <script src="/static/js/backtest.js?v=5"></script>
   <script src="/static/js/pods.js?v=22"></script>
   <script src="/static/js/workshop.js?v=18"></script>
-  <script src="/static/js/platform.js?v=1"></script>
+  <script src="/static/js/platform.js?v=2"></script>
   <script src="/static/js/app.js?v=11"></script>
 </body>
 </html>
