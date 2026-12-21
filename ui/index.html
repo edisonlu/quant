@@ -35,10 +35,9 @@
         var seg = rawHash.split("/")[0];
         var map = {
           desk: "desk", demo: "desk",
-          ai: "ai",
-          pods: "pods",
-          strategies: "strategies",
+          strategy_hub: "strategy_hub", pods: "strategy_hub", strategies: "strategy_hub",
           research: "research", portfolio: "research", sensitivity: "research", compare: "research",
+          ai: "ai",
           settings: "settings"
         };
         d.dataset.bootView = map[seg] || "desk";
@@ -50,15 +49,17 @@
   <style>
     html:not(.app-hydrated) .view { display: none !important; }
     html:not(.app-hydrated)[data-boot-view="desk"] #view-desk,
-    html:not(.app-hydrated)[data-boot-view="ai"] #view-ai,
-    html:not(.app-hydrated)[data-boot-view="pods"] #view-pods,
-    html:not(.app-hydrated)[data-boot-view="strategies"] #view-strategies,
+    html:not(.app-hydrated)[data-boot-view="strategy_hub"] #view-strategy_hub,
     html:not(.app-hydrated)[data-boot-view="research"] #view-research,
+    html:not(.app-hydrated)[data-boot-view="ai"] #view-ai,
     html:not(.app-hydrated)[data-boot-view="settings"] #view-settings { display: block !important; }
   </style>
   <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=31" />
+  <link rel="stylesheet" href="/static/css/app.css?v=32" />
   <link rel="stylesheet" href="/static/css/d5-review.css?v=1">
+  <link rel="stylesheet" href="/static/css/settings-layout.css?v=1">
+  <link rel="stylesheet" href="/static/css/market-review.css?v=1">
+  <link rel="stylesheet" href="/static/css/active-paper.css?v=4">
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -132,31 +133,25 @@
       </div>
 
       <nav class="nav-list" aria-label="主导航">
-        <div class="nav-group-label">执行</div>
+        <div class="nav-group-label">工作台</div>
         <button class="nav-btn active" data-view="desk" title="交易总台">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
           <span class="nav-label">交易总台</span>
         </button>
 
-        <button class="nav-btn" data-view="ai" title="AI 行情分析中心">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v16h18M6 15l4-5 4 4 6-7M15 7h5v5"/></svg>
-          <span class="nav-label">AI 行情分析中心</span>
-        </button>
-
-        <div class="nav-group-label">策略与仓位</div>
-        <button class="nav-btn" data-view="pods" title="币种管理">
+        <button class="nav-btn" data-view="strategy_hub" title="策略中心">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L3 7l9 5 9-5-9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg>
-          <span class="nav-label">币种管理</span>
-        </button>
-        <button class="nav-btn" data-view="strategies" title="策略工坊">
-          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="7.5 4.21 12 6.81 16.5 4.21"/><polyline points="7.5 19.79 7.5 14.6 3 12"/><polyline points="21 12 16.5 14.6 16.5 19.79"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
-          <span class="nav-label">策略工坊</span>
+          <span class="nav-label">策略中心</span>
         </button>
 
-        <div class="nav-group-label">研究</div>
-        <button class="nav-btn" data-view="research" title="历史研究归档">
+        <button class="nav-btn" data-view="research" title="研究与体检">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 15 4-4 4 3 5-6"/></svg>
-          <span class="nav-label">历史研究归档</span>
+          <span class="nav-label">研究与体检</span>
+        </button>
+
+        <button class="nav-btn" data-view="ai" title="AI 中心">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12"/></svg>
+          <span class="nav-label">AI 中心</span>
         </button>
       </nav>
 
@@ -249,25 +244,67 @@
 
             <div class="hero-kpi-grid">
               <div class="hero-kpi-item">
-                <div class="kpi-label">OKX 账户总权益</div>
-                <div class="kpi-val tabular" id="deskKpiOkxUsdt">--</div>
-                <div class="muted hero-kpi-sub tabular" id="deskKpiOkxSub">可用 -- · 冻结 --</div>
+                <div class="kpi-label">今日盈亏</div>
+                <div class="kpi-val tabular" id="deskKpiTodayPnl">--</div>
               </div>
               <div class="hero-kpi-item">
                 <div class="kpi-label">当前浮盈</div>
                 <div class="kpi-val tabular" id="deskKpiUnrealized">--</div>
               </div>
               <div class="hero-kpi-item">
+                <div class="kpi-label">最大回撤</div>
+                <div class="kpi-val tabular" id="deskKpiMaxDd">--</div>
+              </div>
+              <div class="hero-kpi-item">
+                <div class="kpi-label">OKX 账户总权益</div>
+                <div class="kpi-val tabular" id="deskKpiOkxUsdt">--</div>
+                <div class="muted hero-kpi-sub tabular" id="deskKpiOkxSub">可用 -- · 冻结 --</div>
+              </div>
+              <div class="hero-kpi-item desk-kpi-secondary">
                 <div class="kpi-label">持仓 / 运行</div>
                 <div class="kpi-val tabular" id="deskKpiPos">0 / 0</div>
               </div>
-              <div class="hero-kpi-item">
+              <div class="hero-kpi-item desk-kpi-secondary">
                 <div class="kpi-label">已分配本金</div>
                 <div class="kpi-val tabular" id="deskKpiInitial">--</div>
               </div>
             </div>
           </div>
           <p class="muted tabular d5-paper-bar" id="d5Paper" hidden></p>
+        </div>
+
+        <!-- Band 1.5: Desktop Left Curve + Right Market Regime (Mobile: compact regime strip only) -->
+        <div class="desk-exec-band">
+          <div class="panel desk-curve-desktop-col" id="deskDesktopCurveSlot">
+            <div id="deskCurveWidget">
+              <div class="desk-curve-toolbar">
+                <div class="desk-curve-toolbar-left">
+                  <select id="deskScopeSelect" class="filter-select hero-scope-select" aria-label="切换资产曲线范围">
+                    <option value="">全部运行策略</option>
+                  </select>
+                  <span class="muted tabular desk-curve-scope-meta" id="deskCurveScopeMeta"></span>
+                </div>
+                <div class="desk-curve-toolbar-right">
+                  <span class="muted tabular hero-curve-peak" id="deskCurvePeak"></span>
+                  <div class="curve-mode-seg" id="deskCurveModeSeg" role="group" aria-label="曲线指标切换">
+                    <button type="button" class="curve-mode-btn active" data-curve-mode="pnl">净盈亏</button>
+                    <button type="button" class="curve-mode-btn" data-curve-mode="eq">策略权益</button>
+                  </div>
+                </div>
+              </div>
+              <div id="deskHeroChart" class="hero-curve-chart"></div>
+            </div>
+          </div>
+
+          <div class="panel desk-regime-col" id="deskRegimeCard">
+            <div class="panel-header desk-regime-head">
+              <span class="panel-title">当前市场环境</span>
+              <span class="muted" style="font-size:11px;">4H 已收盘判定</span>
+            </div>
+            <div class="regime-list" id="deskRegimeList">
+              <div class="muted" style="font-size:12px;">正在识别市场状态...</div>
+            </div>
+          </div>
         </div>
 
         <!-- Band 2: Full-Width Positions & Execution Panel -->
@@ -317,11 +354,12 @@
           </div>
         </div>
 
-        <!-- Band 3: Full-Width Bottom Tabs (Fills / Curve / Events / Tickers) -->
+        <!-- Band 3: Full-Width Bottom Tabs (Fills / Curve[mobile] / Flow / Events / Tickers) -->
         <div class="panel desk-tabs-panel" style="margin-top:14px;">
           <div class="tab-bar" role="tablist" aria-label="交易台辅助面板">
             <button class="tab-btn active" type="button" data-desk-tab="fills">成交明细</button>
-            <button class="tab-btn" type="button" data-desk-tab="curve">收益曲线</button>
+            <button class="tab-btn desk-tab-curve-mobile" type="button" data-desk-tab="curve">收益曲线</button>
+            <button class="tab-btn" type="button" data-desk-tab="flow">资金与情绪</button>
             <button class="tab-btn" type="button" data-desk-tab="events">信号事件时间线</button>
             <button class="tab-btn" type="button" data-desk-tab="tickers">24H 行情水位</button>
           </div>
@@ -389,22 +427,16 @@
           </div>
 
           <div class="sub-pane" id="desk-pane-curve">
-            <div class="desk-curve-toolbar">
-              <div class="desk-curve-toolbar-left">
-                <select id="deskScopeSelect" class="filter-select hero-scope-select" aria-label="切换资产曲线范围">
-                  <option value="">全部运行策略</option>
-                </select>
-                <span class="muted tabular desk-curve-scope-meta" id="deskCurveScopeMeta"></span>
-              </div>
-              <div class="desk-curve-toolbar-right">
-                <span class="muted tabular hero-curve-peak" id="deskCurvePeak"></span>
-                <div class="curve-mode-seg" id="deskCurveModeSeg" role="group" aria-label="曲线指标切换">
-                  <button type="button" class="curve-mode-btn active" data-curve-mode="pnl">净盈亏</button>
-                  <button type="button" class="curve-mode-btn" data-curve-mode="eq">策略权益</button>
-                </div>
-              </div>
+            <div id="deskMobileCurveSlot"></div>
+          </div>
+
+          <div class="sub-pane" id="desk-pane-flow">
+            <div class="panel-header" style="margin-bottom:8px;">
+              <span class="muted" style="font-size:12px;">OKX 公共市场资金流（CVD · OI · 资金费率 · 大户多空比）</span>
             </div>
-            <div id="deskHeroChart" class="hero-curve-chart"></div>
+            <div id="flowPanel">
+              <div class="muted" style="padding:12px 4px; font-size:12.5px;">等待管理员资金快照同步（或前往 AI 中心刷新）。</div>
+            </div>
           </div>
 
           <div class="sub-pane" id="desk-pane-events">
@@ -443,28 +475,227 @@
         </div>
       </section>
 
-      <!-- View 2: Research Archive (Consolidated Portfolio / Sensitivity / Compare) -->
+      <!-- View 2: AI Center (3 Clear Roles) -->
       <section class="view" id="view-ai">
-        <div class="panel" id="d5Review">
-          <div class="panel-header">
-            <span class="panel-title">D5 · 公共模拟复盘</span>
-            <button type="button" class="btn btn-sm" id="refreshD5">刷新快照</button>
+        <div class="panel research-nav-panel" style="margin-bottom:14px; padding:0 16px;">
+          <div class="tab-bar" role="tablist" aria-label="AI 中心角色视图" style="border-bottom:none;">
+            <button class="tab-btn active" type="button" data-ai-tab="audit">AI 策略审核</button>
+            <button class="tab-btn" type="button" data-ai-tab="trader">AI 独立交易员</button>
+            <button class="tab-btn" type="button" data-ai-tab="researcher">AI 复盘诊断</button>
           </div>
-          <div id="d5Report" aria-live="polite">正在读取最新快照…</div>
+        </div>
+
+        <!-- Role 2: Bypass Strategy Auditor -->
+        <div class="sub-pane active" id="ai-pane-audit">
+          <div class="panel" style="margin-bottom:14px;">
+            <div class="panel-header">
+              <div>
+                <span class="panel-title">旁路审核记分卡（不拦截交易，只验证增量）</span>
+                <div class="muted" style="font-size:12px; margin-top:2px;">评估普通策略当前信号质量并自动对照后续真实平仓盈亏</div>
+              </div>
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <select id="aiAuditPodSelect" class="filter-select" aria-label="选择要评估的运行策略仓"></select>
+                <button type="button" class="btn btn-primary btn-sm" id="btnRunBypassAudit">记录旁路评估</button>
+                <button type="button" class="btn btn-sm" id="btnRefreshAiAudit">刷新</button>
+              </div>
+            </div>
+            <div id="aiAuditCompareBox" class="ai-compare-wrap"></div>
+            <div class="ai-audit-list" id="aiAuditRows">
+              <div class="muted" style="padding:12px 4px; font-size:12.5px;">暂无旁路审核记录，点击「记录旁路评估」开始积累样本。</div>
+            </div>
+          </div>
+
+          <div class="panel" id="aiSignalReviewPanel">
+            <div class="reviewHead" style="margin-top:0;">
+              <strong>历史候选信号复盘（15m 触发）</strong>
+              <div id="reviewScope" role="group" aria-label="按4小时趋势筛选复盘">
+                <button type="button" class="btn btn-sm" data-group="all" aria-pressed="true">全部信号</button>
+                <button type="button" class="btn btn-sm" data-group="conflict" aria-pressed="false">4H 反向 · 反转验证</button>
+                <button type="button" class="btn btn-sm" data-group="regular" aria-pressed="false">4H 同向或分歧</button>
+              </div>
+            </div>
+            <div id="reviewStats"></div>
+            <details><summary>复盘明细与过滤原因</summary><div id="reviewRows"></div></details>
+            <details id="priorReview" hidden><summary>升级前 AI 决策</summary><div id="priorRows"></div></details>
+          </div>
+        </div>
+
+        <!-- Role 1: AI Independent Trader -->
+        <div class="sub-pane" id="ai-pane-trader">
+          <div class="panel" id="activePaper" hidden>
+            <div class="panel-header">
+              <span class="panel-title">AI 独立交易员 · OKX 模拟盘</span>
+              <div><button class="btn btn-sm" id="activeRefresh">刷新</button>
+              <button class="btn btn-sm" id="activeSwitch" disabled>暂停新开仓</button></div>
+            </div>
+            <div id="activeStatus" role="status"></div>
+            <div id="activeCards"></div>
+            <details><summary>信号与成交历史</summary><div id="activeLog"></div></details>
+            <details><summary>模拟规则与费用</summary>
+              扫描 15 分钟放量突破、趋势回调和扫高低点反转。支撑与阻力取此前 20 根低点与高点，量比为本根成交量除以前 20 根均量。扫高低点仅为价格形态推断。<br>
+              4 小时反向也提交 AI 评估，结合 1 小时趋势、日线及持仓量判断反转。WAIT 最多跟踪 4 小时，触及关键位并收回后才可复审。每币每小时最多一次，每 UTC 日最多 4 次，可能计费。沿用系统 AI 模型及启用开关。<br>
+              空仓时普通策略和 AI 均可扫描。同币种一方持仓，另一方暂停入场。下单和对账期间临时锁定，防止同时成交。<br>
+              信号有效 4 小时，下个 15 分钟周期起按最新报价限价全成或撤。逐仓，按委托价设置 1.5 倍小时 ATR 止损，1.5R / 3R 各止盈一半。单笔计划风险 0.5%，名义上限 1 倍，跳空可能超出。<br>
+              400 U 是每币核算预算。按 OKX 模拟成交、手续费及已结算资金费记账。暂停仅阻止新入场，已提交订单及保护单继续执行。
+            </details>
+          </div>
+          <div class="panel" id="activePaperHint" style="display:none;">
+            <div class="muted" style="font-size:13px;">AI 独立交易员账户仅对主管理员可见；其他租户可使用「AI 策略审核」和「AI 复盘诊断」。</div>
+          </div>
+        </div>
+
+        <!-- Role 3: AI Quant Researcher -->
+        <div class="sub-pane" id="ai-pane-researcher">
+          <div class="panel" style="margin-bottom:14px;">
+            <div class="panel-header">
+              <div>
+                <span class="panel-title">AI 量化研究员 · 数据归因诊断</span>
+                <div class="muted" style="font-size:12px; margin-top:2px;">基于已完成统计的账本归因与市场环境产出结论，每条附带样本依据</div>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="btnRunAiDiagnose">生成诊断报告</button>
+            </div>
+            <div id="aiDiagnoseResult" class="muted" style="font-size:13px; line-height:1.65;">点击「生成诊断报告」自动扫描当前账户亏损来源、费用侵蚀与市场状态适配性。</div>
+          </div>
+
+          <div class="panel" id="marketReview" hidden>
+            <div class="panel-header">
+              <span class="panel-title">多周期行情辅助诊断（按需）</span>
+              <form id="marketForm">
+                <select id="marketSymbol" aria-label="选择分析币种">
+                  <option value="BTC">BTC / USDT</option>
+                  <option value="ETH">ETH / USDT</option>
+                  <option value="SOL">SOL / USDT</option>
+                </select>
+                <button class="btn btn-primary" type="submit" id="marketRun">一键 AI 分析</button>
+              </form>
+            </div>
+            <div class="muted">OKX 永续 · 15 分钟 / 1 小时 / 4 小时 / 日线 · 每次点击调用一次模型，可能计费。只诊断 D5 模拟仓位。</div>
+            <div id="marketStatus" role="status"></div>
+            <div id="marketResult"></div>
+          </div>
         </div>
       </section>
 
+      <!-- View 3: Research & Strategy Diagnostics -->
       <section class="view" id="view-research">
         <div class="panel research-nav-panel" style="margin-bottom:14px; padding:0 16px;">
-          <div class="tab-bar" role="tablist" aria-label="历史研究归档模块" style="border-bottom:none;">
-            <button class="tab-btn active" type="button" data-research-tab="portfolio">多币种组合回测</button>
-            <button class="tab-btn" type="button" data-research-tab="sensitivity">参数敏感性检验</button>
-            <button class="tab-btn" type="button" data-research-tab="compare">策略 A vs B 对比</button>
-            <button class="tab-btn" type="button" data-research-tab="pods_bt">多仓组合回测</button>
+          <div class="tab-bar" role="tablist" aria-label="研究与体检模块" style="border-bottom:none;">
+            <button class="tab-btn active" type="button" data-research-tab="diagnostics">策略体检</button>
+            <button class="tab-btn" type="button" data-research-tab="experiments">SOP 与实验记录</button>
+            <button class="tab-btn" type="button" data-research-tab="archive">历史回测归档</button>
           </div>
         </div>
 
-        <div class="sub-pane active" id="research-pane-portfolio">
+        <div class="sub-pane active" id="research-pane-diagnostics">
+          <div class="panel" style="margin-bottom:14px;">
+            <div class="panel-header">
+              <span class="panel-title">策略体检与亏损归因（线上实盘/模拟账本）</span>
+              <button type="button" class="btn btn-sm" id="btnRefreshDiagnostics">刷新体检</button>
+            </div>
+            <div class="diag-kpi-grid" id="diagSummaryStrip">
+              <div class="muted">正在计算账户归因...</div>
+            </div>
+            <div class="diag-insights" id="diagInsightsList"></div>
+            <div class="table-wrap" style="margin-top:12px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>策略</th>
+                    <th class="num">成交 / 平仓</th>
+                    <th class="num">胜率</th>
+                    <th class="num">毛利</th>
+                    <th class="num">手续费</th>
+                    <th class="num">净盈亏</th>
+                    <th class="num">盈亏比 PF</th>
+                    <th class="num">去最佳单后</th>
+                  </tr>
+                </thead>
+                <tbody id="diagStrategyBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel" id="diagOfflineSection" style="display:none;">
+            <div class="panel-header">
+              <span class="panel-title">历史回测 MFE / MAE 与市场状态适用性（离线归因报告）</span>
+              <span class="muted" style="font-size:11.5px;">含交易费 · 资金费 · 去前 5% 极端盈利</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>来源</th>
+                    <th>策略</th>
+                    <th>币种</th>
+                    <th class="num">样本</th>
+                    <th class="num">净盈亏</th>
+                    <th class="num">手续费</th>
+                    <th class="num">胜率</th>
+                    <th class="num">MFE%</th>
+                    <th class="num">MAE%</th>
+                    <th class="num">盈利捕获%</th>
+                    <th class="num">去前5%净利</th>
+                  </tr>
+                </thead>
+                <tbody id="diagOfflineSummaryBody"></tbody>
+              </table>
+            </div>
+            <div class="table-wrap" style="margin-top:14px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>策略</th>
+                    <th>币种</th>
+                    <th>趋势环境</th>
+                    <th>波动环境</th>
+                    <th class="num">样本</th>
+                    <th class="num">净盈亏</th>
+                    <th class="num">胜率</th>
+                    <th class="num">MFE%</th>
+                    <th class="num">MAE%</th>
+                  </tr>
+                </thead>
+                <tbody id="diagOfflineRegimeBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="sub-pane" id="research-pane-experiments">
+          <div class="panel" id="d5Review" style="margin-bottom:14px;">
+            <div class="panel-header">
+              <span class="panel-title">D5 · 公共模拟复盘（A 原始 / B 四周期 / C AI）</span>
+              <button type="button" class="btn btn-sm" id="refreshD5">刷新快照</button>
+            </div>
+            <div id="d5Report" aria-live="polite">正在读取最新快照…</div>
+          </div>
+
+          <div class="panel" style="margin-bottom:14px;">
+            <div class="panel-header">
+              <span class="panel-title">研究历史与失败记录（docs/RESEARCH_HISTORY.md）</span>
+            </div>
+            <pre class="md-doc-box" id="researchHistoryBox">正在加载...</pre>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <span class="panel-title">加密永续策略研究规范（docs/RESEARCH_SOP.md）</span>
+            </div>
+            <pre class="md-doc-box" id="researchSopBox">正在加载...</pre>
+          </div>
+        </div>
+
+        <div class="sub-pane" id="research-pane-archive">
+          <div class="panel" style="margin-bottom:14px; padding:0 16px;">
+            <div class="tab-bar" role="tablist" aria-label="历史回测归档子页" style="border-bottom:none;">
+              <button class="tab-btn active" type="button" data-archive-tab="portfolio">多币种组合回测</button>
+              <button class="tab-btn" type="button" data-archive-tab="sensitivity">参数敏感性检验</button>
+              <button class="tab-btn" type="button" data-archive-tab="compare">策略 A vs B 对比</button>
+              <button class="tab-btn" type="button" data-archive-tab="pods_bt">多仓组合回测</button>
+            </div>
+          </div>
+
+          <div class="sub-pane active" id="research-pane-portfolio">
         <div class="toolbar">
           <div class="field toolbar-wide">
             <label>历史样本周期</label>
@@ -727,9 +958,24 @@
           </div>
         </div>
       </section>
-      <!-- View 5: Multi-Pod Isolated Portfolio -->
-      <section class="view" id="view-pods">
-        <div class="panel" style="margin-bottom: 16px;">
+
+      <!-- View 4: Strategy Center (Merged Pods Run + 5-State Lifecycle Library + Editor/Backtest) -->
+      <section class="view" id="view-strategy_hub">
+        <div class="panel workshop-topbar">
+          <div class="tab-bar" role="tablist" aria-label="策略中心视图" style="border-bottom:none;">
+            <button class="tab-btn active" type="button" data-strat-tab="run">运行与仓位</button>
+            <button class="tab-btn" type="button" data-strat-tab="library">策略库与生命周期</button>
+            <button class="tab-btn" type="button" data-strat-tab="editor">编辑与回测</button>
+          </div>
+          <div class="workshop-topbar-actions">
+            <button class="btn btn-sm" id="btnRefreshCustomStrats" type="button">刷新</button>
+            <button class="btn btn-primary btn-sm" id="btnWorkshopNew" type="button">+ 新建策略</button>
+          </div>
+        </div>
+
+        <div class="sub-pane active" id="strat-pane-run">
+          <div id="view-pods">
+            <div class="panel" style="margin-bottom: 16px;">
           <div class="panel-header">
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
               <span class="panel-title">币种策略管理（单向持仓 · 每币种一张主卡片）</span>
@@ -823,26 +1069,41 @@
             <div id="podsWarnBody" style="padding:10px 14px; font-size:12.5px; line-height:1.6; color:var(--warn);"></div>
           </details>
         </div>
-      </section>
-
-      <!-- View 5B: Strategy Workshop -->
-      <section class="view" id="view-strategies">
-        <div class="panel workshop-topbar">
-          <div class="tab-bar" role="tablist" aria-label="策略工坊视图" style="border-bottom:none;">
-            <button class="tab-btn active" type="button" data-workshop-tab="library">我的策略库 <span class="workshop-count-pill tabular" id="customStratCount">0</span></button>
-            <button class="tab-btn" type="button" data-workshop-tab="editor">策略编辑器</button>
-          </div>
-          <div class="workshop-topbar-actions">
-            <button class="btn btn-sm" id="btnRefreshCustomStrats" type="button">刷新</button>
-            <button class="btn btn-primary btn-sm" id="btnWorkshopNew" type="button">+ 新建策略</button>
-          </div>
+        </div>
         </div>
 
-        <div class="sub-pane active" id="workshop-pane-library">
-          <div id="customStratList" class="strat-library-grid"></div>
-        </div>
+        <div class="sub-pane" id="strat-pane-workshop">
+          <div id="view-strategies">
+            <div class="sub-pane active" id="workshop-pane-library">
+              <div class="panel" style="margin-bottom:14px;">
+                <div class="panel-header">
+                  <div>
+                    <span class="panel-title">全策略生命周期台账（5 状态）</span>
+                    <span class="muted" style="font-size:12px; margin-left:6px;">点击任意策略打开详情抽屉</span>
+                  </div>
+                  <div class="filter-pills" id="lifecycleFilterBar">
+                    <button class="filter-pill active" type="button" data-lc-filter="">全部</button>
+                    <button class="filter-pill" type="button" data-lc-filter="sim">模拟验证中</button>
+                    <button class="filter-pill" type="button" data-lc-filter="candidate">实盘候选</button>
+                    <button class="filter-pill" type="button" data-lc-filter="draft">草稿/回测</button>
+                    <button class="filter-pill" type="button" data-lc-filter="paused">已暂停</button>
+                    <button class="filter-pill" type="button" data-lc-filter="retired">已淘汰</button>
+                  </div>
+                </div>
+                <div class="lifecycle-grid" id="strategyLifecycleGrid">
+                  <div class="muted" style="padding:12px 4px;">正在加载策略生命周期...</div>
+                </div>
+              </div>
 
-        <div class="sub-pane" id="workshop-pane-editor">
+              <div class="panel">
+                <div class="panel-header">
+                  <span class="panel-title">我的自定义策略 <span class="workshop-count-pill tabular" id="customStratCount">0</span></span>
+                </div>
+                <div id="customStratList" class="strat-library-grid"></div>
+              </div>
+            </div>
+
+            <div class="sub-pane" id="workshop-pane-editor">
           <div class="panel sb-editor-toolbar">
             <div style="display:flex; align-items:center; gap:10px; min-width:0; flex-wrap:wrap;">
               <button class="btn btn-sm" id="btnSbBackToLib" type="button">← 返回策略库</button>
@@ -1130,14 +1391,16 @@
             </div>
           </div>
         </div>
+        </div>
       </section>
 
       <!-- View 6: System & API Credentials Settings -->
       <section class="view" id="view-settings">
         <div class="settings-stack">
+          <div class="settings-personal">
           <div class="panel settings-panel">
             <div class="panel-header">
-              <span class="panel-title">个人 OKX 模拟盘密钥与代理设置（仅对当前账号生效）</span>
+              <span class="panel-title">个人 OKX 模拟盘设置</span>
               <span class="muted tabular" id="credMaskLabel"></span>
             </div>
             <div class="form-grid">
@@ -1158,8 +1421,8 @@
                 <input type="text" id="inProxy" placeholder="如 http://127.0.0.1:10808" />
               </div>
               <div class="field full">
-                <label for="inAllowedCoins">Key 允许交易币种白名单（可选，留空=显示账户全部可用永续）</label>
-                <input type="text" id="inAllowedCoins" placeholder="例如：BTC, ETH, SOL（对应 OKX API Key 勾选的交易币种，自动忽略结算币 USDT）" />
+                <label for="inAllowedCoins">交易币种白名单（留空显示全部可用永续）</label>
+                <input type="text" id="inAllowedCoins" placeholder="例如 BTC, ETH, SOL" />
               </div>
             </div>
             <div class="btn-row" style="margin-top: 12px;">
@@ -1170,7 +1433,7 @@
 
           <div class="panel settings-panel">
             <div class="panel-header">
-              <span class="panel-title">账号安全 · 修改登录密码</span>
+              <span class="panel-title">账号安全</span>
               <span class="muted" id="accountSecurityMeta">-</span>
             </div>
             <form id="changePassForm">
@@ -1195,6 +1458,64 @@
             <div class="status-banner" id="cpBanner"></div>
           </div>
 
+          </div>
+          <div class="settings-admin">
+          <div class="panel settings-panel-wide" id="reviewSettings" style="display:none">
+            <div class="panel-header">
+              <span class="panel-title">AI 模型管理</span>
+              <span class="badge" id="reviewCurrent">读取中</span>
+            </div>
+            <form id="reviewProviderForm" autocomplete="off">
+              <fieldset id="reviewFields" disabled style="margin:0;padding:0;border:none;min-width:0">
+                <div class="form-grid">
+                  <div class="field">
+                    <label for="reviewProvider">模型服务</label>
+                    <select id="reviewProvider">
+                      <option value="openai">OpenAI</option>
+                      <option value="gemini">Google Gemini</option>
+                      <option value="deepseek">DeepSeek</option>
+                      <option value="qwen">通义千问 · 百炼</option>
+                      <option value="compatible">其他 OpenAI 兼容服务</option>
+                    </select>
+                  </div>
+                  <div class="field model-field">
+                    <label for="modelChoice">模型</label>
+                    <div class="model-line">
+                      <button type="button" id="modelChoice" aria-expanded="false" aria-controls="reviewPicker">选择模型</button>
+                      <button class="btn btn-sm" type="button" id="reviewRefreshModels">刷新列表</button>
+                    </div>
+                    <div id="reviewPicker" hidden>
+                      <div id="modelSource" class="muted"></div>
+                      <div id="reviewModelList"></div>
+                      <button type="button" id="manualModel">手动输入模型 ID</button>
+                    </div>
+                    <input type="text" id="reviewModel" hidden maxlength="120" aria-label="模型 ID" placeholder="输入模型 ID" />
+                  </div>
+                  <div class="field full"><label for="reviewKey">API Key</label>
+                    <input id="reviewKey" type="password" autocomplete="new-password" spellcheck="false" maxlength="512" />
+                  </div>
+                </div>
+                <div id="reviewQwen" hidden>
+                  <div class="form-grid" style="margin-top:12px">
+                    <div class="field"><label for="reviewWorkspace">百炼工作空间 ID</label><input id="reviewWorkspace" maxlength="63" /></div>
+                    <div class="field"><label for="reviewRegion">地域</label>
+                      <select id="reviewRegion"><option value="ap-southeast-1">新加坡</option><option value="cn-beijing">北京</option></select></div>
+                  </div>
+                </div>
+                <p class="muted" id="reviewHint"></p>
+                <div class="btn-row" style="flex-wrap:wrap">
+                  <label><input type="checkbox" id="reviewEnable" /> 启用 D5 模拟审核</label>
+                  <button class="btn" id="reviewTest" type="button">测试连接</button>
+                  <button class="btn btn-primary" type="submit">保存并应用</button>
+                  <button class="btn btn-sm" id="reviewRemove" type="button">删除密钥</button>
+                </div>
+              </fieldset>
+            </form>
+            <p class="muted">连接测试可能计费。保存后约两分钟生效，仅用于模拟审核。</p>
+            <div id="reviewConfigStatus" role="status"></div>
+            <button class="btn btn-sm" type="button" id="reviewReload" hidden>重新读取</button>
+          </div>
+
           <div class="panel settings-panel-wide" id="adminUsersPanel" style="display:none;">
             <div class="panel-header">
               <span class="panel-title">多用户管理（管理员）</span>
@@ -1203,23 +1524,6 @@
                 <button class="btn btn-sm" id="btnRefreshUsers" type="button">刷新列表</button>
               </div>
             </div>
-            <details id="reviewSettings" style="margin-bottom:12px; border:1px solid var(--border); border-radius:8px; padding:8px 12px;">
-              <summary style="cursor:pointer">D5 模拟审核 · 全局模型服务</summary>
-              <form id="reviewProviderForm" style="display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-top:12px">
-                <label for="reviewProvider">模型服务</label>
-                <select id="reviewProvider" disabled>
-                  <option value="off">关闭 AI 审核</option>
-                  <option value="openai">OpenAI</option>
-                  <option value="gemini">Google Gemini</option>
-                  <option value="deepseek">DeepSeek</option>
-                  <option value="qwen">通义千问 · 百炼</option>
-                  <option value="compatible">其他 OpenAI 兼容服务</option>
-                </select>
-                <button class="btn btn-sm" type="submit" disabled>保存选择</button>
-              </form>
-              <p class="muted">密钥与模型由服务器配置。只影响新开仓审核，可能产生 API 费用。</p>
-              <div class="muted" id="reviewConfigStatus" role="status"></div>
-            </details>
             <details id="adminCreateUserDrawer" style="margin-bottom:12px; border:1px solid var(--border); border-radius:8px; padding:8px 12px; background:var(--bg-elevated);">
               <summary style="cursor:pointer; font-weight:600; font-size:13px;">+ 管理员新增用户</summary>
               <form id="adminCreateUserForm" style="margin-top:10px;">
@@ -1269,6 +1573,7 @@
           </div>
         </div>
 
+        </div>
         <details class="panel settings-diag-panel" id="settingsDiagPanel" style="margin-top:16px;">
           <summary class="settings-diag-summary">
             <span class="panel-title">引擎诊断与原始日志（排错用）</span>
@@ -1299,19 +1604,35 @@
       <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
       <span>总台</span>
     </button>
-    <button class="mobile-tab-btn" type="button" data-view="pods">
+    <button class="mobile-tab-btn" type="button" data-view="strategy_hub">
       <svg viewBox="0 0 24 24"><path d="M12 2L3 7l9 5 9-5-9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg>
-      <span>币种</span>
+      <span>策略</span>
     </button>
-    <button class="mobile-tab-btn" type="button" data-view="strategies">
-      <svg viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="7.5 4.21 12 6.81 16.5 4.21"/><polyline points="7.5 19.79 7.5 14.6 3 12"/><polyline points="21 12 16.5 14.6 16.5 19.79"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
-      <span>工坊</span>
+    <button class="mobile-tab-btn" type="button" data-view="research">
+      <svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m7 15 4-4 4 3 5-6"/></svg>
+      <span>研究</span>
     </button>
-    <button class="mobile-tab-btn" type="button" id="btnMobileMore" data-drawer-trigger="1">
-      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
-      <span>更多</span>
+    <button class="mobile-tab-btn" type="button" data-view="ai">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12"/></svg>
+      <span>AI</span>
+    </button>
+    <button class="mobile-tab-btn" type="button" data-view="settings">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+      <span>设置</span>
     </button>
   </nav>
+
+  <div class="drawer-backdrop" id="stratDetailBackdrop"></div>
+  <aside class="drawer-panel" id="stratDetailDrawer" aria-label="策略详情与生命周期">
+    <div class="drawer-header">
+      <div>
+        <div style="font-size:15px; font-weight:700;" id="stratDetailTitle">策略详情</div>
+        <div class="muted tabular" style="font-size:11.5px; margin-top:2px;" id="stratDetailSub">-</div>
+      </div>
+      <button class="btn btn-sm" id="btnCloseStratDetail" type="button">关闭</button>
+    </div>
+    <div class="drawer-body" id="stratDetailBody"></div>
+  </aside>
 
   <div class="drawer-backdrop" id="podFillsBackdrop"></div>
   <aside class="drawer-panel" id="podFillsDrawer" aria-label="币种成交详情">
@@ -1361,13 +1682,17 @@
   <script src="/static/js/vendor/anime.min.js?v=1"></script>
   <script src="/static/js/vendor/ola.min.js?v=1"></script>
   <script src="/static/js/motion.js?v=1"></script>
-  <script src="/static/js/core.js?v=28"></script>
-  <script src="/static/js/settings.js?v=8"></script>
-  <script src="/static/js/desk.js?v=29"></script>
+  <script src="/static/js/core.js?v=36"></script>
+  <script src="/static/js/market-review.js?v=2"></script>
+  <script src="/static/js/active-paper.js?v=8"></script>
+  <script src="/static/js/settings.js?v=9"></script>
+  <script src="/static/js/review-settings.js?v=5"></script>
+  <script src="/static/js/desk.js?v=30"></script>
   <script src="/static/js/d5-review.js?v=3"></script>
   <script src="/static/js/backtest.js?v=5"></script>
   <script src="/static/js/pods.js?v=22"></script>
   <script src="/static/js/workshop.js?v=18"></script>
-  <script src="/static/js/app.js?v=10"></script>
+  <script src="/static/js/platform.js?v=1"></script>
+  <script src="/static/js/app.js?v=11"></script>
 </body>
 </html>

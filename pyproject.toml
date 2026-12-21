@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Minimal NautilusTrader crypto backtest lab"
 requires-python = ">=3.12"
 dependencies = [
+    "cryptography>=45",
     "nautilus_trader",
     "pandas",
     "requests",

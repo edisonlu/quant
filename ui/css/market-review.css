@@ -1,0 +1,16 @@
+#marketReview[hidden]{display:none!important}
+#marketReview {font-size:13px;line-height:1.65;overflow-wrap:anywhere}
+#marketReview .panel-header,#marketForm {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#marketSymbol {width:auto;flex:1;min-width:0}
+#marketRun {white-space:nowrap}
+#marketStatus:not(:empty) {margin-top:12px;color:var(--accent)}
+#marketResult {font-variant-numeric:tabular-nums}
+#marketResult .frames {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}
+#marketResult section {padding:12px;background:var(--bg-elevated);border:1px solid var(--border);border-radius:8px}
+#marketResult strong {font-size:15px}
+#marketResult p {margin:10px 0}
+#marketResult b {color:var(--ink-primary);margin-right:10px}
+#marketResult .negative {color:var(--loss)}
+#marketResult .positive {color:var(--profit)}
+@media(max-width:1050px){#marketResult .frames {grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:620px){#marketForm {width:100%} #marketForm>*{min-height:42px} #marketResult section{padding:8px} #marketResult strong{font-size:13px}}

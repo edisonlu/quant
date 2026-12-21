@@ -169,10 +169,9 @@ applyTheme(state.themePref, false);
 
 const VIEW_TITLES = {
   desk: "交易总台",
-  ai: "AI 行情分析中心",
-  pods: "币种管理",
-  strategies: "策略工坊",
-  research: "历史研究归档",
+  strategy_hub: "策略中心",
+  research: "研究与体检",
+  ai: "AI 中心",
   settings: "系统设置",
 };
 
@@ -263,12 +262,29 @@ function showToast(message, type = "info", duration = 2600) {
 
 function updateCurrentUserUI(user) {
   state.currentUser = user || null;
+  if ($("activePaper")) {
+    $("activePaper").hidden = user?.role !== "admin" || !user?.is_legacy_owner;
+    for (const id of ["activeCards","activeLog","activeStatus","reviewStats","reviewRows","priorRows"]) $(id)?.replaceChildren();
+    if ($("reviewScope")) $("reviewScope").onclick=null;
+    if ($("priorReview")) $("priorReview").hidden=true;
+    $("activeSwitch").disabled = true;
+  }
+  if ($("marketReview")) {
+    $("marketReview").hidden = user?.role !== "admin";
+    $("marketReview").dataset.owner = user?.id || "";
+    $("marketResult").replaceChildren();
+    $("marketStatus").textContent = "";
+  }
   const box = $("sidebarUserBox");
   const lbl = $("sidebarUserLabel");
   const av = $("sidebarUserAvatar");
   const badge = $("sidebarRoleBadge");
   const secMeta = $("accountSecurityMeta");
   const admPanel = $("adminUsersPanel");
+  if ($("reviewSettings")) {
+    $("reviewSettings").style.display = user?.role === "admin" ? "block" : "none";
+    if (user?.role !== "admin") $("reviewKey").value = "";
+  }
   if (user) {
     if (box) box.style.display = "flex";
     const disp = user.display_name && user.display_name !== user.username
@@ -426,10 +442,34 @@ function unlockPageScroll() {
   }
 }
 
-const _MORE_DRAWER_VIEWS = new Set(["ai", "research", "settings"]);
-const _VALID_VIEWS = new Set(["desk", "ai", "pods", "strategies", "research", "settings"]);
-const _VALID_RESEARCH_TABS = new Set(["portfolio", "sensitivity", "compare", "pods_bt"]);
-const _VALID_DESK_TABS = new Set(["fills", "curve", "events", "tickers"]);
+const _MORE_DRAWER_VIEWS = new Set([]);
+const _VALID_VIEWS = new Set(["desk", "strategy_hub", "research", "ai", "settings"]);
+const _VALID_RESEARCH_TABS = new Set(["diagnostics", "experiments", "archive"]);
+const _VALID_ARCHIVE_TABS = new Set(["portfolio", "sensitivity", "compare", "pods_bt"]);
+const _VALID_STRAT_TABS = new Set(["run", "library", "editor"]);
+const _VALID_AI_TABS = new Set(["audit", "trader", "researcher"]);
+const _VALID_DESK_TABS = new Set(["fills", "curve", "flow", "events", "tickers"]);
+
+function syncDeskCurveSlot() {
+  const widget = $("deskCurveWidget");
+  const deskSlot = $("deskDesktopCurveSlot");
+  const mobSlot = $("deskMobileCurveSlot");
+  if (!widget || !deskSlot || !mobSlot) return;
+  const target = isMobileViewport() ? mobSlot : deskSlot;
+  if (widget.parentElement !== target) {
+    target.appendChild(widget);
+  }
+  if (!isMobileViewport() && state.deskTab === "curve") {
+    switchDeskTab("fills");
+    return;
+  }
+  if (typeof renderDeskCurvePane === "function" && state.lastOverview) {
+    setTimeout(() => {
+      renderDeskCurvePane(state.lastOverview);
+      if (state.charts && state.charts.deskHero) state.charts.deskHero.resize();
+    }, 30);
+  }
+}
 
 function openDrawer() {
   if (!document.body.classList.contains("drawer-open")) {
@@ -458,18 +498,26 @@ function parseRouteFromHash() {
   const seg = parts[0] || "desk";
   const sub = parts[1] || "";
   if (seg === "desk" || seg === "demo") return { view: "desk", researchTab: null };
-  if (seg === "portfolio" || seg === "sensitivity" || seg === "compare") {
-    return { view: "research", researchTab: seg };
+  if (seg === "pods") return { view: "strategy_hub", stratTab: "run" };
+  if (seg === "strategies") return { view: "strategy_hub", stratTab: "library" };
+  if (seg === "strategy_hub") return { view: "strategy_hub", stratTab: _VALID_STRAT_TABS.has(sub) ? sub : "run" };
+  if (seg === "portfolio" || seg === "sensitivity" || seg === "compare" || seg === "pods_bt") {
+    return { view: "research", researchTab: "archive", archiveTab: seg };
   }
   if (seg === "research") {
-    return { view: "research", researchTab: _VALID_RESEARCH_TABS.has(sub) ? sub : "portfolio" };
+    if (_VALID_ARCHIVE_TABS.has(sub)) return { view: "research", researchTab: "archive", archiveTab: sub };
+    return { view: "research", researchTab: _VALID_RESEARCH_TABS.has(sub) ? sub : "diagnostics" };
   }
+  if (seg === "ai") return { view: "ai", aiTab: _VALID_AI_TABS.has(sub) ? sub : "audit" };
   if (_VALID_VIEWS.has(seg)) return { view: seg, researchTab: null };
   return { view: "desk", researchTab: null };
 }
 
-function syncRouteUrl(view, researchTab) {
-  const routePath = view === "research" ? `/research/${researchTab || state.researchTab || "portfolio"}` : `/${view}`;
+function syncRouteUrl(view, subTab) {
+  let routePath = `/${view}`;
+  if (view === "research") routePath = `/research/${subTab || state.researchTab || "diagnostics"}`;
+  if (view === "strategy_hub") routePath = `/strategy_hub/${subTab || state.stratTab || "run"}`;
+  if (view === "ai") routePath = `/ai/${subTab || state.aiTab || "audit"}`;
   try { sessionStorage.setItem("quant_lab_last_view", routePath); } catch (_) {}
   const targetHash = `#${routePath}`;
   if (window.location.hash !== targetHash) {
@@ -490,6 +538,7 @@ function switchDeskTab(tab) {
   });
   if (window.QLMotion) QLMotion.enterTabPane($(`desk-pane-${clean}`));
   if (clean === "curve") {
+    syncDeskCurveSlot();
     setTimeout(() => {
       if (typeof renderDeskCurvePane === "function" && state.lastOverview) {
         renderDeskCurvePane(state.lastOverview);
@@ -499,8 +548,60 @@ function switchDeskTab(tab) {
   }
 }
 
+function switchStrategyTab(tab, opts = {}) {
+  const clean = _VALID_STRAT_TABS.has(tab) ? tab : "run";
+  state.stratTab = clean;
+  document.querySelectorAll("[data-strat-tab]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.stratTab === clean);
+  });
+  const runPane = $("strat-pane-run");
+  const wsPane = $("strat-pane-workshop");
+  if (runPane) runPane.classList.toggle("active", clean === "run");
+  if (wsPane) wsPane.classList.toggle("active", clean === "library" || clean === "editor");
+  if (clean === "run" && state.podsData && typeof renderPodsView === "function") {
+    renderPodsView();
+  }
+  if (clean === "library" || clean === "editor") {
+    if (typeof switchWorkshopTab === "function") switchWorkshopTab(clean);
+    if (clean === "library" && state.workbenchStarted) {
+      if (typeof loadCustomStrategies === "function") loadCustomStrategies().catch(() => {});
+      if (typeof refreshStrategyLifecycle === "function") refreshStrategyLifecycle().catch(() => {});
+    }
+    if (clean === "editor" && typeof renderPreviewBacktestChart === "function") {
+      setTimeout(() => renderPreviewBacktestChart(), 50);
+    }
+  }
+  if (state.activeView === "strategy_hub" && !opts.fromHash) {
+    syncRouteUrl("strategy_hub", clean);
+  }
+}
+
+function switchArchiveTab(tab) {
+  const clean = _VALID_ARCHIVE_TABS.has(tab) ? tab : "portfolio";
+  state.archiveTab = clean;
+  document.querySelectorAll("[data-archive-tab]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.archiveTab === clean);
+  });
+  _VALID_ARCHIVE_TABS.forEach((t) => {
+    const pane = $(`research-pane-${t}`);
+    if (pane) pane.classList.toggle("active", t === clean);
+  });
+  if (window.QLMotion) QLMotion.enterTabPane($(`research-pane-${clean}`));
+  if (clean === "pods_bt" && typeof renderPodsBacktestChartAndTable === "function") {
+    setTimeout(() => renderPodsBacktestChartAndTable(), 30);
+  }
+  setTimeout(() => {
+    Object.values(state.charts).forEach((ch) => ch && ch.resize());
+  }, 40);
+}
+
 function switchResearchTab(tab, opts = {}) {
-  const clean = _VALID_RESEARCH_TABS.has(tab) ? tab : "portfolio";
+  let clean = tab;
+  if (_VALID_ARCHIVE_TABS.has(clean)) {
+    opts.archiveTab = clean;
+    clean = "archive";
+  }
+  clean = _VALID_RESEARCH_TABS.has(clean) ? clean : "diagnostics";
   state.researchTab = clean;
   document.querySelectorAll("[data-research-tab]").forEach((b) => {
     b.classList.toggle("active", b.dataset.researchTab === clean);
@@ -510,42 +611,83 @@ function switchResearchTab(tab, opts = {}) {
     if (pane) pane.classList.toggle("active", t === clean);
   });
   if (window.QLMotion) QLMotion.enterTabPane($(`research-pane-${clean}`));
+  if (clean === "diagnostics" || clean === "experiments") {
+    if (state.workbenchStarted && typeof refreshPlatformDiagnostics === "function") {
+      refreshPlatformDiagnostics().catch(() => {});
+    }
+    if (clean === "experiments" && $("refreshD5")) {
+      $("refreshD5").click();
+    }
+  }
+  if (clean === "archive") {
+    switchArchiveTab(opts.archiveTab || state.archiveTab || "portfolio");
+  }
   if (state.activeView === "research" && !opts.fromHash) {
     syncRouteUrl("research", clean);
   }
-  if (clean === "pods_bt" && typeof renderPodsBacktestChartAndTable === "function") {
-    setTimeout(() => renderPodsBacktestChartAndTable(), 30);
+}
+
+function switchAiTab(tab, opts = {}) {
+  const clean = _VALID_AI_TABS.has(tab) ? tab : "audit";
+  state.aiTab = clean;
+  document.querySelectorAll("[data-ai-tab]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.aiTab === clean);
+  });
+  _VALID_AI_TABS.forEach((t) => {
+    const pane = $(`ai-pane-${t}`);
+    if (pane) pane.classList.toggle("active", t === clean);
+  });
+  if (window.QLMotion) QLMotion.enterTabPane($(`ai-pane-${clean}`));
+  const isOwner = Boolean(state.currentUser && state.currentUser.role === "admin" && state.currentUser.is_legacy_owner);
+  if ($("activePaperHint")) $("activePaperHint").style.display = isOwner ? "none" : "block";
+  if (clean === "audit" && state.workbenchStarted && typeof refreshAiAudit === "function") {
+    refreshAiAudit().catch(() => {});
   }
-  setTimeout(() => {
-    Object.values(state.charts).forEach((ch) => ch && ch.resize());
-  }, 40);
+  if ((clean === "audit" || clean === "trader") && $("activeRefresh") && isOwner) {
+    $("activeRefresh").click();
+  }
+  if (state.activeView === "ai" && !opts.fromHash) {
+    syncRouteUrl("ai", clean);
+  }
 }
 
 function switchView(view, opts = {}) {
   if (!view) return;
   let targetView = view;
   let resTab = opts.researchTab || null;
-  if (_VALID_RESEARCH_TABS.has(view)) {
+  let stratTab = opts.stratTab || null;
+  let aiTab = opts.aiTab || null;
+  if (_VALID_ARCHIVE_TABS.has(view)) {
+    targetView = "research";
+    resTab = "archive";
+    opts.archiveTab = view;
+  } else if (_VALID_RESEARCH_TABS.has(view)) {
     targetView = "research";
     resTab = view;
+  } else if (view === "pods") {
+    targetView = "strategy_hub";
+    stratTab = "run";
+  } else if (view === "strategies") {
+    targetView = "strategy_hub";
+    stratTab = "library";
   }
   if (targetView === "demo") targetView = "desk";
   if (!_VALID_VIEWS.has(targetView)) targetView = "desk";
 
   state.activeView = targetView;
-  if (targetView === "desk") refreshPositionCheck();
+  if (targetView === "desk") {
+    refreshPositionCheck();
+    syncDeskCurveSlot();
+  }
   document.documentElement.classList.add("app-hydrated");
   document.documentElement.dataset.bootView = targetView;
 
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === targetView));
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${targetView}`));
   if (window.QLMotion) QLMotion.enterView($(`view-${targetView}`));
-  if (targetView === "ai") $("refreshD5").click();
   document.querySelectorAll(".mobile-tab-btn").forEach((b) => {
     if (b.dataset.view) {
       b.classList.toggle("active", b.dataset.view === targetView);
-    } else if (b.dataset.drawerTrigger) {
-      b.classList.toggle("active", _MORE_DRAWER_VIEWS.has(targetView));
     }
   });
   if ($("topbarTitle")) $("topbarTitle").textContent = VIEW_TITLES[targetView] || targetView;
@@ -553,26 +695,22 @@ function switchView(view, opts = {}) {
   if (window.innerWidth <= 1024) {
     window.scrollTo({ top: 0, behavior: "auto" });
   }
+  if (targetView === "strategy_hub") {
+    switchStrategyTab(stratTab || state.stratTab || "run", { fromHash: true });
+  }
   if (targetView === "research") {
-    switchResearchTab(resTab || state.researchTab || "portfolio", { fromHash: true });
+    switchResearchTab(resTab || state.researchTab || "diagnostics", { archiveTab: opts.archiveTab, fromHash: true });
+  }
+  if (targetView === "ai") {
+    switchAiTab(aiTab || state.aiTab || "audit", { fromHash: true });
   }
   if (!opts.fromHash) {
-    syncRouteUrl(targetView, resTab || state.researchTab);
+    const sub = targetView === "research" ? state.researchTab : (targetView === "strategy_hub" ? state.stratTab : (targetView === "ai" ? state.aiTab : null));
+    syncRouteUrl(targetView, sub);
   }
-  if (targetView === "pods") {
-    if (state.podsData) renderPodsView();
-  }
-  if (targetView === "strategies") {
-    if (typeof switchWorkshopTab === "function") switchWorkshopTab(state.workshopTab || "library");
-    if (state.workbenchStarted) {
-      loadCustomStrategies().catch(() => {});
-      if (state.workshopTab === "editor") {
-        setTimeout(() => renderPreviewBacktestChart(), 50);
-      }
-    }
-  }
-  if (targetView === "settings" && state.workbenchStarted && state.currentUser && state.currentUser.role === "admin") {
+  if (targetView === "settings" && state.currentUser?.role === "admin") {
     loadAdminUsers().catch(() => {});
+    loadReviewProvider();
   }
   setTimeout(() => {
     Object.values(state.charts).forEach((ch) => ch && ch.resize());
@@ -588,12 +726,21 @@ document.querySelectorAll(".mobile-tab-btn[data-view]").forEach((btn) => {
 document.querySelectorAll("[data-desk-tab]").forEach((btn) => {
   btn.addEventListener("click", () => switchDeskTab(btn.dataset.deskTab));
 });
+document.querySelectorAll("[data-strat-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => switchStrategyTab(btn.dataset.stratTab));
+});
 document.querySelectorAll("[data-research-tab]").forEach((btn) => {
   btn.addEventListener("click", () => switchResearchTab(btn.dataset.researchTab));
 });
+document.querySelectorAll("[data-archive-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => switchArchiveTab(btn.dataset.archiveTab));
+});
+document.querySelectorAll("[data-ai-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => switchAiTab(btn.dataset.aiTab));
+});
 window.addEventListener("hashchange", () => {
   const r = parseRouteFromHash();
-  switchView(r.view, { researchTab: r.researchTab, fromHash: true });
+  switchView(r.view, { researchTab: r.researchTab, archiveTab: r.archiveTab, stratTab: r.stratTab, aiTab: r.aiTab, fromHash: true });
 });
 if ($("btnSidebarCollapse")) {
   $("btnSidebarCollapse").addEventListener("click", () => {

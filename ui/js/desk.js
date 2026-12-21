@@ -260,6 +260,20 @@ function renderDeskHeroSection(ov) {
   const posEl = $("deskKpiPos");
   if (posEl) posEl.textContent = posText;
 
+  const todayEl = $("deskKpiTodayPnl");
+  if (todayEl) {
+    const todayVal = Number(sum.today_pnl_usdt || 0);
+    todayEl.className = `kpi-val tabular ${clsSigned(todayVal)}`;
+    todayEl.textContent = `${fmtNum(todayVal, 2, true)} U`;
+  }
+
+  const ddEl = $("deskKpiMaxDd");
+  if (ddEl) {
+    const ddVal = Number(sum.max_drawdown_pct || 0);
+    ddEl.className = `kpi-val tabular ${ddVal < -0.01 ? "neg" : ""}`;
+    ddEl.textContent = `${fmtNum(ddVal, 2)}%`;
+  }
+
   const okxEq = sum.okx_usdt_equity !== null && sum.okx_usdt_equity !== undefined
     ? sum.okx_usdt_equity
     : sum.okx_usdt_free;
@@ -287,6 +301,35 @@ function renderDeskHeroSection(ov) {
       okxSubEl.title = "";
     }
   }
+}
+
+function renderMarketRegimes(regimes) {
+  const box = $("deskRegimeList");
+  if (!box) return;
+  const list = Array.isArray(regimes) ? regimes : [];
+  if (!list.length) {
+    box.innerHTML = `<div class="muted" style="font-size:12px;">暂无市场环境数据</div>`;
+    return;
+  }
+  box.innerHTML = list.map((r) => {
+    const tone = r.tone === "up" ? "pos" : (r.tone === "down" ? "neg" : (r.tone === "warn" ? "warn-txt" : "muted"));
+    const badgeCls = `regime-badge tone-${escHtml(r.tone || "neutral")}`;
+    const meta = [];
+    if (r.er !== null && r.er !== undefined) meta.push(`ER ${Number(r.er).toFixed(2)}`);
+    if (r.atr_pct !== null && r.atr_pct !== undefined) meta.push(`ATR ${Number(r.atr_pct).toFixed(1)}%`);
+    return `
+      <div class="regime-row">
+        <div class="regime-row-top">
+          <span class="regime-coin">${escHtml(r.coin)}</span>
+          <span class="${badgeCls}">${escHtml(r.label || "未知")}</span>
+        </div>
+        <div class="regime-row-meta tabular ${tone}">
+          <span>${escHtml(meta.join(" · ") || "行情近似")}</span>
+          <span class="muted regime-fit">${escHtml(r.fit_hint || "")}</span>
+        </div>
+      </div>
+    `;
+  }).join("");
 }
 
 function renderDeskCurvePane(ov) {
@@ -354,6 +397,7 @@ async function refreshDeskOverview() {
   renderDeskScopeSelect(pods, ov);
   renderDeskHeroSection(ov);
   renderDeskCurvePane(ov);
+  renderMarketRegimes(ov.market_regimes || []);
 
   const warns = ov.warnings || [];
   state.deskWarnings = warns;
@@ -430,12 +474,17 @@ async function refreshDeskOverview() {
       const evActTxt = ev ? (ev.action_cn || ev.action || "收线观望") : "";
       const evDetailTxt = ev ? (ev.detail || ev.summary || (ev.er !== undefined ? `ER=${ev.er.toFixed(2)}` : "")) : "";
       const evIsActive = ev && ev.action && !String(ev.action).startsWith("HOLD") && !String(ev.action).startsWith("WARMUP") && !String(ev.action).startsWith("COOLDOWN");
+      const tp = p.trigger_plan || null;
+      const tpPill = tp && tp.nearest_label
+        ? `<div class="trigger-pill tabular">${escHtml(tp.setup_kind || "观望")} · ${escHtml(tp.nearest_label)}</div>`
+        : "";
       const evalHtml = ev
         ? `<div class="desk-eval-cell">
              <span class="ev-action-pill ${evIsActive ? "SIGNAL" : "INFO"}">${escHtml(evActTxt)}</span>
+             ${tpPill}
              ${evDetailTxt ? `<span class="tabular muted" style="font-size:11.5px; line-height:1.4;">${_formatEventDetailHtml(evDetailTxt)}</span>` : ""}
            </div>`
-        : `<span class="muted" style="font-size:11.5px;">等待 ${p.timeframe} 收线</span>`;
+        : `${tpPill || `<span class="muted" style="font-size:11.5px;">等待 ${p.timeframe} 收线</span>`}`;
       const fillCnt = (p.fill_count !== null && p.fill_count !== undefined) ? p.fill_count : p.trades;
       const wrPart = p.win_rate_pct !== null && p.win_rate_pct !== undefined ? ` · 胜率 ${fmtNum(p.win_rate_pct, 0)}%` : "";
       const wrStr = `<button class="pod-drill-btn" data-pod-drill="${p.pod_id}" title="点击查看该仓逐笔成交明细与权益曲线"><span>${fillCnt} 笔${wrPart}</span><span style="color:var(--accent);font-size:11px;">明细 ›</span></button>`;

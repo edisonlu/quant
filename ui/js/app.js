@@ -50,8 +50,9 @@ async function startWorkbench() {
   renderSensitivityView();
   renderCompareView();
   const initialRoute = parseRouteFromHash();
+  if (typeof syncDeskCurveSlot === "function") syncDeskCurveSlot();
   switchDeskTab(state.deskTab);
-  switchView(initialRoute.view, { researchTab: initialRoute.researchTab });
+  switchView(initialRoute.view, { researchTab: initialRoute.researchTab, archiveTab: initialRoute.archiveTab, stratTab: initialRoute.stratTab, aiTab: initialRoute.aiTab });
   state.workbenchStarted = true;
   startPollingLoop();
 
@@ -61,6 +62,7 @@ async function startWorkbench() {
     window.addEventListener("resize", () => {
       clearTimeout(_resizeTimer);
       _resizeTimer = setTimeout(() => {
+        if (typeof syncDeskCurveSlot === "function") syncDeskCurveSlot();
         Object.values(state.charts).forEach((ch) => ch && ch.resize());
         const nowMob = isMobileViewport();
         if (nowMob !== state.lastIsMobile) {

@@ -1450,7 +1450,7 @@ details.raw-drawer .terminal {
 
   .mobile-tabbar {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     position: fixed;
     left: 0;
     right: 0;
@@ -4100,4 +4100,280 @@ body {
   .desk-live-dot {
     animation: none !important;
   }
+}
+
+/* ===== Platform V2 Architecture (4+1 Hub, Regime, Lifecycle, Diagnostics, AI Roles) ===== */
+.desk-tab-curve-mobile {
+  display: none;
+}
+.desk-exec-band {
+  display: grid;
+  grid-template-columns: minmax(0, 1.38fr) minmax(268px, 0.82fr);
+  gap: 14px;
+  margin-bottom: 14px;
+  align-items: stretch;
+  min-width: 0;
+}
+.desk-curve-desktop-col,
+.desk-regime-col {
+  margin-bottom: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.desk-curve-desktop-col .hero-curve-chart {
+  height: 172px;
+  min-height: 164px;
+}
+.desk-regime-head {
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+}
+.regime-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  justify-content: center;
+}
+.regime-row {
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.regime-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.regime-coin {
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--ink-primary);
+}
+.regime-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.regime-badge.tone-up { background: rgba(16, 185, 129, 0.16); color: var(--profit); }
+.regime-badge.tone-down { background: rgba(239, 68, 68, 0.16); color: var(--loss); }
+.regime-badge.tone-warn { background: rgba(245, 158, 11, 0.18); color: var(--warn); }
+.regime-badge.tone-neutral { background: var(--accent-soft); color: var(--ink-body); }
+.regime-row-meta {
+  font-size: 11px;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.warn-txt { color: var(--warn); }
+.trigger-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  margin: 2px 0;
+  white-space: nowrap;
+}
+
+/* 5-State Strategy Lifecycle */
+.lifecycle-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 10px;
+}
+.lc-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 11px 12px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, transform 0.14s ease;
+  min-width: 0;
+}
+.lc-card:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+.lc-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lc-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lc-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.lc-badge.lc-draft { background: rgba(148, 163, 184, 0.18); color: var(--ink-body); }
+.lc-badge.lc-sim { background: rgba(59, 130, 246, 0.16); color: var(--accent); }
+.lc-badge.lc-candidate { background: rgba(16, 185, 129, 0.18); color: var(--profit); }
+.lc-badge.lc-paused { background: rgba(245, 158, 11, 0.18); color: var(--warn); }
+.lc-badge.lc-retired { background: rgba(239, 68, 68, 0.16); color: var(--loss); }
+.lc-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  font-size: 11.5px;
+}
+.lc-metrics > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.lc-metrics span { font-size: 10.5px; }
+.lc-note {
+  font-size: 11px;
+  margin-top: 7px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+/* Diagnostics & SOP Docs */
+.diag-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.diag-kpi {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+}
+.diag-kpi b { font-size: 14px; color: var(--ink-primary); }
+.diag-insights {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.diag-insight {
+  padding: 9px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  font-size: 12.5px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.diag-insight.tone-warn { border-left: 3px solid var(--warn); }
+.diag-insight.tone-err { border-left: 3px solid var(--loss); }
+.diag-insight.tone-ok { border-left: 3px solid var(--profit); }
+.md-doc-box {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--ink-body);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+/* AI Center: Bypass Audit Scorecard */
+.ai-compare-wrap {
+  margin-bottom: 12px;
+}
+.ai-audit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ai-audit-row {
+  padding: 9px 12px;
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+.ai-audit-row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+
+@media (max-width: 1080px) {
+  .diag-kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 768px) {
+  .desk-tab-curve-mobile {
+    display: inline-flex;
+  }
+  .desk-curve-desktop-col {
+    display: none;
+  }
+  .desk-exec-band {
+    grid-template-columns: 1fr;
+    gap: 0;
+    margin-bottom: 0;
+  }
+  .desk-regime-head {
+    display: none;
+  }
+  .regime-list {
+    flex-direction: row;
+    overflow-x: auto;
+    gap: 6px;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+    justify-content: flex-start;
+  }
+  .regime-list::-webkit-scrollbar { display: none; }
+  .regime-row {
+    flex: 0 0 auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 9px;
+  }
+  .regime-row-meta { display: none; }
+  .desk-kpi-secondary { display: none; }
+  .diag-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lifecycle-grid { grid-template-columns: 1fr; }
+  .hero-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

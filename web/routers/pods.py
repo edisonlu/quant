@@ -510,7 +510,7 @@ def _terminal_order(user_id: int, inst_id: str, ord_id: str) -> dict:
 
 
 def _close_pod_sync(ws: TenantWorkspace, pod_id: str) -> dict[str, Any]:
-    with st.get_proc_mgr(ws).lifecycle_lock:
+    with st.get_proc_mgr(ws).lifecycle_lock, st.gate(ws.is_legacy_owner):
         try:
             return _close_locked(ws, pod_id)
         except HTTPException as exc:
@@ -525,6 +525,7 @@ def _close_locked(ws: TenantWorkspace, pod_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=f"未找到独立仓: {pod_id}")
 
     mgr = st.get_proc_mgr(ws)
+    st.ensure_free(ws.is_legacy_owner, pod.coins)
     was_running = bool(mgr.pod_status(pod_id).get("running"))
     if was_running:
         mgr.stop_pod(pod_id)

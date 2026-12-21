@@ -267,13 +267,15 @@ def api_save_credentials(
     payload: CredentialsPayload,
     user: UserRecord = Depends(st.current_user),
 ) -> dict[str, Any]:
-    res = st.users_db.save_credentials(
-        user.id,
-        api_key=payload.api_key,
-        api_secret=payload.api_secret,
-        api_passphrase=payload.api_passphrase,
-        proxy_url=payload.proxy_url,
-        allowed_coins=payload.allowed_coins,
-    )
+    with st.gate(user.is_legacy_owner):
+        st.ensure_free(user.is_legacy_owner)
+        res = st.users_db.save_credentials(
+            user.id,
+            api_key=payload.api_key,
+            api_secret=payload.api_secret,
+            api_passphrase=payload.api_passphrase,
+            proxy_url=payload.proxy_url,
+            allowed_coins=payload.allowed_coins,
+        )
     st.invalidate_okx_capabilities_cache(user.id)
     return res

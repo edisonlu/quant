@@ -20,6 +20,7 @@ from web import state as st
 from web.routers import auth
 from web.routers import backtest
 from web.routers import desk
+from web.routers import platform
 from web.routers import pods
 from web.routers import strategies
 
@@ -72,6 +73,7 @@ app.include_router(auth.router)
 app.include_router(strategies.router)
 app.include_router(pods.router)
 app.include_router(desk.router)
+app.include_router(platform.router)
 app.include_router(backtest.router)
 
 

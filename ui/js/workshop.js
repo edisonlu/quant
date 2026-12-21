@@ -960,6 +960,19 @@ function switchWorkshopTab(tab) {
   document.querySelectorAll("[data-workshop-tab]").forEach((b) => {
     b.classList.toggle("active", b.dataset.workshopTab === clean);
   });
+  document.querySelectorAll("[data-strat-tab]").forEach((b) => {
+    if (b.dataset.stratTab === "library" || b.dataset.stratTab === "editor") {
+      b.classList.toggle("active", b.dataset.stratTab === clean);
+    } else if (state.activeView === "strategy_hub") {
+      b.classList.remove("active");
+    }
+  });
+  const runPane = $("strat-pane-run");
+  const wsPane = $("strat-pane-workshop");
+  if (runPane && wsPane && state.activeView === "strategy_hub") {
+    runPane.classList.remove("active");
+    wsPane.classList.add("active");
+  }
   ["library", "editor"].forEach((t) => {
     const pane = $(`workshop-pane-${t}`);
     if (pane) pane.classList.toggle("active", t === clean);

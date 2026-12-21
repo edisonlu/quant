@@ -3,7 +3,8 @@ import json
 import os
 import sys
 import time
-from scripts.review_models import PROVIDERS, judge, selection, status
+from scripts.review_models import judge
+from scripts.review_store import runtime
 
 import pandas as pd
 import requests
@@ -75,9 +76,8 @@ def refresh():
     stamp = pd.Timestamp(ledger["asof"])
     now = pd.Timestamp.now(tz="UTC")
     day = stamp.normalize()
-    provider = selection()
-    mode,model = status(provider)
-    key = os.getenv(PROVIDERS[provider][0],"").strip() if mode=="ready" else None
+    provider,mode,spec,key = runtime()
+    model = spec[1] if spec else None
     settle(state,ledger)
     if state.get("day")!=day.isoformat():
         data = {c:packet(c,candles(c,True),day) for c in COINS}
@@ -98,7 +98,7 @@ def refresh():
                 item["attempt"] = dict(provider=provider,model=model)
                 write(path,state)
                 try:
-                    answer = judge(p,key,provider)
+                    answer = judge(p,key,provider,spec)
                     received = pd.Timestamp.now(tz="UTC")
                     if received>=cutoff:
                         raise ValueError("late review")

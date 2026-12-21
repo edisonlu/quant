@@ -1,0 +1,337 @@
+"""Shared-account OKX demo execution. The sole account writer for AI signals."""
+import hashlib
+import json
+import secrets
+import sqlite3
+import time
+from contextlib import closing
+from decimal import Decimal as D, ROUND_DOWN, ROUND_HALF_UP
+from urllib.parse import urlencode
+
+from scripts import active_paper as ai, review_store, signal_review
+from scripts.demo_gate import DEMO, gate
+from web import state as st
+
+ALGO = ("conditional","oco","trigger","move_order_stop","iceberg","twap")
+
+
+class Blocked(Exception):
+    pass
+
+
+def owner_credentials():
+    # Worker runs with read-only access to the website's database.
+    with closing(sqlite3.connect(st.users_db.db_path.as_uri()+"?mode=ro",uri=True)) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute("""SELECT c.*,u.is_active,u.role FROM users u JOIN user_credentials c
+            ON u.id=c.user_id WHERE u.is_legacy_owner=1""").fetchall()
+    if len(rows)!=1:
+        raise Blocked("无法确定模拟账户")
+    return {k:v or "" for k,v in dict(rows[0]).items()}
+
+
+def occupancy():
+    registry = json.loads((st.ROOT_DIR/"state/runtime_procs.json").read_text(encoding="utf8"))
+    pods = {p.pod_id:p for p in st.load_pods_config(st.ROOT_DIR/"pods.json",create_if_missing=False).pods}
+    used = set()
+    for pid,item in registry.items():
+        # Only legacy processes without the order interlock need to be drained.
+        if st.is_pid_alive(item["pid"]) and not item.get("ai_guard"):
+            used.update(pods[pid].coins)
+    for coin in ai.COINS:
+        if any(ai.ROOT.glob(f"ordinary-{coin}-*.pending")):
+            used.add(coin)
+    for r in st.read_all_pod_ledgers(st.ROOT_DIR/"state").values():
+        if float(r["virtual_qty"]) or r.get("reconciliation") or r.get("rule_state",{}).get("pending"):
+            used.add(r["instrument_id"].split("-")[0])
+    return used
+
+
+def allowed(raw,coin):
+    coins = st.normalize_allowed_coins(raw["allowed_coins"])
+    if not raw["is_active"] or raw["role"]!="admin" or (coins and coin not in coins):
+        raise Blocked("账户未启用或不在白名单")
+    if coin in occupancy():
+        raise Blocked("普通策略持仓或委托待确认")
+
+
+class Demo:
+    def __init__(self,raw,coin):
+        self.raw = raw
+        self.fingerprint = hashlib.sha256(raw["api_key"].encode()).hexdigest()
+        self.inst = coin+"-USDT-SWAP"
+
+    def get(self,path,**query):
+        url = "/api/v5/"+path+("?"+urlencode(query) if query else "")
+        result = st.signed_demo(self.raw,"GET",url,timeout=6)
+        if result.get("code")!="0" or not isinstance(result.get("data"),list):
+            raise Blocked("OKX 查询失败 · "+str(result.get("code")))
+        return result["data"]
+
+    def positions(self):
+        return [p for p in self.get("account/positions",instId=self.inst) if D(p["pos"])!=0]
+
+    def pending(self):
+        return self.get("trade/orders-pending",instId=self.inst) or any(
+            self.get("trade/orders-algo-pending",instId=self.inst,ordType=t) for t in ALGO)
+
+    def check(self):
+        cfg, = self.get("account/config")
+        if cfg["posMode"]!="net_mode" or "trade" not in cfg["perm"].split(","):
+            raise Blocked("需净持仓模式和模拟交易权限")
+        if self.pending() or self.positions():
+            raise Blocked("OKX 已有挂单或仓位")
+        ins, = self.get("account/instruments",instType="SWAP",instId=self.inst)
+        if (ins["instId"]!=self.inst or ins["state"]!="live" or ins["ctType"]!="linear"
+                or ins["ctValCcy"]!=self.inst.split("-")[0] or ins["settleCcy"]!="USDT"):
+            raise Blocked("合约规格异常")
+        return ins
+
+    def bills(self,start):
+        cursor = {}
+        for _ in range(20):
+            rows = self.get("account/bills",instId=self.inst,begin=start,limit=100,**cursor)
+            yield from rows
+            if len(rows)<100:
+                return
+            cursor = dict(after=rows[-1]["billId"])
+        raise Blocked("账单分页未完成")
+
+
+def num(x):
+    return D(str(x))
+
+
+def build(ins,plan,cash,quote):
+    s = plan["side"]
+    tick,lot,ct,minimum = (D(ins[k]) for k in ("tickSz","lotSz","ctVal","minSz"))
+    price = D(quote["askPx" if s==1 else "bidPx"])
+    if not num(plan["low"]) <= price <= num(plan["high"]):
+        return None
+    dist = num(plan["distance"])
+    cap = num(cash)
+    size = min(cap/num(plan["high"]),cap*D(".005")/(dist+price*D(".0013")))
+    half = (size/ct/lot/2).to_integral_value(rounding=ROUND_DOWN)*lot
+    if half<minimum or half<=0 or dist<tick*2:
+        raise Blocked("风险预算不足以分两批止盈")
+    def target(mult):
+        px = price+s*dist*num(mult)
+        return format((px/tick).to_integral_value(rounding=ROUND_HALF_UP)*tick,"f")
+    cid = "QAI"+secrets.token_hex(11)
+    stop,t1,t2 = target(-1),target(1.5),target(3)
+    legs = [dict(attachAlgoClOrdId=cid+str(i),tpTriggerPx=px,tpOrdPx="-1",sz=format(half,"f"))
+            for i,px in enumerate((t1,t2))]
+    legs.append(dict(attachAlgoClOrdId=cid+"2",slTriggerPx=stop,slOrdPx="-1"))
+    body = dict(instId=ins["instId"],tdMode="isolated",side="buy" if s==1 else "sell",
+                posSide="net",ordType="fok",sz=format(half*2,"f"),px=format(price,"f"),
+                clOrdId=cid,attachAlgoOrds=legs)
+    return dict(body=body,side=s,ct=str(ct),stop=float(stop),t1=float(t1),t2=float(t2))
+
+
+def send(book,coin,api,tx):
+    row = book["coins"][coin]
+    with gate():
+        raw = owner_credentials()
+        allowed(raw,coin)
+        plan = row["plan"]
+        provider,mode,spec,_ = review_store.runtime()
+        switch = ai.control()
+        if (raw!=api.raw or switch["paused"] or switch["version"]!=plan["version"]
+                or time.time()>=plan["expiry"] or mode!="ready" or provider!=plan["provider"]
+                or spec[1]!=plan["model"] or abs(time.time()-tx["quoted"])>8):
+            raise Blocked("下单前校验未通过")
+        tx.update(key=api.fingerprint,submitted=int(time.time()*1000),seen={},balance=row["cash"])
+        row.update(tx=tx,plan=None,status="等待 OKX 确认")
+        ai.event(book,coin,int(time.time()),"委托","OKX 模拟 · "+tx["body"]["clOrdId"])
+        ai.write(DEMO,book)
+    # Never resend a timed-out POST. Resolve the durable client ID by GET.
+    response = st.signed_demo(api.raw,"POST","/api/v5/trade/order",tx["body"])
+    result, = response["data"]
+    if result["sCode"]=="0" and result["ordId"]:
+        tx["ordId"]=result["ordId"]
+    elif result["sCode"] in ("51000","51008","51020","51076","51083","51089","51091","51092","51093","51121"):
+        ai.event(book,coin,int(time.time()),"拒单","OKX "+result["sCode"])
+        row.update(tx=None,status="OKX 拒单 "+result["sCode"])
+    else:
+        raise Blocked("订单待核对 · "+result["sCode"])
+
+def account(book,coin,bills):
+    row = book["coins"][coin]
+    tx = row["tx"]
+    for b in sorted(bills,key=lambda x:int(x["ts"])):
+        if (b["instId"]!=tx["body"]["instId"] or b["ccy"]!="USDT" or
+                int(b["ts"])<tx["start"] or b["type"] not in ("2","8")):
+            continue
+        bid = b["billId"]
+        if not bid or b["mgnMode"]!="isolated":
+            raise Blocked("存在非本策略账单，请核对")
+        if bid in tx["seen"]:
+            continue
+        funding = b["type"]=="8"
+        if funding:
+            if b["subType"] not in ("173","174"):
+                raise Blocked("资金费类型异常")
+            label,qty,fee = "资金费",D(0),D(0)
+        else:
+            opening = b["ordId"]==tx["ordId"]
+            if (b["subType"]=="1") != (opening==(tx["side"]==1)) or b["subType"] not in ("1","2"):
+                raise Blocked("检测到额外交易，请核对")
+            qty = D(b["sz"])*(1 if opening else -1)
+            fee = D(b["fee"])
+            label = ("开多" if tx["side"]==1 else "开空") if opening else "平仓成交"
+        pnl = D(b["pnl"])
+        if not all(x.is_finite() for x in (pnl,fee,qty)):
+            raise Blocked("账单数值异常")
+        tx["seen"][bid]=str(qty)
+        row["cash"] += float(pnl+fee)
+        row["fees"] += float(fee)
+        if funding:
+            row["funding"] += float(pnl)
+        ai.event(book,coin,int(b["ts"])//1000,label,"OKX 账单 "+bid,
+                 delta=float(pnl+fee),fee=float(fee),fill=b.get("px",""),contracts=str(abs(qty)))
+
+
+def reconcile(book,coin,api):
+    row = book["coins"][coin]
+    tx = row["tx"]
+    if tx["key"]!=api.fingerprint:
+        raise Blocked("账户变化，需核对原委托")
+    body = tx["body"]
+    if "start" not in tx:
+        order, = api.get("trade/order",instId=api.inst,clOrdId=body["clOrdId"])
+        if order["clOrdId"]!=body["clOrdId"] or order["instId"]!=api.inst:
+            raise Blocked("委托标识不匹配")
+        if order["state"]=="canceled" and not D(order["accFillSz"]):
+            if api.positions() or api.pending():
+                raise Blocked("撤单后仍有订单或仓位")
+            row.update(tx=None,status="未成交 · 已撤单")
+            ai.event(book,coin,int(time.time()),"撤单","OKX 未全额成交")
+            return
+        if order["state"]!="filled" or D(order["accFillSz"])!=D(body["sz"]):
+            raise Blocked("委托尚未确认")
+        tx.update(ordId=order["ordId"],start=int(order["cTime"]),entry=float(order["avgPx"]))
+    positions = api.positions()
+    if positions:
+        p, = positions
+        if (p["mgnMode"]!="isolated" or p["posSide"]!="net"
+                or not 0<D(p["pos"])*tx["side"]<=D(body["sz"])):
+            raise Blocked("持仓不匹配，请核对")
+        row.update(price=float(p["markPx"]),pos=dict(entry=tx["entry"],side=tx["side"],
+                   qty=float(abs(D(p["pos"]))*D(tx["ct"])),stop=tx["stop"],t1=tx["t1"],
+                   t2=tx["t2"],partial=abs(D(p["pos"]))<D(body["sz"])))
+        legs = [a for kind in ("conditional","oco") for a in
+                api.get("trade/orders-algo-pending",instId=api.inst,ordType=kind)]
+        if not any(a.get("slTriggerPx") and float(a["slTriggerPx"])==tx["stop"]
+                   and a.get("side")!=body["side"] for a in legs):
+            row["status"]="警告 · 未确认交易所止损，请立即核对"
+        elif not any(a.get("tpTriggerPx") for a in legs):
+            row["status"]="警告 · 未确认止盈，请核对"
+        else:
+            row["status"]="OKX 持仓 · 已挂保护"
+    else:
+        row.update(pos=None,status="等待平仓对账")
+    now = int(time.time()*1000)
+    begin = max(tx["start"],tx.get("sync",tx["start"])-3600000)
+    if now-begin>6*86400000:
+        raise Blocked("账单同步中断，请人工核对")
+    account(book,coin,api.bills(begin))
+    tx["sync"]=now
+    net = sum(map(D,tx["seen"].values()))
+    if positions:
+        if net!=abs(D(p["pos"])):
+            raise Blocked("持仓与账单数量待核对")
+        return
+    if net or sum(D(x) for x in tx["seen"].values() if D(x)>0)!=D(body["sz"]):
+        raise Blocked("等待完整成交账单")
+    if now-tx.setdefault("flat",now)<60000 or api.pending() or api.positions():
+        return
+    ai.event(book,coin,now//1000,"已平仓","本轮净盈亏（含手续费、已结资金费）",delta=row["cash"]-tx["balance"])
+    row.update(tx=None,status="已平仓 · 对账完成")
+
+
+def process(book,coin,end,config,switch,trace=None):
+    row = book["coins"][coin]
+    raw = owner_credentials()
+    api = Demo(raw,coin)
+    if row.get("tx"):
+        reconcile(book,coin,api)
+        return
+    try:
+        allowed(raw,coin)
+    except Blocked:
+        if row["plan"] or row.get("watch"):
+            ai.event(book,coin,int(time.time()),"撤销","币种不可用")
+        row.update(plan=None,watch=None,setup=None,snapshot=None,last=end)
+        raise
+    plan = row["plan"]
+    if not plan:
+        if row["last"]<end and config[1]=="ready" and not switch["paused"]:
+            if api.positions() or api.pending():
+                row.update(watch=None,setup=None,snapshot=None)
+                raise Blocked("OKX 已有仓位或挂单")
+        ai.tick(book,coin,end,config,switch,save_path=DEMO,trace=trace)
+        return
+    now = time.time()
+    if (switch["paused"] or switch["version"]!=plan["version"] or config[1]!="ready"
+            or config[0]!=plan["provider"] or config[2][1]!=plan["model"] or now>=plan["expiry"]):
+        row.update(plan=None,status="过期或配置变化",last=end)
+        ai.event(book,coin,int(now),"撤销",row["status"])
+        return
+    if now<plan["valid"] or end<=row["last"]:
+        return
+    bars = ai.candles(coin,end,row["last"])
+    row.update(last=end,status="等待入场")
+    if len(bars)!=1 or any((b[2]<=plan["ref"]-plan["distance"] if plan["side"]==1 else
+                            b[1]>=plan["ref"]+plan["distance"]) for _,b in bars):
+        row.update(plan=None,status="行情中断或信号失效")
+        ai.event(book,coin,int(now),"撤销",row["status"])
+        return
+    ins = api.check()
+    quote, = api.get("market/ticker",instId=api.inst)
+    tx = build(ins,plan,row["cash"],quote)
+    if tx:
+        tx.update(quoted=int(quote["ts"])/1000)
+        send(book,coin,api,tx)
+
+
+def run():
+    import fcntl
+    ai.ROOT.mkdir(parents=True,exist_ok=True)
+    with (ai.ROOT/"worker.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if DEMO.exists():
+            book = json.loads(DEMO.read_text(encoding="utf8"))
+        else:
+            book = ai.initial()
+            for row in book["coins"].values():
+                row.update(funding=0.,fees=0.,tx=None)
+            book.update(venue="OKX Demo")
+            ai.write(DEMO,book)
+        observer=signal_review.Observer()
+        while True:
+            end = (int(time.time())-10)//ai.STEP*ai.STEP
+            config,switch = review_store.runtime(),ai.control()
+            book.update(mode=config[1],provider=config[0])
+            for coin in ai.COINS:
+                row = book["coins"][coin]
+                trace={}
+                blocked="AI 持仓或订单对账" if row.get("tx") else "已有待入场计划" if row.get("plan") else None
+                fresh=row["last"]<end or bool(blocked)
+                try:
+                    process(book,coin,end,config,switch,trace)
+                except Blocked as exc:
+                    row["status"]=str(exc)
+                    blocked=str(exc)
+                except Exception as exc:
+                    row["status"]="订单待核对 · 已锁定" if row.get("tx") else "查询失败 · 禁止入场"
+                    blocked=row["status"]
+                    print(coin,type(exc).__name__)
+                book["heartbeat"]=int(time.time())
+                ai.write(DEMO,book)
+                if fresh and not switch["paused"] and config[1]=="ready":
+                    observer.capture(coin,end,trace,row,blocked,config[2][1])
+            time.sleep(25)
+
+
+if __name__=="__main__":
+    run()

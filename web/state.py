@@ -41,6 +41,7 @@ from pods_store import pod_state_file
 from pods_store import read_all_pod_ledgers
 from pods_store import save_pods_config
 from scripts.download_perp_and_funding import ensure_backtest_data
+from scripts.demo_gate import gate, ensure_free
 from strategies.registry import STRATEGY_REGISTRY
 from strategies_store import CustomStrategiesDB
 from users_store import TenantWorkspace
@@ -301,6 +302,10 @@ def okx_demo_signed_request(
 ) -> dict[str, Any]:
     """Execute a signed OKX Demo REST request (locked to simulated trading)."""
     raw_creds = users_db.get_raw_credentials(user_id)
+    return signed_demo(raw_creds,method,path,body,timeout)
+
+
+def signed_demo(raw_creds,method,path,body=None,timeout=10.0):
     api_key = raw_creds["api_key"]
     api_secret = raw_creds["api_secret"]
     api_passphrase = raw_creds["api_passphrase"]
@@ -331,6 +336,7 @@ def okx_demo_signed_request(
             data=(body_str.encode("utf-8") if body_str else None),
             headers=headers,
             proxies=proxies,
+            allow_redirects=False,
             timeout=timeout,
         )
         return resp.json()
@@ -628,6 +634,7 @@ class DemoProcessManager:
 
         raw = self._users_db.get_raw_credentials(self._ws.user_id)
         env["QUANT_LAB_ISOLATED_ENV"] = "1"
+        env["QL_AI_INTERLOCK"] = "1" if self._ws.is_legacy_owner else "0"
         env["QUANT_LAB_LOG_DIR"] = str(self._ws.logs_dir)
         if raw["api_key"]:
             env["OKX_DEMO_API_KEY"] = raw["api_key"]
@@ -716,7 +723,7 @@ class DemoProcessManager:
         }
 
     def start_pod(self, pod_id: str) -> dict[str, Any]:
-        with self.lifecycle_lock:
+        with self.lifecycle_lock, gate(self._ws.is_legacy_owner):
             return self._start_locked(pod_id)
 
     def _start_locked(self, pod_id: str) -> dict[str, Any]:
@@ -745,6 +752,7 @@ class DemoProcessManager:
         if any(r.get("reconciliation") or (r.get("rule_state") or {}).get("pending") for r in rows.values()):
             raise HTTPException(status_code=409, detail="存在未核实的平仓记录，请先对账")
         target_pod = matches[0]
+        ensure_free(self._ws.is_legacy_owner, target_pod.coins)
         self._check_coin_conflict(cfg, target_pod)
         for coin in target_pod.coins:
             inst = f"{coin}-USDT-SWAP"
@@ -807,6 +815,7 @@ class DemoProcessManager:
                 log_f.close()
 
             reg[pod_id] = {
+                "ai_guard": self._ws.is_legacy_owner,
                 "pod_id": pod_id,
                 "pid": proc.pid,
                 "started_at": ts_now,

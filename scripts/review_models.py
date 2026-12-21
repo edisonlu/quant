@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 import requests
 
 CONFIG = Path(__file__).resolve().parents[1]/"state"/"d5_provider.json"
-# Only the worker environment supplies credentials and service destinations.
+# Service destinations are fixed or controlled by the server environment.
 PROVIDERS = {
     "openai": ("OPENAI_API_KEY","gpt-4.1-mini","https://api.openai.com/v1"),
     "gemini": ("GEMINI_API_KEY","gemini-4-hydrogen","https://generativelanguage.googleapis.com/v1beta/openai"),
@@ -38,18 +38,26 @@ def selection():
 def select(value):
     if value!="off" and value not in PROVIDERS:
         raise ValueError("unknown provider")
+    stored = json.loads(CONFIG.read_text(encoding="utf8")) if CONFIG.exists() else {}
+    if "revision" in stored:
+        raise ValueError("use new settings")
+    persist({"provider":value})
+
+
+def persist(data):
     CONFIG.parent.mkdir(exist_ok=True,parents=True)
     with tempfile.NamedTemporaryFile(mode="w",dir=CONFIG.parent,delete=False) as f:
-        json.dump({"provider":value},f)
+        json.dump(data,f)
     os.replace(f.name,CONFIG)
 
 
-def endpoint(provider):
+def endpoint(provider,profile=None):
+    profile = profile or {}
     key,model,base = PROVIDERS[provider]
-    model = os.getenv("D5_"+provider.upper()+"_MODEL",model).strip()
+    model = profile.get("model",os.getenv("D5_"+provider.upper()+"_MODEL",model)).strip()
     if provider=="qwen":
-        workspace = os.getenv("D5_QWEN_WORKSPACE","")
-        region = os.getenv("D5_QWEN_REGION","ap-southeast-1")
+        workspace = profile.get("workspace",os.getenv("D5_QWEN_WORKSPACE",""))
+        region = profile.get("region",os.getenv("D5_QWEN_REGION","ap-southeast-1"))
         if not re.fullmatch("[a-zA-Z0-9-]{1,63}",workspace) or region not in ("cn-beijing","ap-southeast-1"):
             raise ValueError("qwen workspace or region")
         base = f"https://{workspace}.{region}.maas.aliyuncs.com/compatible-mode/v1"
@@ -75,18 +83,22 @@ def status(provider):
     return ("ready" if os.getenv(key,"").strip() else "missing_key"),model
 
 
-def judge(data,key,provider="openai"):
-    _,model,base = endpoint(provider)
+def judge(data,key,provider="openai",spec=None):
+    return structured(data,key,provider,spec,FIELDS,PROMPT,"entry_review",300)
+
+
+def structured(data,key,provider,spec,fields,prompt,name,budget):
+    _,model,base = spec or endpoint(provider)
     payload = json.dumps(data,allow_nan=False)
     if provider=="openai":
-        schema = dict(type="object",properties=FIELDS,required=list(FIELDS),additionalProperties=False)
-        body = dict(model=model,store=False,max_output_tokens=300,instructions=PROMPT,input=payload,
-                    text={"format":dict(type="json_schema",name="entry_review",strict=True,schema=schema)})
+        schema = dict(type="object",properties=fields,required=list(fields),additionalProperties=False)
+        body = dict(model=model,store=False,max_output_tokens=budget,instructions=prompt,input=payload,
+                    text={"format":dict(type="json_schema",name=name,strict=True,schema=schema)})
         url = base+"/responses"
     else:
         url = base+"/chat/completions"
-        body = dict(model=model,max_tokens=1024,stream=False,
-                    messages=[dict(role="system",content=PROMPT),dict(role="user",content=payload)],
+        body = dict(model=model,max_tokens=max(1024,budget),stream=False,
+                    messages=[dict(role="system",content=prompt),dict(role="user",content=payload)],
                     response_format={"type":"json_object"})
         if provider=="qwen":
             body["enable_thinking"] = False
@@ -114,8 +126,9 @@ def judge(data,key,provider="openai"):
             raise ValueError("incomplete")
         raw = choice["message"]["content"]
     obj = json.loads(raw)
-    if (not isinstance(obj,dict) or set(obj)!=set(FIELDS) or obj["decision"] not in ("ACCEPT","SKIP")
-            or not all(isinstance(v,str) and 0<len(v.strip())<=250 for v in obj.values())):
+    if (not isinstance(obj,dict) or set(obj)!=set(fields)
+            or not all(isinstance(v,str) and 0<len(v.strip())<=250 and key not in v
+                       and ("enum" not in fields[k] or v in fields[k]["enum"]) for k,v in obj.items())):
         raise ValueError("invalid decision")
     usage = result.get("usage") or {}
     tokens = {k:v for k,v in usage.items() if isinstance(v,int) and k.endswith("_tokens")}

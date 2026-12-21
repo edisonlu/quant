@@ -8,6 +8,7 @@ from datetime import timedelta
 from datetime import timezone
 import json
 import logging
+import math
 from pathlib import Path
 import re
 import subprocess
@@ -31,8 +32,14 @@ from pods_store import detect_pod_conflicts
 from pods_store import load_pods_config
 from pods_store import read_all_pod_ledgers
 from users_store import UserRecord
+from web import platform_hub as hub
 from web import state as st
-from scripts import review_models
+from scripts import active_paper, review_models, review_store
+from scripts.demo_gate import DEMO
+from scripts import review_view, flow_view
+from scripts import market_review
+from fastapi import Request
+from starlette.concurrency import run_in_threadpool
 from web.reconciliation import compare_positions
 
 router = APIRouter()
@@ -772,8 +779,119 @@ def provider_settings(_admin: UserRecord = Depends(st.require_admin)):
 
 @router.put("/api/admin/d5-provider")
 def set_provider(payload: ReviewProvider, _admin: UserRecord = Depends(st.require_admin)):
-    review_models.select(payload.provider)
+    with review_store.LOCK:
+        try:
+            review_models.select(payload.provider)
+        except ValueError:
+            raise HTTPException(409,"请刷新页面后使用模型管理") from None
     return {"provider":payload.provider}
+
+
+class ModelSettings(BaseModel):
+    provider: Literal["openai","gemini","deepseek","qwen","compatible"]
+    enabled: bool
+    revision: str = ""
+    model: str = Field(max_length=120)
+    key: str = Field(default="",max_length=512,repr=False)
+    clear: bool = False
+    workspace: str = Field(default="",pattern=r"^[a-zA-Z0-9-]{0,63}$")
+    region: Literal["ap-southeast-1","cn-beijing"] = "ap-southeast-1"
+
+
+@router.get("/api/admin/d5-models")
+def get_models(_admin: UserRecord = Depends(st.require_admin)):
+    try:
+        return review_store.summary(review_store.read())
+    except (OSError,ValueError,TypeError,AttributeError):
+        raise HTTPException(503,"无法读取模型配置，请检查服务器") from None
+
+
+@router.put("/api/admin/d5-models")
+@router.post("/api/admin/d5-models/test")
+@router.post("/api/admin/d5-models/list")
+async def change_models(request: Request, _admin: UserRecord = Depends(st.require_admin)):
+    # Do not echo validation inputs containing credentials in a 422 response.
+    if request.headers.get("content-type","").split(";")[0].strip()!="application/json":
+        raise HTTPException(415,"需要 JSON 请求")
+    try:
+        form = ModelSettings.model_validate_json(await request.body())
+        if request.url.path.endswith("/list"):
+            try:
+                return await run_in_threadpool(review_store.catalog,form)
+            except (ValueError,TypeError,KeyError,IndexError,AttributeError):
+                raise HTTPException(400,"请检查 API Key 和服务配置。若服务未提供列表，可手动输入模型 ID。") from None
+        return await run_in_threadpool(review_store.configure,form,request.method=="POST")
+    except requests.HTTPError as exc:
+        raise HTTPException(502,f"模型服务返回 HTTP {exc.response.status_code}，请核对密钥、权限和额度") from None
+    except requests.RequestException:
+        raise HTTPException(502,"模型服务连接失败或超时") from None
+    except RuntimeError:
+        raise HTTPException(409,"配置已被更新，请刷新后再试") from None
+    except (ValueError,TypeError,KeyError,IndexError,AttributeError):
+        raise HTTPException(400,"请检查密钥、模型名称和服务配置，确保模型支持 JSON 输出") from None
+    except OSError:
+        raise HTTPException(503,"无法读写模型配置或加密密钥") from None
+
+
+_analysis_lock = threading.Lock()
+
+
+class AnalysisRequest(BaseModel):
+    coin: Literal["BTC","ETH","SOL"]
+
+
+class ActiveSwitch(BaseModel):
+    paused: bool
+
+
+@router.get("/api/admin/active-paper")
+def active_snapshot(_admin: UserRecord = Depends(st.require_admin)):
+    if not _admin.is_legacy_owner:
+        raise HTTPException(403,"仅初始管理员可访问模拟账户")
+    try:
+        book = json.loads(DEMO.read_text(encoding="utf8")) if DEMO.exists() else {}
+        for row in book.get("coins",{}).values():
+            row["reserved"] = bool(row.pop("tx",None))
+        book["review"] = review_view.snapshot()
+        try:
+            book["flow"] = flow_view.snapshot(st.tenant_ws(_admin).fills_db_path)
+        except Exception:
+            book["flow"] = None
+        return dict(**book, **active_paper.control())
+    except (OSError, ValueError, KeyError, TypeError):
+        raise HTTPException(503, "模拟账本不可用") from None
+
+
+@router.post("/api/admin/active-paper")
+def active_switch(payload: ActiveSwitch, _admin: UserRecord = Depends(st.require_admin)):
+    if not _admin.is_legacy_owner:
+        raise HTTPException(403,"仅初始管理员可操作模拟账户")
+    with review_store.LOCK, st.gate():
+        active_paper.ROOT.mkdir(parents=True,exist_ok=True)
+        old = active_paper.control()
+        if old["paused"] != payload.paused:
+            active_paper.write(active_paper.CONTROL,dict(paused=payload.paused,version=old["version"]+1))
+        return active_snapshot(_admin)
+
+
+@router.post("/api/admin/market-review")
+def manual_review(payload: AnalysisRequest, _admin: UserRecord = Depends(st.require_admin)):
+    provider,mode,spec,key = review_store.runtime()
+    if mode != "ready":
+        raise HTTPException(409,"请先在系统设置中配置并启用 AI 模型")
+    if not _analysis_lock.acquire(blocking=False):
+        raise HTTPException(429,"已有分析正在运行，请稍后再试")
+    try:
+        return market_review.analyze(payload.coin,st.OUTPUT_DIR/"momentum/d5_paper.json",
+                                     provider,spec,key)
+    except requests.HTTPError as exc:
+        raise HTTPException(502,f"行情或模型服务返回 HTTP {exc.response.status_code}，请检查服务状态或模型额度") from None
+    except requests.RequestException:
+        raise HTTPException(502,"行情或模型请求失败，未自动重试") from None
+    except (ValueError,KeyError,IndexError,TypeError,AttributeError):
+        raise HTTPException(502,"已收盘行情不完整或模型响应格式异常，请稍后重试") from None
+    finally:
+        _analysis_lock.release()
 
 
 @router.get("/api/desk/d5-review")
@@ -807,9 +925,11 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
         else:
             label = " · ".join(x for x in (coin_s, p.timeframe, clean_name) if x) or p.pod_id
         pod_meta_map[p.pod_id] = {"label": label, "coin": coin_s, "timeframe": p.timeframe}
-    tickers, okx_bal = await asyncio.gather(
+    regime_coins = sorted({"BTC", "ETH", "SOL", *all_coins})
+    tickers, okx_bal, market_regimes = await asyncio.gather(
         asyncio.to_thread(_fetch_okx_swap_tickers, all_coins),
         asyncio.to_thread(_fetch_okx_usdt_balance, user.id),
+        asyncio.to_thread(hub.compute_market_regimes, regime_coins, None),
     )
     balances, events, latest_bar_eval = _parse_console_telemetry(
         ws.logs_dir,
@@ -890,39 +1010,39 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
                     tp1_px = float(m_tp1.group(1).replace(",", ""))
                 except ValueError:
                     tp1_px = None
-            pod_rows.append(
-                {
-                    "pod_id": p.pod_id,
-                    "name": p.name,
-                    "enabled": p.enabled,
-                    "running": is_running,
-                    "pid": p_proc.get("pid"),
-                    "started_at": p_proc.get("started_at"),
-                    "exit_code": p_proc.get("exit_code"),
-                    "coin": coin,
-                    "instrument_id": inst_id,
-                    "strategy_id": p.strategy_id,
-                    "timeframe": p.timeframe,
-                    "margin_mode": p.margin_mode,
-                    "leverage": p.leverage,
-                    "side": side,
-                    "virtual_qty": round(v_qty, 4),
-                    "entry_price": round(float(entry_px), 4) if entry_px is not None else None,
-                    "mark_price": round(float(mark_px), 4) if mark_px is not None else None,
-                    "sl_price": round(sl_px, 4) if sl_px is not None else None,
-                    "tp1_price": round(tp1_px, 4) if tp1_px is not None else None,
-                    "change_24h_pct": tk.get("change_24h_pct"),
-                    "initial_usdt": round(init_cap, 2),
-                    "equity_usdt": round(eq_now, 2),
-                    "return_pct": round(ret_pct, 2),
-                    "realized_net_usdt": round(realized - fees, 2),
-                    "unrealized_usdt": round(unrealized, 2),
-                    "trades": trades_cnt,
-                    "win_rate_pct": round(wins_cnt / trades_cnt * 100.0, 1) if trades_cnt else None,
-                    "fill_count": int((fill_counts.get(p.pod_id) or {}).get("fill_count", 0)),
-                    "latest_eval": bar_eval,
-                }
-            )
+            row_item = {
+                "pod_id": p.pod_id,
+                "name": p.name,
+                "enabled": p.enabled,
+                "running": is_running,
+                "pid": p_proc.get("pid"),
+                "started_at": p_proc.get("started_at"),
+                "exit_code": p_proc.get("exit_code"),
+                "coin": coin,
+                "instrument_id": inst_id,
+                "strategy_id": p.strategy_id,
+                "timeframe": p.timeframe,
+                "margin_mode": p.margin_mode,
+                "leverage": p.leverage,
+                "side": side,
+                "virtual_qty": round(v_qty, 4),
+                "entry_price": round(float(entry_px), 4) if entry_px is not None else None,
+                "mark_price": round(float(mark_px), 4) if mark_px is not None else None,
+                "sl_price": round(sl_px, 4) if sl_px is not None else None,
+                "tp1_price": round(tp1_px, 4) if tp1_px is not None else None,
+                "change_24h_pct": tk.get("change_24h_pct"),
+                "initial_usdt": round(init_cap, 2),
+                "equity_usdt": round(eq_now, 2),
+                "return_pct": round(ret_pct, 2),
+                "realized_net_usdt": round(realized - fees, 2),
+                "unrealized_usdt": round(unrealized, 2),
+                "trades": trades_cnt,
+                "win_rate_pct": round(wins_cnt / trades_cnt * 100.0, 1) if trades_cnt else None,
+                "fill_count": int((fill_counts.get(p.pod_id) or {}).get("fill_count", 0)),
+                "latest_eval": bar_eval,
+            }
+            row_item["trigger_plan"] = hub.extract_pod_trigger_plan(row_item)
+            pod_rows.append(row_item)
 
     log_usdt = balances.get("USDT")
     okx_usdt = okx_bal or (
@@ -956,9 +1076,13 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
                 live_equity_usdt=float(row.get("equity_usdt") or 0.0),
                 max_points=60,
             )
+    today_realized = hub.compute_today_realized_pnl(fills_db, active_pod_ids or None)
+    today_pnl = round(today_realized + total_unrealized, 2)
+    max_dd_pct = hub.compute_max_drawdown_pct(p_curve.get("points") or [], total_initial)
     return {
         "node_status": node_status,
         "paper_d5": paper_snapshot(),
+        "market_regimes": market_regimes,
         "portfolio_curve": p_curve,
         "pod_curves": pod_curves,
         "warnings": detect_pod_conflicts(cfg, running_pod_ids=running_ids),
@@ -972,6 +1096,8 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
             "total_initial_usdt": round(total_initial, 2),
             "total_equity_usdt": round(total_equity, 2),
             "total_pnl_usdt": round(total_equity - total_initial, 2),
+            "today_pnl_usdt": today_pnl,
+            "max_drawdown_pct": max_dd_pct,
             "total_return_pct": round(((total_equity / total_initial - 1.0) * 100.0), 2) if total_initial > 0 else 0.0,
             "total_unrealized_usdt": round(total_unrealized, 2),
             "okx_usdt_free": round(okx_usdt["free"], 2) if okx_usdt else None,
@@ -1146,10 +1272,13 @@ def sync_okx_funding_bills(
         bid = str(row.get("billId") or "").strip()
         if not bid:
             continue
-        raw_chg = row.get("balChg")
+        # OKX posts isolated funding to position margin. balChg can be zero.
+        raw_chg = row.get("pnl")
         if raw_chg in (None, ""):
-            raw_chg = row.get("pnl")
+            raw_chg = row.get("balChg")
         bal_chg = float(raw_chg or 0.0)
+        if not math.isfinite(bal_chg):
+            raise ValueError("无效的 OKX 资金费金额")
         if abs(bal_chg) <= 1e-9:
             continue
 

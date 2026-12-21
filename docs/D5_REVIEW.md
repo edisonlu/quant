@@ -4,7 +4,14 @@
 
 ## 运行
 
-保持 scripts.d5_paper 正常运行，分析进程从项目目录单实例启动。当前为本地进程，未设置开机自启。
+云端由 systemd 管理两个单实例服务，模板见 [quant-d5@.service](../deploy/quant-d5@.service)。云端账本为主，勿用旧的本地副本覆盖。检查状态与日志可运行
+
+    systemctl status quant-d5@paper quant-d5@review
+    sudo journalctl -u quant-d5@paper -u quant-d5@review -n 50
+
+默认不调用模型。使用网页管理无需编辑服务配置。账本位于项目 output/momentum，分析服务每 120 秒刷新 checked，模拟账本 asof 按已收盘小时更新。系统服务要求已有 d5_paper.json，迁移时连同 analysis 目录一起备份和恢复。
+
+仅在独立本地调试环境中，从项目目录手动启动分析进程
 
     .venv/Scripts/python.exe -X utf8 -m scripts.d5_review --watch
 
@@ -18,7 +25,9 @@ A 保留原成交。B 在四周期方向完全一致时接受。C 仅接受或�
 
 ## 模型服务
 
-仅分析进程需要凭证。通过该进程的环境变量或云端 systemd 的 EnvironmentFile 注入，不要将密钥写入仓库或网页。默认 D5_ENABLE_AI 关闭。设为 1 才允许请求。服务选择优先读取 state/d5_provider.json，其次读取 D5_PROVIDER，缺省 openai。管理员可在设置 → 多用户管理 → D5 模拟审核中保存全局选择（含 off），Web 与分析进程需共享此文件。环境变更需重启分析进程，网页切换在下一次刷新生效。
+管理员登录后进入「系统设置 → AI 模型管理」。先选供应商与模型，输入供应商 API Key。通义千问还需地域与工作空间 ID。测试连接会调用一次真实接口并验证返回格式，不保存配置。保存并应用会切换全局供应商，只有勾选启用才发起后续审核。留空保留已有密钥。删除正在使用的网页密钥会关闭审核，不会删除环境变量。其他兼容服务的 HTTPS 地址仍由服务器配置。
+
+网页保存仅在 state/d5_provider.json 中保留密文与末四位掩码。首次保存时 Web 用户在 ~/.config/quant-lab/review.key 创建独立主密钥，权限 0600。两个服务使用同一用户，备份时分开保管密钥与密文。主密钥丢失后需重新录入凭证。网页未设置时沿用原有环境变量，网页配置优先。首次切换后旧版页面需刷新。建议仅在受信任的 HTTPS 管理页面使用。
 
 |服务|专属凭证|默认模型|覆盖变量|
 |---|---|---|---|

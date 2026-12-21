@@ -1,0 +1,56 @@
+#view-settings .settings-stack {
+  display:grid; max-width:none; grid-template-columns:minmax(0, 2fr) minmax(0, 3fr);
+  gap:18px; align-items:start;
+}
+.settings-personal,.settings-admin {display:grid;gap:16px;min-width:0;grid-template-columns:minmax(0,1fr)}
+#view-settings .panel {max-width:none; min-width:0; margin-bottom:0}
+#view-settings .panel-header {flex-wrap:wrap;gap:8px}
+#view-settings .field,#view-settings select {min-width:0}
+#view-settings .settings-stack [hidden] {display:none!important}
+#view-settings .settings-stack .form-grid {grid-template-columns:repeat(2,minmax(0,1fr));row-gap:14px}
+#view-settings .settings-stack input:not([type=checkbox]),#view-settings select {min-height:38px}
+#view-settings .settings-admin:has(#reviewSettings[style*="display: none"]) {display:none}
+#view-settings .settings-stack:has(#reviewSettings[style*="display: none"]) {display:block}
+#view-settings .settings-stack:has(#reviewSettings[style*="display: none"]) .settings-personal {
+  grid-template-columns:repeat(2,minmax(0,1fr));align-items:start
+}
+#reviewSettings :is(#reviewHint,p,.muted,#reviewConfigStatus) {font-size:12px; line-height:1.6;overflow-wrap:anywhere}
+#reviewSettings .btn-row {gap:10px}
+#reviewSettings .btn-row label {display:flex;align-items:center;gap:6px;margin-right:auto;color:var(--ink-body)}
+#reviewEnable {accent-color:var(--accent);width:16px;height:16px}
+#reviewProvider,#reviewModel {font-family:var(--font-sans)}
+.model-line {display:flex;gap:8px}
+#reviewRefreshModels {white-space:nowrap}
+#modelChoice,#reviewPicker button {
+  display:flex;align-items:center;gap:8px;min-height:38px;padding:8px 10px;
+  font:500 13px/1.45 var(--font-sans);color:var(--ink-primary);cursor:pointer;
+  background:transparent;border:0;text-align:left;width:100%;overflow-wrap:anywhere;
+}
+#modelChoice {min-width:0;flex:1;background:var(--bg-input);border:1px solid var(--border);border-radius:5px}
+#modelChoice::after {content:"";flex:none;border:solid var(--ink-muted);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);width:6px;height:6px;margin:0 4px 3px auto}
+#modelChoice[aria-expanded=true] {border-color:var(--accent)}
+#reviewPicker {padding:5px; background:var(--bg-panel);border:1px solid var(--border-strong);border-radius:8px;box-shadow:var(--panel-shadow)}
+#modelSource {padding:4px 10px;font-weight:600}
+#reviewModelList {max-height:220px;overflow:auto;overscroll-behavior:contain}
+#reviewPicker button {border-radius:5px}
+#reviewPicker button:is(:hover,[aria-pressed=true]) {background:var(--accent-soft)}
+#reviewPicker button[aria-pressed=true]::after {content:"✓";margin-left:auto;color:var(--accent)}
+#reviewPicker #manualModel {color:var(--accent);border-top:1px solid var(--border)}
+.model-build {background:var(--accent-soft);color:var(--accent);font-size:11px;padding:2px 7px;border-radius:12px;font-weight:600}
+@media(max-width:1350px) {
+  #reviewFields>.form-grid:first-child {display:flex;flex-direction:column}
+}
+@media(max-width:1050px) {
+  #view-settings .settings-stack,#view-settings .settings-stack:has(#reviewSettings[style*="display: none"]) .settings-personal {grid-template-columns:minmax(0,1fr)}
+  .settings-admin {display:contents}
+  #reviewSettings {grid-row:1}
+}
+@media(max-width:620px) {
+  #view-settings .settings-stack .form-grid {grid-template-columns:minmax(0,1fr)}
+  #view-settings .btn-row {flex-wrap:wrap}
+  #reviewSettings .btn-row label {width:100%}
+  #view-settings .settings-stack :is(button,select,input:not([type=checkbox])) {min-height:42px}
+  #view-settings .settings-stack input:not([type=checkbox]) {font-size:16px}
+  #view-settings .settings-diag-summary {flex-wrap:wrap;gap:6px}
+  #view-settings .panel-header {overflow-wrap:anywhere}
+}
