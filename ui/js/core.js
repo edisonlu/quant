@@ -308,6 +308,7 @@ function updateCurrentUserUI(user) {
 }
 
 function resetUserSessionState() {
+  window.resetAiReplay?.();
   if (state.logTimer) {
     clearInterval(state.logTimer);
     state.logTimer = null;

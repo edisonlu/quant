@@ -81,13 +81,14 @@
     const offD = s.offline_diag || null;
     const offHtml = offD ? `
       <div class="panel" style="margin:0;padding:12px;">
-        <div style="font-weight:600;font-size:12.5px;margin-bottom:8px;">历史回测体检（MFE / MAE · 样本 ${offD.samples} 笔）</div>
+        <div style="font-weight:600;font-size:12.5px;margin-bottom:8px;">冻结配置回测 · ${offD.rows.map(r => escHtml(r.coin)).join("/")}（MFE / MAE · 样本 ${offD.samples} 笔）</div>
         <div class="drawer-kpis">
           <div class="drawer-kpi"><div class="drawer-kpi-label">回测净盈亏</div><div class="drawer-kpi-val tabular ${_signedCls(offD.net)}">${fmtNum(offD.net, 2, true)} U</div></div>
-          <div class="drawer-kpi"><div class="drawer-kpi-label">平均 MFE</div><div class="drawer-kpi-val tabular pos">${offD.mfe !== null ? `${fmtNum(offD.mfe, 2)}%` : "-"}</div></div>
-          <div class="drawer-kpi"><div class="drawer-kpi-label">平均 MAE</div><div class="drawer-kpi-val tabular neg">${offD.mae !== null ? `${fmtNum(offD.mae, 2)}%` : "-"}</div></div>
+          <div class="drawer-kpi"><div class="drawer-kpi-label">MFE 中位数</div><div class="drawer-kpi-val tabular pos">${offD.mfe !== null ? `${fmtNum(offD.mfe, 2)}%` : "-"}</div></div>
+          <div class="drawer-kpi"><div class="drawer-kpi-label">MAE 中位数</div><div class="drawer-kpi-val tabular neg">${offD.mae !== null ? `${fmtNum(offD.mae, 2)}%` : "-"}</div></div>
           <div class="drawer-kpi"><div class="drawer-kpi-label">盈利捕获率</div><div class="drawer-kpi-val tabular">${offD.capture !== null ? `${fmtNum(offD.capture, 1)}%` : "-"}</div></div>
         </div>
+        ${offD.rows.length > 1 ? offD.rows.map(r => `<div class="muted">${escHtml(r.coin)} · MFE ${r.mfe ?? "—"}% · MAE ${r.mae ?? "—"}% · 捕获率 ${r.capture ?? "—"}%</div>`).join("") : ""}
         ${(offD.regimes && offD.regimes.length) ? `<div style="margin-top:8px;font-size:11.5px;" class="muted">状态适配：${offD.regimes.slice(0, 4).map((r) => `${escHtml(r.coin)}·${escHtml(r.trend)}/${escHtml(r.volatility)} <b class="${_signedCls(r.net)}">${fmtNum(r.net, 1, true)}U</b>`).join(" · ")}</div>` : ""}
       </div>
     ` : "";
@@ -180,6 +181,9 @@
         <div class="diag-kpi"><span class="muted">总净盈亏</span><b class="tabular ${_signedCls(live.net_pnl_usdt)}">${fmtNum(live.net_pnl_usdt || 0, 2, true)} U</b></div>
       `;
       const insights = data.insights || [];
+      insights.push({level:"info",title:"闭环净盈亏 " + fmtNum(live.closed_net_usdt,4,true) + " U",
+        detail:"胜率和盈利因子只计完整交易。总净盈亏另含未平仓的已实现损益和费用。" +
+          (live.unassigned_funding_usdt ? "未归属资金费 " + fmtNum(live.unassigned_funding_usdt,4,true) + " U，仅计入账户总额。" : "")});
       const inBox = $("diagInsightsList");
       if (inBox) {
         inBox.innerHTML = insights.map((it) => `
@@ -215,7 +219,7 @@
         if (off.has_offline) {
           const sumBody = $("diagOfflineSummaryBody");
           if (sumBody) {
-            sumBody.innerHTML = (off.summary || []).slice(0, 24).map((r) => `
+            sumBody.innerHTML = (off.summary || []).map((r) => `
               <tr>
                 <td class="muted">${escHtml(r.source)}</td>
                 <td><b>${escHtml(r.strategy)}</b></td>
@@ -233,7 +237,7 @@
           }
           const regBody = $("diagOfflineRegimeBody");
           if (regBody) {
-            regBody.innerHTML = (off.regime || []).slice(0, 30).map((r) => `
+            regBody.innerHTML = (off.regime || []).map((r) => `
               <tr>
                 <td>${escHtml(r.strategy)}</td>
                 <td>${escHtml(r.coin)}</td>
@@ -249,7 +253,7 @@
           }
           const facBody = $("diagOfflineFactorsBody");
           if (facBody) {
-            facBody.innerHTML = (off.factors || []).slice(0, 24).map((r) => `
+            facBody.innerHTML = (off.factors || []).map((r) => `
               <tr>
                 <td class="muted">${escHtml(r.key)}</td>
                 <td><b>${escHtml(r.factor)}</b></td>
@@ -271,11 +275,17 @@
   function _syncAuditPodSelect() {
     const sel = $("aiAuditPodSelect");
     if (!sel) return;
-    const pods = (state.lastOverview && state.lastOverview.pods) || [];
-    const active = pods.filter((p) => p.enabled || p.running);
+    const config = state.podsData?.config?.pods;
+    const statuses = state.podsData?.proc_status?.pods || {};
+    const overview = state.lastOverview?.pods || [];
+    const active = Array.isArray(config)
+      ? config.filter(p => p.enabled || statuses[p.pod_id]?.running)
+      : overview.filter(p => p.enabled || p.running);
+    sel.disabled = !active.length;
+    $("btnRunBypassAudit").disabled = !active.length;
     const prev = sel.value;
     sel.innerHTML = active.length
-      ? active.map((p) => `<option value="${escHtml(p.pod_id)}">${escHtml(p.coin)} · ${escHtml(p.timeframe)} · ${escHtml(p.name || p.pod_id)}</option>`).join("")
+      ? active.map((p) => `<option value="${escHtml(p.pod_id)}">${escHtml(p.coins?.[0] || p.coin || p.pod_id)} · ${escHtml(p.timeframe)} · ${escHtml(p.name || p.pod_id)}</option>`).join("")
       : `<option value="">暂无运行仓位</option>`;
     if (prev && [...sel.options].some((o) => o.value === prev)) sel.value = prev;
   }
@@ -283,31 +293,52 @@
   function _renderAuditCompare(summary) {
     const box = $("aiAuditCompareBox");
     if (!box) return;
-    const raw = (summary && summary.raw) || { trades: 0, win_rate_pct: null, net_pnl_usdt: 0, max_dd_pct: 0 };
-    const flt = (summary && summary.filtered) || { trades: 0, win_rate_pct: null, net_pnl_usdt: 0, max_dd_pct: 0 };
-    const dl = (summary && summary.delta) || { trades: 0, win_rate_pct: null, net_pnl_usdt: 0, max_dd_pct: 0 };
-    const fmtWr = (v) => (v !== null && v !== undefined ? `${fmtNum(v, 1)}%` : "-");
+    const n = summary.settled_records || 0;
+    const groups = [["A 原始", summary.raw], ["B 规则", summary.rule], ["C DeepSeek", summary.filtered]];
+    const value = (x) => x == null ? "—" : fmtNum(x, 4, true);
     box.innerHTML = `
-      <div class="table-wrap">
-        <table class="ai-compare-table">
-          <thead>
-            <tr><th>指标（已结算 ${summary.settled_records || 0} / 总记录 ${summary.total_records || 0}）</th><th class="num">原始策略</th><th class="num">AI 审核后</th><th class="num">AI 增量</th></tr>
-          </thead>
-          <tbody>
-            <tr><td>交易次数</td><td class="num tabular">${raw.trades}</td><td class="num tabular">${flt.trades}</td><td class="num tabular">${fmtNum(dl.trades, 0, true)}</td></tr>
-            <tr><td>胜率</td><td class="num tabular">${fmtWr(raw.win_rate_pct)}</td><td class="num tabular">${fmtWr(flt.win_rate_pct)}</td><td class="num tabular ${_signedCls(dl.win_rate_pct)}">${dl.win_rate_pct !== null ? `${fmtNum(dl.win_rate_pct, 1, true)}%` : "-"}</td></tr>
-            <tr><td>净收益</td><td class="num tabular ${_signedCls(raw.net_pnl_usdt)}">${fmtNum(raw.net_pnl_usdt, 2, true)} U</td><td class="num tabular ${_signedCls(flt.net_pnl_usdt)}">${fmtNum(flt.net_pnl_usdt, 2, true)} U</td><td class="num tabular ${_signedCls(dl.net_pnl_usdt)}"><b>${fmtNum(dl.net_pnl_usdt, 2, true)} U</b></td></tr>
-            <tr><td>最大回撤</td><td class="num tabular">${fmtNum(raw.max_dd_pct, 2)}%</td><td class="num tabular">${fmtNum(flt.max_dd_pct, 2)}%</td><td class="num tabular ${_signedCls(dl.max_dd_pct)}">${fmtNum(dl.max_dd_pct, 2, true)}%</td></tr>
-          </tbody>
-        </table>
-      </div>
+      <div class="muted">已配对 ${n} / ${summary.total_records || 0} 笔 · 仅含两组审核均成功且在平仓前完成的闭环交易</div>
+      ${n ? `<div class="table-wrap"><table class="ai-compare-table">
+        <thead><tr><th>组别</th><th class="num">保留</th><th class="num">胜率</th><th class="num">净收益 U</th><th class="num">较 A 增量 U</th></tr></thead>
+        <tbody>${groups.map(([label,g],i) => `<tr><td>${label}</td><td class="num">${g.trades}</td>
+          <td class="num">${g.win_rate_pct == null ? "—" : fmtNum(g.win_rate_pct,1)+"%"}</td>
+          <td class="num ${_signedCls(g.net_pnl_usdt)}">${value(g.net_pnl_usdt)}</td>
+          <td class="num">${i ? value(g.net_pnl_usdt-summary.raw.net_pnl_usdt) : "—"}</td></tr>`).join("")}</tbody>
+      </table></div>
+      <div class="muted">未通过或等待按跳过计，含手续费和已归属资金费。仅模拟筛选效果，不模拟释放仓位后的再交易。</div>
+      <details style="margin-top:10px"><summary>按策略、币种、4H 行情和模型查看</summary>
+        ${(summary.segments || []).map(g => `<div style="margin:10px 0;overflow-wrap:anywhere">
+          <b>${escHtml(g.label)}</b> · ${g.n} 笔
+          <div class="muted tabular">原始 ${value(g.raw)} U　规则增量 ${value(g.rule-g.raw)} U　AI 增量 ${value(g.ai-g.raw)} U</div>
+        </div>`).join("")}
+      </details>` : ""}
     `;
   }
 
-  async function refreshAiAudit() {
-    _syncAuditPodSelect();
+  const toggle = $("shadowToggle");
+  if (toggle) toggle.addEventListener("click", async () => {
+    const enabled = toggle.dataset.enabled !== "true";
+    if (enabled && !window.confirm("将自动向 DeepSeek 发送新开仓的币种、方向、价格与公开行情，每日最多 12 次，可能计费。确认开启？")) return;
+    toggle.disabled = true;
     try {
+      await apiFetch("/api/ai/audit/settings", {method:"PUT", body:JSON.stringify({enabled})});
+      await refreshAiAudit();
+    } catch (err) {
+      showToast(err.message, "err");
+    } finally { toggle.disabled = false; }
+  });
+
+  async function refreshAiAudit() {
+    try {
+      _syncAuditPodSelect();
       const data = await apiFetch("/api/ai/audit", { cache: "no-store" });
+      $("shadowControls").hidden = !data.can_enable;
+      if ($("replayPanel")) {
+        $("replayPanel").hidden = !data.can_enable;
+        if (data.can_enable) window.loadReplayResults?.();
+      }
+      toggle.dataset.enabled = String(data.enabled);
+      toggle.textContent = data.enabled ? "关闭自动审核" : "开启自动审核";
       _renderAuditCompare(data.summary || {});
       const list = $("aiAuditRows");
       if (!list) return;
@@ -315,16 +346,18 @@
       const decMap = { APPROVE: ["同意", "pos"], REJECT: ["反对", "neg"], WAIT: ["等待", "warn-txt"] };
       list.innerHTML = rows.length
         ? rows.map((r) => {
-            const [dTxt, dCls] = decMap[r.ai_decision] || [r.ai_decision, "muted"];
+            const [dTxt, dCls] = decMap[r.ai_decision] || ["无结果", "muted"];
+            const labels = {pending:"审核中", open:"待完整平仓", late:"平仓后返回 · 排除", limit:"达到每日上限",
+              timeout:"审核中断", market_error:"行情不足", model_error:"模型不可用"};
             const stTxt = r.status === "settled"
               ? `已结算 <b class="${_signedCls(r.realized_pnl_usdt)}">${fmtNum(r.realized_pnl_usdt, 2, true)} U</b>`
-              : `<span class="muted">待平仓结算</span>`;
+              : `<span class="muted">${labels[r.status] || "未配对"}</span>`;
             const ts = (r.created_at || "").slice(5, 16).replace("T", " ");
             return `
               <div class="ai-audit-row">
                 <div class="ai-audit-row-head">
-                  <span><b>${escHtml(r.coin)}</b> · ${escHtml(r.timeframe)} · ${escHtml(r.signal_side)} · <span class="${dCls}" style="font-weight:700;">AI ${dTxt}</span></span>
-                  <span class="muted tabular" style="font-size:11.5px;">${escHtml(ts)} · ${escHtml(r.model_label || "")}</span>
+                  <span><b>${escHtml(r.coin)}</b> · ${escHtml(r.timeframe)} · ${escHtml(r.signal_side)} · <span class="${dCls}" style="font-weight:700;">规则 ${decMap[r.rule]?.[0] || "—"} · AI ${dTxt}</span></span>
+                  <span class="muted tabular" style="font-size:11.5px;">${escHtml(ts)} UTC · ${escHtml(r.strategy_id)} · ${escHtml(r.model_label || "")}</span>
                 </div>
                 <div style="font-size:12.5px;margin-top:4px;">${escHtml(r.ai_reason)}</div>
                 <div class="muted" style="font-size:11.5px;margin-top:3px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
@@ -334,8 +367,12 @@
               </div>
             `;
           }).join("")
-        : `<div class="muted" style="padding:12px 4px;font-size:12.5px;">暂无旁路审核记录，点击「记录旁路评估」开始积累样本。</div>`;
-    } catch (_) {}
+        : `<div class="muted" style="padding:12px 4px;font-size:12.5px;">${data.can_enable ? (data.enabled ? "等待新的普通策略开仓。" : "自动审核已关闭。") : "自动审核仅对主管理员开放。"}规则预览不写入记分卡。</div>`;
+    } catch (err) {
+      $("aiAuditCompareBox").textContent = "审核数据加载失败，请刷新重试";
+      $("aiAuditRows").textContent = "";
+      $("shadowControls").hidden = true;
+    }
   }
 
   // Event wiring
@@ -378,11 +415,11 @@
       const btn = $("btnRunBypassAudit");
       btn.disabled = true;
       try {
-        await apiFetch("/api/ai/audit/evaluate", {
+        const result = await apiFetch("/api/ai/audit/evaluate", {
           method: "POST",
           body: JSON.stringify({ pod_id: pid }),
         });
-        if (typeof showToast === "function") showToast("已记录旁路评估（不干预成交）", "ok");
+        $("auditPreview").textContent = "规则预览（不计分） · " + result.preview.reason;
         await refreshAiAudit();
       } catch (err) {
         if (typeof showToast === "function") showToast(`评估失败: ${err.message}`, "err");

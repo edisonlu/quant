@@ -55,6 +55,7 @@
   </style>
   <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
   <link rel="stylesheet" href="/static/css/app.css?v=33" />
+  <link rel="stylesheet" href="/static/css/replay.css?v=1" />
   <link rel="stylesheet" href="/static/css/d5-review.css?v=1">
   <link rel="stylesheet" href="/static/css/settings-layout.css?v=1">
   <link rel="stylesheet" href="/static/css/market-review.css?v=1">
@@ -475,7 +476,7 @@
           <div class="tab-bar" role="tablist" aria-label="AI 中心角色视图" style="border-bottom:none;">
             <button class="tab-btn active" type="button" data-ai-tab="audit">AI 策略审核</button>
             <button class="tab-btn" type="button" data-ai-tab="trader">AI 独立交易员</button>
-            <button class="tab-btn" type="button" data-ai-tab="researcher">AI 复盘诊断</button>
+            <button class="tab-btn" type="button" data-ai-tab="researcher">复盘诊断</button>
           </div>
         </div>
 
@@ -484,20 +485,60 @@
           <div class="panel" style="margin-bottom:14px;">
             <div class="panel-header">
               <div>
-                <span class="panel-title">旁路审核记分卡（不拦截交易，只验证增量）</span>
-                <div class="muted" style="font-size:12px; margin-top:2px;">评估普通策略当前信号质量并自动对照后续真实平仓盈亏</div>
+                <span class="panel-title">旁路审核 · 同一批开仓的三组对照</span>
+                <div class="muted" style="font-size:12px; margin-top:2px;">开仓成交后异步评估，仅使用入场价和开仓前已收盘的 4H 行情。不会改变订单。</div>
               </div>
               <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                <select id="aiAuditPodSelect" class="filter-select" aria-label="选择要评估的运行策略仓"></select>
-                <button type="button" class="btn btn-primary btn-sm" id="btnRunBypassAudit">记录旁路评估</button>
+                <select id="aiAuditPodSelect" class="filter-select" aria-label="选择要评估的运行策略仓" style="max-width:min(100%, 78vw)"><option value="">正在加载策略仓…</option></select>
+                <button type="button" class="btn btn-primary btn-sm" id="btnRunBypassAudit">规则预览</button>
                 <button type="button" class="btn btn-sm" id="btnRefreshAiAudit">刷新</button>
               </div>
             </div>
+            <div id="shadowControls" hidden style="margin:10px 0">
+              <button type="button" id="shadowToggle" class="btn btn-sm"></button>
+              <span class="muted">仅主管理员账户 · 独立使用 DeepSeek 密钥 · 每个 UTC 日最多 12 次，可能计费</span>
+            </div>
+            <div id="auditPreview" class="muted" role="status"></div>
             <div id="aiAuditCompareBox" class="ai-compare-wrap"></div>
             <div class="ai-audit-list" id="aiAuditRows">
-              <div class="muted" style="padding:12px 4px; font-size:12.5px;">暂无旁路审核记录，点击「记录旁路评估」开始积累样本。</div>
+              <div class="muted" style="padding:12px 4px; font-size:12.5px;">尚无自动审核记录。</div>
             </div>
           </div>
+
+          <section class="panel" id="replayPanel" hidden style="margin-bottom:14px; min-width:0">
+            <div class="panel-header" style="flex-wrap:wrap;gap:10px">
+              <div>
+                <span class="panel-title">历史审核效果 · 4H 策略</span>
+                <div class="muted">BTC / ETH 鳄鱼碎形 · SOL ATR 趋势 · 2021.06 至 2026.11</div>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:8px">
+                <select class="filter-select" id="replayScope" aria-label="样本范围">
+                  <option value="all">全部历史交易</option><option value="sample">首批抽样 100 笔</option>
+                </select>
+                <button class="btn btn-sm" id="replayLoad">刷新结果</button>
+              </div>
+            </div>
+            <div id="replayLoadStatus" role="status"></div>
+            <div id="replayBody" hidden>
+              <div style="margin:10px 0">
+                <div id="replayStatus" role="status" style="font-weight:600;line-height:1.7"></div>
+                <progress id="replayProgress" aria-label="回放总进度" style="width:100%;height:12px;accent-color:#2563eb"></progress>
+              </div>
+                <button class="btn btn-sm" id="replayStop" hidden>本笔完成后暂停</button>
+              <div id="replayResults"></div>
+              <details style="margin-top:12px"><summary>研究工具 · 手动回放与免费对照</summary>
+              <div id="replayBase"></div>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0">
+                <select id="replayBatch" class="filter-select" aria-label="本批交易笔数">
+                  <option value="1">试跑 1 笔</option><option value="10">最多 10 笔</option><option value="100">最多 100 笔</option><option value="0">全部剩余</option>
+                </select>
+                <button class="btn btn-primary btn-sm" id="replayRun">运行 DeepSeek 回放</button>
+              </div>
+              <p class="muted">按笔调用，可能计费，独立于线上审核额度。后台执行，可关闭页面。每笔最多重试 3 次，重试可能计费。历史回放不下单。</p>
+              </details>
+            </div>
+
+          </section>
 
           <div class="panel" id="aiSignalReviewPanel">
             <div class="reviewHead" style="margin-top:0;">
@@ -534,7 +575,7 @@
             </details>
           </div>
           <div class="panel" id="activePaperHint" style="display:none;">
-            <div class="muted" style="font-size:13px;">AI 独立交易员账户仅对主管理员可见；其他租户可使用「AI 策略审核」和「AI 复盘诊断」。</div>
+            <div class="muted" style="font-size:13px;">AI 独立交易员账户仅对主管理员可见；其他租户可使用「AI 策略审核」和「复盘诊断」。</div>
           </div>
         </div>
 
@@ -543,7 +584,7 @@
           <div class="panel" style="margin-bottom:14px;">
             <div class="panel-header">
               <div>
-                <span class="panel-title">AI 量化研究员 · 数据归因诊断</span>
+                <span class="panel-title">统计复盘 · 账本归因</span>
                 <div class="muted" style="font-size:12px; margin-top:2px;">基于已完成统计的账本归因与市场环境产出结论，每条附带样本依据</div>
               </div>
               <button type="button" class="btn btn-primary btn-sm" id="btnRunAiDiagnose">生成诊断报告</button>
@@ -1013,7 +1054,7 @@
               <span class="panel-title">策略体检与亏损归因</span>
               <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                 <div class="seg-group" id="diagScopeSeg" role="group" aria-label="体检统计范围">
-                  <button class="seg-btn active" type="button" data-diag-scope="active">当前在跑</button>
+                  <button class="seg-btn active" type="button" data-diag-scope="active">启用或运行中</button>
                   <button class="seg-btn" type="button" data-diag-scope="all">全部历史</button>
                 </div>
                 <button type="button" class="btn btn-sm" id="btnRefreshDiagnostics">刷新体检</button>
@@ -1028,13 +1069,13 @@
                 <thead>
                   <tr>
                     <th>策略</th>
-                    <th class="num">成交 / 平仓</th>
+                    <th class="num">成交 / 闭环</th>
                     <th class="num">胜率</th>
                     <th class="num">毛利</th>
                     <th class="num">手续费</th>
                     <th class="num">净盈亏</th>
-                    <th class="num">盈亏比 PF</th>
-                    <th class="num">去最佳单后</th>
+                    <th class="num">盈利因子 PF</th>
+                    <th class="num">闭环去最佳单</th>
                   </tr>
                 </thead>
                 <tbody id="diagStrategyBody"></tbody>
@@ -1044,7 +1085,7 @@
 
           <div class="panel" id="diagOfflineSection" style="display:none;">
             <div class="panel-header">
-              <span class="panel-title">历史回测 MFE / MAE 与市场状态适用性（离线归因报告）</span>
+              <span class="panel-title">历史回测与分行情表现 · MFE、MAE 和捕获率均为中位数</span>
               <span class="muted" style="font-size:11.5px;">含交易费 · 资金费 · 去前 5% 极端盈利</span>
             </div>
             <div class="table-wrap">
@@ -1669,7 +1710,7 @@
   <script src="/static/js/vendor/anime.min.js?v=1"></script>
   <script src="/static/js/vendor/ola.min.js?v=1"></script>
   <script src="/static/js/motion.js?v=1"></script>
-  <script src="/static/js/core.js?v=37"></script>
+  <script src="/static/js/core.js?v=38"></script>
   <script src="/static/js/market-review.js?v=2"></script>
   <script src="/static/js/active-paper.js?v=8"></script>
   <script src="/static/js/settings.js?v=9"></script>
@@ -1679,7 +1720,8 @@
   <script src="/static/js/backtest.js?v=5"></script>
   <script src="/static/js/pods.js?v=22"></script>
   <script src="/static/js/workshop.js?v=18"></script>
-  <script src="/static/js/platform.js?v=2"></script>
-  <script src="/static/js/app.js?v=11"></script>
+  <script src="/static/js/ai-replay.js?v=5"></script>
+  <script src="/static/js/platform.js?v=6"></script>
+  <script src="/static/js/app.js?v=12"></script>
 </body>
 </html>

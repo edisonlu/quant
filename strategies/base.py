@@ -5,6 +5,7 @@ daily loss circuit breaker, and contract-multiplier-aware order sizing.
 from __future__ import annotations
 
 import math
+import os
 from datetime import date
 from datetime import datetime
 from datetime import timezone
@@ -345,7 +346,7 @@ class BasePodStrategy(Strategy):
                         "pod_id": self.config.pod_id,
                         "coin": coin,
                         "instrument_id": inst_str,
-                        "strategy_id": type(self).__name__,
+                        "strategy_id": os.getenv("QL_POD_STRATEGY_ID") or type(self).__name__,
                         "side": event.order_side.name,
                         "action": action,
                         "reason": self._resolve_fill_reason(event, action),

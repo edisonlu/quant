@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+from web import shadow_review as shadow
+from web.ai_replay import Replay
 from pathlib import Path
 from typing import Any
 from typing import Literal
@@ -36,8 +39,27 @@ def _lifecycle_store() -> hub.LifecycleStore:
     return hub.LifecycleStore(st.ROOT_DIR / "state" / "quant.db")
 
 
-def _audit_store() -> hub.AIAuditStore:
-    return hub.AIAuditStore(st.ROOT_DIR / "state" / "quant.db")
+class ShadowSettings(BaseModel):
+    enabled: bool
+
+
+def _scan_owner():
+    owner = next((u for u in st.users_db.list_users()
+                  if u.is_legacy_owner and u.is_active and u.role == "admin"), None)
+    if owner:
+        ws = st.tenant_ws(owner)
+        db = FillsDB(ws.fills_db_path)
+        cfg = load_pods_config(ws.pods_path, create_if_missing=False)
+        shadow.scan(db, owner.id, {p.pod_id: p for p in cfg.pods})
+
+
+async def shadow_loop():
+    while True:
+        try:
+            await asyncio.to_thread(_scan_owner)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Shadow scan failed (%s)", type(exc).__name__)
+        await asyncio.sleep(20)
 
 
 def _read_doc(rel_path: str) -> str:
@@ -75,6 +97,7 @@ def api_strategies_lifecycle(user: UserRecord = Depends(st.current_user)) -> dic
     strat_perf = {x["key"]: x for x in diag["live"]["by_strategy"]}
     offline = diag.get("offline") or {}
 
+    frozen = hub.frozen_config(st.OUTPUT_DIR) if user.is_legacy_owner else ([], {})
     all_strats = list_registered_strategies(user_id=user.id, db_path=st.strategies_db.db_path)
     items: list[dict[str, Any]] = []
     for s in all_strats:
@@ -117,7 +140,7 @@ def api_strategies_lifecycle(user: UserRecord = Depends(st.current_user)) -> dic
                 "net_pnl_usdt": round(float(perf.get("net") if perf else (realized_sum - fees_sum)), 2),
                 "fees_usdt": round(float(perf.get("fees") if perf else fees_sum), 4),
                 "profit_factor": perf.get("profit_factor"),
-                "offline_diag": hub.match_offline_for_strategy(sid, str(s.get("name") or ""), offline),
+                "offline_diag": hub.match_offline_for_strategy(s, matching_pods, offline, frozen),
                 "pods": [
                     {
                         "pod_id": p.pod_id,
@@ -171,6 +194,10 @@ def api_research_diagnostics(
     if scope == "active":
         active_ids = {p.pod_id for p in cfg.pods if p.enabled or (proc_map.get(p.pod_id) or {}).get("running")}
     diag = hub.build_diagnostics(FillsDB(ws.fills_db_path), pod_name_map, st.OUTPUT_DIR, active_pod_ids=active_ids)
+    names = {s["strategy_id"]: s["name"] for s in list_registered_strategies(
+        user_id=user.id, db_path=st.strategies_db.db_path)}
+    for bucket in diag["live"]["by_strategy"]:
+        bucket["label"] = names.get(bucket["key"], bucket["label"])
     return {
         "scope": scope,
         **diag,
@@ -180,11 +207,21 @@ def api_research_diagnostics(
 @router.get("/api/ai/audit")
 def api_ai_audit(user: UserRecord = Depends(st.current_user)) -> dict[str, Any]:
     ws = st.tenant_ws(user)
-    store = _audit_store()
-    store.settle_from_fills(user.id, FillsDB(ws.fills_db_path))
-    summary = store.comparison_summary(user.id)
-    records = store.list_records(user.id, limit=80)
-    return {"summary": summary, "records": records}
+    return {**shadow.scorecard(FillsDB(ws.fills_db_path), user.id),
+            "can_enable": user.is_legacy_owner and user.role == "admin"}
+
+
+@router.put("/api/ai/audit/settings")
+def set_shadow(payload: ShadowSettings, user: UserRecord = Depends(st.require_admin)):
+    if not user.is_legacy_owner:
+        raise HTTPException(403, "仅初始管理员可开启模型旁路")
+    if payload.enabled:
+        try:
+            shadow.credentials()
+        except Exception:
+            raise HTTPException(400, "请先在系统设置中保存有效的 DeepSeek 密钥") from None
+    shadow.toggle(FillsDB(st.tenant_ws(user).fills_db_path), user.id, payload.enabled)
+    return {"enabled": payload.enabled}
 
 
 @router.post("/api/ai/audit/evaluate")
@@ -213,24 +250,7 @@ async def api_ai_audit_evaluate(
         "side": side,
     }
     verdict = hub.evaluate_bypass_deterministic(pod_row, regime)
-    sig_price = float(ls.get("entry_price") or regime.get("close") or 0.0)
-    saved = _audit_store().record(
-        {
-            "user_id": user.id,
-            "pod_id": target.pod_id,
-            "strategy_id": target.strategy_id,
-            "coin": coin,
-            "timeframe": target.timeframe,
-            "signal_side": side,
-            "signal_price": sig_price,
-            "regime_label": regime.get("label") or "",
-            "ai_decision": verdict["decision"],
-            "ai_reason": verdict["reason"],
-            "ai_risk": verdict["risk"],
-            "model_label": verdict["model_label"],
-        }
-    )
-    return {"ok": True, "record": saved, "summary": _audit_store().comparison_summary(user.id)}
+    return {"ok": True, "preview": verdict, "side": side}
 
 
 @router.post("/api/ai/diagnose")
@@ -243,3 +263,47 @@ async def api_ai_diagnose(user: UserRecord = Depends(st.current_user)) -> dict[s
     regimes = await asyncio.to_thread(hub.compute_market_regimes, coins)
     report = hub.generate_researcher_diagnosis(diag, regimes)
     return {"ok": True, "report": report}
+
+class ReplayBatch(BaseModel):
+    limit: Literal[0, 1, 10, 100]
+    size: Literal[100, 0]
+    version: str
+
+
+def _replay(user, size):
+    if not user.is_legacy_owner:
+        raise HTTPException(403, "仅主管理员可使用历史回放")
+    try:
+        return Replay(st.OUTPUT_DIR, st.tenant_ws(user).state_dir / "ai_replay.db", user.id, size)
+    except FileNotFoundError:
+        raise HTTPException(503, "尚未生成历史回放数据，请先运行 scripts.build_ai_replay") from None
+    except (ValueError, KeyError, TypeError):
+        raise HTTPException(503, "历史回放数据或模型配置有误") from None
+
+
+@router.get("/api/ai/replay")
+def replay_report(scope: Literal["sample", "all"] = "sample", user: UserRecord = Depends(st.require_admin)):
+    return _replay(user, 100 if scope == "sample" else 0).report()
+
+
+@router.post("/api/ai/replay/start")
+def replay_start(payload: ReplayBatch, user: UserRecord = Depends(st.require_admin)):
+    replay = _replay(user, payload.size)
+    try:
+        replay.start(payload.version, payload.limit or len(replay.rows))
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        detail = str(exc) if str(exc) in ("已有后台任务运行中", "已经全部完成", "数据或模型已改变，请刷新") else "请核对 DeepSeek 密钥和模型配置"
+        raise HTTPException(409, detail) from None
+    return replay.job()
+
+
+@router.get("/api/ai/replay/job")
+def replay_job(user: UserRecord = Depends(st.require_admin)):
+    return _replay(user, 100).job()
+
+
+@router.post("/api/ai/replay/pause")
+def replay_pause(user: UserRecord = Depends(st.require_admin)):
+    replay = _replay(user, 100)
+    replay.pause()
+    return replay.job()

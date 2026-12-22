@@ -3,16 +3,17 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 
-test("AI is a standalone route in the sidebar and mobile drawer", () => {
+test("AI is a standalone route in the sidebar and mobile tab bar", () => {
   const html = fs.readFileSync(__dirname+"/../ui/index.html","utf8");
   const core = fs.readFileSync(__dirname+"/../ui/js/core.js","utf8");
   assert.match(html, /class="nav-btn" data-view="ai"/);
   assert.match(html, /id="view-ai"[^]*?id="d5Report"/);
   assert.equal(html.match(/id="d5Report"/g).length,1);
   const routes = core.slice(core.indexOf("const _MORE_DRAWER_VIEWS"),core.indexOf("function syncRouteUrl"));
-  const result = vm.runInNewContext(routes+'\n_MORE_DRAWER_VIEWS.has(parseRouteFromHash().view)',
+  const result = vm.runInNewContext(routes+'\nparseRouteFromHash().view',
     {window:{location:{hash:"#/ai"}}});
-  assert.equal(result,true);
+  assert.equal(result,"ai");
+  assert.match(html, /class="mobile-tab-btn"[^>]+data-view="ai"/);
 });
 
 test("existing paper position stays ungraded when AI disabled", async () => {

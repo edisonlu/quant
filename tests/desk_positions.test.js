@@ -15,7 +15,7 @@ function setup(apiFetch) {
   for (const [, id] of page.matchAll(/id="([^"]+)"/g)) {
     elements[id] = { dataset: {}, addEventListener() {}, replaceChildren() { this.innerHTML = ""; } };
   }
-  const context = vm.createContext({ $: (id) => elements[id], apiFetch });
+  const context = vm.createContext({ window: {}, $: (id) => elements[id], apiFetch });
   vm.runInContext(core.slice(core.indexOf("function escHtml("), core.indexOf("function setAuthMode(")), context);
   vm.runInContext(script, context);
   return { context, elements };

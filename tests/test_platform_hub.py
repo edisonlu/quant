@@ -7,6 +7,10 @@ from datetime import timezone
 from pathlib import Path
 import tempfile
 import unittest
+import time
+from types import SimpleNamespace
+from unittest.mock import patch
+from web import shadow_review as shadow
 
 from app import app
 from fills_db import FillsDB
@@ -88,76 +92,69 @@ class PlatformHubTests(unittest.TestCase):
             self.assertEqual(store.derive_status(None, 0, 0), "draft")
             self.assertEqual(store.derive_status("candidate", 0, 0), "candidate")
 
-    def test_ai_audit_settlement_and_comparison(self) -> None:
+    def test_auto_review(self):
         with tempfile.TemporaryDirectory() as tmp:
-            db_path = Path(tmp) / "test.db"
-            fills = FillsDB(db_path)
-            fills.init_db()
-            audit = hub.AIAuditStore(db_path)
-            audit.record(
-                {
-                    "user_id": 1,
-                    "pod_id": "p1",
-                    "strategy_id": "st1",
-                    "coin": "BTC",
-                    "timeframe": "4H",
-                    "signal_ts": "2026-12-10T00:00:00+00:00",
-                    "signal_side": "LONG",
-                    "signal_price": 45000.0,
-                    "ai_decision": "APPROVE",
-                    "ai_reason": "ok",
-                    "ai_risk": "sl",
-                }
-            )
-            audit.record(
-                {
-                    "user_id": 1,
-                    "pod_id": "p2",
-                    "strategy_id": "st1",
-                    "coin": "ETH",
-                    "timeframe": "4H",
-                    "signal_ts": "2026-12-10T00:00:00+00:00",
-                    "signal_side": "LONG",
-                    "signal_price": 1500.0,
-                    "ai_decision": "REJECT",
-                    "ai_reason": "counter",
-                    "ai_risk": "drop",
-                }
-            )
-            fills.record_fill(
-                {
-                    "ts_utc": "2026-12-11T00:00:00+00:00",
-                    "pod_id": "p1",
-                    "coin": "BTC",
-                    "action": "CLOSE_LONG",
-                    "qty": 1.0,
-                    "price": 46000.0,
-                    "fee_usdt": 1.0,
-                    "realized_pnl_usdt": 21.0,
-                    "trade_id": "t1",
-                }
-            )
-            fills.record_fill(
-                {
-                    "ts_utc": "2026-12-11T01:00:00+00:00",
-                    "pod_id": "p2",
-                    "coin": "ETH",
-                    "action": "CLOSE_LONG",
-                    "qty": 1.0,
-                    "price": 1450.0,
-                    "fee_usdt": 1.0,
-                    "realized_pnl_usdt": -9.0,
-                    "trade_id": "t2",
-                }
-            )
-            settled_n = audit.settle_from_fills(1, fills)
-            self.assertEqual(settled_n, 2)
-            cmp = audit.comparison_summary(1)
-            self.assertEqual(cmp["raw"]["trades"], 2)
-            self.assertEqual(cmp["filtered"]["trades"], 1)
-            self.assertEqual(cmp["raw"]["net_pnl_usdt"], 10.0)
-            self.assertEqual(cmp["filtered"]["net_pnl_usdt"], 20.0)
-            self.assertEqual(cmp["delta"]["net_pnl_usdt"], 10.0)
+            db = FillsDB(Path(tmp) / "shadow.db")
+            pods = {"p": SimpleNamespace(coins=["BTC"], timeframe="4H", strategy_id="cust_a")}
+            now = time.time() - 5
+            def fill(i, action, delta, offset, pid="p"):
+                ts = now + offset
+                db.record_fill(dict(pod_id=pid, strategy_id="PerpRuleTPSL", action=action,
+                    coin="BTC", ts_ns=int(ts*1e9), ts_utc=datetime.fromtimestamp(ts,timezone.utc).isoformat(),
+                    price=100, trade_id=str(i), qty=1, fee_usdt=0 if action=="FUNDING" else 1,
+                    realized_pnl_usdt=delta))
+            fill(1,"OPEN_LONG",0,0)
+            bars = [dict(ts_ms=int(now*1000)-14400000*i, o=i,h=i+1,l=i-1,c=i)
+                    for i in range(80,-1,-1)]
+            with patch.object(shadow.time,"time",return_value=now-1):
+                shadow.toggle(db,1,True)
+            with patch.object(shadow,"credentials",return_value=(("","",""),"test")), \
+                 patch.object(hub,"_fetch_closed_4h_candles",return_value=bars), \
+                 patch.object(shadow.review_models,"structured",
+                    return_value=dict(decision="ACCEPT",model="test",reason="ok",risk="x")) as model:
+                shadow.scan(db,1,pods)
+                shadow.scan(db,1,pods)
+                self.assertEqual(model.call_count,1)
+                self.assertEqual(model.call_args.args[0]["bars_4h"][-1]["c"],1)
+            fill(2,"ADD_LONG",0,1)
+            fill(3,"REDUCE_LONG",6,6)
+            self.assertEqual(shadow.scorecard(db,1)["summary"]["settled_records"],0)
+            fill(4,"CLOSE_LONG",8,7)
+            self.assertEqual(shadow.scorecard(db,1)["summary"]["raw"]["net_pnl_usdt"],10)
+            fill(5,"FUNDING",-3,2,"__okx_funding__")
+            summary=shadow.scorecard(db,1)["summary"]
+            self.assertEqual(summary["raw"]["net_pnl_usdt"],7)
+            self.assertEqual(summary["filtered"]["net_pnl_usdt"],7)
+            self.assertEqual(summary["rule"]["trades"],0)
+            self.assertEqual(summary["segments"][0]["ai"],7)
+            self.assertFalse(shadow.scorecard(db,2)["records"])
+            diag=hub.build_diagnostics(db,{"p":{"strategy_id":"cust_a"}},Path(tmp),{"p"})["live"]
+            self.assertEqual(diag["closing_trades"],1)
+            self.assertEqual(diag["by_strategy"][0]["key"],"cust_a")
+            self.assertEqual(diag["by_strategy"][0]["net"],7)
+            self.assertEqual(hub.build_diagnostics(db,{},Path(tmp),set())["live"]["net_pnl_usdt"],0)
+
+    def test_no_credit_for_late_or_failed_reviews(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = FillsDB(Path(tmp)/"test.db")
+            now = time.time()-20
+            with patch.object(shadow.time,"time",return_value=now-1):
+                shadow.toggle(db,1,True)
+            pods = {}
+            for i in range(2):
+                pid = str(i)
+                pods[pid] = SimpleNamespace(coins=["BTC"], timeframe="4H",strategy_id="a")
+                for j, act in enumerate(["OPEN_LONG","CLOSE_LONG"]):
+                    db.record_fill(dict(pod_id=pid,coin="BTC",ts_ns=int((now+2*i+j)*1e9),
+                        trade_id=str(i*2+j),action=act,realized_pnl_usdt=5*j,qty=1,price=100))
+            bars = [dict(ts_ms=int(now*1000)-14400000*i,o=i,h=i+1,l=i-1,c=i) for i in range(80,0,-1)]
+            with patch.object(shadow,"credentials",return_value=(("","",""),"test")), \
+                 patch.object(hub,"_fetch_closed_4h_candles",return_value=bars), \
+                 patch.object(shadow.review_models,"structured",side_effect=[dict(decision="SKIP"),ValueError()]):
+                shadow.scan(db,1,pods)
+            result=shadow.scorecard(db,1)
+            self.assertEqual(result["summary"]["settled_records"],0)
+            self.assertEqual({r["status"] for r in result["records"]},{"late","model_error"})
 
     def test_diagnostics_and_today_pnl(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -195,10 +192,10 @@ class PlatformHubTests(unittest.TestCase):
             self.assertEqual(hub.compute_today_realized_pnl(fills, ["p1"]), 5.0)
             pm = {"p1": {"name": "SOL 趋势", "strategy_id": "s1", "coin": "SOL"}}
             diag_all = hub.build_diagnostics(fills, pm, Path(tmp))
-            self.assertEqual(diag_all["live"]["closing_trades"], 2)
+            self.assertEqual(diag_all["live"]["closing_trades"], 0)
             self.assertEqual(diag_all["live"]["net_pnl_usdt"], -15.0)
             diag_act = hub.build_diagnostics(fills, pm, Path(tmp), active_pod_ids={"p1"})
-            self.assertEqual(diag_act["live"]["closing_trades"], 1)
+            self.assertEqual(diag_act["live"]["closing_trades"], 0)
             self.assertEqual(diag_act["live"]["net_pnl_usdt"], 5.0)
 
     def test_match_offline_for_strategy(self) -> None:
@@ -212,13 +209,56 @@ class PlatformHubTests(unittest.TestCase):
                 {"strategy": "fractal4h", "coin": "BTC", "trend": "trend", "volatility": "high", "n": 5, "net": 40.0},
             ],
         }
-        m = hub.match_offline_for_strategy("cust_u1_abc", "BTC · 4H · 鳄鱼碎形 P2", offline)
-        self.assertIsNotNone(m)
-        self.assertEqual(m["samples"], 20)
-        self.assertEqual(m["net"], 80.0)
-        self.assertEqual(m["mfe"], 3.5)
-        self.assertEqual(m["capture"], 60.0)
-        self.assertIsNone(hub.match_offline_for_strategy("unknown_id", "未知策略", offline))
+        for r in offline["summary"]+offline["regime"]:
+            r["source"]="history"
+        cfg=dict(strategy_id="cust_a", timeframe="4H",coins=["BTC"],params={},leverage=1,
+                 initial_capital_usdt=500,margin_mode="cross",daily_loss_limit_pct=3)
+        spec=dict(strategy_id="cust_a",engine_type="rule",definition={"p":1})
+        frozen=([cfg],{"cust_a":dict(engine_type="rule",definition_json='{"p":1}')})
+        def match(**kwargs):
+            return hub.match_offline_for_strategy(spec,[SimpleNamespace(**{**cfg,**kwargs})],offline,frozen)
+        self.assertEqual(match()["samples"],10)
+        self.assertEqual(match()["net"],50)
+        self.assertEqual(match()["mfe"],4)
+        self.assertIsNone(match(timeframe="1H"))
+        self.assertIsNone(match(params={"p":2}))
+        spec["definition"]["p"]=3
+        self.assertIsNone(match())
+
+    def test_flip_and_ambiguous_funding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = FillsDB(root / "test.db")
+            def add(i,pid,action,before,after,pnl=0,fee=0):
+                db.record_fill(dict(pod_id=pid, action=action, ts_ns=i, coin="SOL", trade_id=str(i),
+                    pos_before=before, pos_after=after, realized_pnl_usdt=pnl, fee_usdt=fee, price=10))
+            add(1,"p","OPEN_LONG",0,1,fee=1)
+            add(2,"p","FLIP_TO_SHORT",1,-2,10,3)
+            add(3,"p","CLOSE_SHORT",-2,0,-1,1)
+            live=hub.build_diagnostics(db,{},root)["live"]
+            self.assertEqual(live["closed_net_usdt"],4)
+            self.assertEqual(live["profit_factor"],2)
+            add(4,"p","OPEN_LONG",0,1)
+            add(5,"q","OPEN_LONG",0,1)
+            add(6,"__okx_funding__","FUNDING",0,0,-5)
+            add(7,"p","CLOSE_LONG",1,0)
+            live=hub.build_diagnostics(db,{},root)["live"]
+            self.assertEqual(live["unassigned_funding_usdt"],-5)
+            self.assertEqual(live["closing_trades"],2)
+            self.assertEqual(live["net_pnl_usdt"],-1)
+            self.assertEqual(hub.build_diagnostics(db,{},root,{"p"})["live"]["funding_usdt"],0)
+
+    def test_only_history_shared(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/"research"
+            root.mkdir()
+            for name in ("summary","regime"):
+                (root/(name+".csv")).write_text("source,strategy,n\nOKX,private,9\nhistory,x,10\n")
+            (root/"factors.csv").write_text("key,n\nOKX-private,2\nhistory-BTC-x,3\n")
+            result=hub._load_offline_research(Path(tmp))
+            self.assertNotIn("private",str(result))
+            for k in ("summary","regime","factors"):
+                self.assertEqual(len(result[k]),1)
 
     def test_platform_routes_registered(self) -> None:
         from web.routers import platform as pr

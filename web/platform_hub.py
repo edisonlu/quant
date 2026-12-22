@@ -19,6 +19,7 @@ from typing import Any
 import requests
 
 from fills_db import FillsDB
+from web.trade_cycles import reconstruct
 
 BJ_TZ = timezone(timedelta(hours=8))
 
@@ -45,17 +46,6 @@ REGIME_META: dict[str, tuple[str, str, str]] = {
 _REGIME_CACHE_LOCK = threading.Lock()
 _REGIME_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 
-_CLOSING_ACTIONS = frozenset(
-    {
-        "CLOSE_LONG",
-        "CLOSE_SHORT",
-        "REDUCE_LONG",
-        "REDUCE_SHORT",
-        "FLIP_TO_LONG",
-        "FLIP_TO_SHORT",
-        "MANUAL_CLOSE",
-    }
-)
 _NON_TRADE_ACTIONS = frozenset({"FUNDING", "ADJUSTMENT"})
 
 
@@ -469,207 +459,25 @@ class LifecycleStore:
         return "draft"
 
 
-class AIAuditStore:
-    """Bypass AI strategy audit scorecard (record-only, never blocks orders)."""
-
-    def __init__(self, db_path: Path) -> None:
-        self.db_path = Path(db_path)
-
-    def _connect(self) -> sqlite3.Connection:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(self.db_path), timeout=10.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
-        return conn
-
-    def init_db(self) -> None:
-        with closing(self._connect()) as conn, conn:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS ai_audit_scores (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    user_id INTEGER NOT NULL,
-                    pod_id TEXT NOT NULL,
-                    strategy_id TEXT NOT NULL,
-                    coin TEXT NOT NULL,
-                    timeframe TEXT NOT NULL,
-                    signal_ts TEXT NOT NULL,
-                    signal_side TEXT NOT NULL,
-                    signal_price REAL NOT NULL,
-                    regime_label TEXT NOT NULL DEFAULT '',
-                    ai_decision TEXT NOT NULL,
-                    ai_reason TEXT NOT NULL DEFAULT '',
-                    ai_risk TEXT NOT NULL DEFAULT '',
-                    model_label TEXT NOT NULL DEFAULT '',
-                    linked_fill_id INTEGER,
-                    realized_pnl_usdt REAL,
-                    status TEXT NOT NULL DEFAULT 'open',
-                    created_at TEXT NOT NULL,
-                    settled_at TEXT
-                );
-                """
-            )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_ai_audit_user ON ai_audit_scores(user_id, created_at DESC);"
-            )
-            conn.commit()
-
-    def record(self, item: dict[str, Any]) -> dict[str, Any]:
-        self.init_db()
-        decision = str(item.get("ai_decision") or "WAIT").upper()
-        if decision not in ("APPROVE", "REJECT", "WAIT"):
-            decision = "WAIT"
-        now_iso = datetime.now(timezone.utc).isoformat()
-        with closing(self._connect()) as conn, conn:
-            cur = conn.execute(
-                """
-                INSERT INTO ai_audit_scores (
-                    user_id, pod_id, strategy_id, coin, timeframe, signal_ts,
-                    signal_side, signal_price, regime_label, ai_decision, ai_reason,
-                    ai_risk, model_label, status, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?);
-                """,
-                (
-                    int(item["user_id"]),
-                    str(item.get("pod_id") or ""),
-                    str(item.get("strategy_id") or ""),
-                    str(item.get("coin") or "").upper(),
-                    str(item.get("timeframe") or ""),
-                    str(item.get("signal_ts") or now_iso),
-                    str(item.get("signal_side") or "FLAT").upper(),
-                    _safe_float(item.get("signal_price")),
-                    str(item.get("regime_label") or ""),
-                    decision,
-                    str(item.get("ai_reason") or "")[:300],
-                    str(item.get("ai_risk") or "")[:300],
-                    str(item.get("model_label") or "规则基线"),
-                    now_iso,
-                ),
-            )
-            conn.commit()
-            rid = int(cur.lastrowid)
-        return self.get(rid) or {}
-
-    def get(self, row_id: int) -> dict[str, Any] | None:
-        self.init_db()
-        with closing(self._connect()) as conn:
-            row = conn.execute("SELECT * FROM ai_audit_scores WHERE id = ?;", (int(row_id),)).fetchone()
-        return dict(row) if row else None
-
-    def list_records(self, user_id: int, limit: int = 80) -> list[dict[str, Any]]:
-        self.init_db()
-        with closing(self._connect()) as conn:
-            rows = conn.execute(
-                "SELECT * FROM ai_audit_scores WHERE user_id = ? ORDER BY id DESC LIMIT ?;",
-                (int(user_id), max(1, min(200, int(limit)))),
-            ).fetchall()
-        return [dict(r) for r in rows]
-
-    def settle_from_fills(self, user_id: int, fills_db: FillsDB) -> int:
-        """Auto-settle open audit entries when a subsequent closing fill occurs for the same pod."""
-        self.init_db()
-        fills_db.init_db()
-        with closing(self._connect()) as conn:
-            open_rows = conn.execute(
-                "SELECT * FROM ai_audit_scores WHERE user_id = ? AND status = 'open' ORDER BY id ASC;",
-                (int(user_id),),
-            ).fetchall()
-        if not open_rows:
-            return 0
-        settled = 0
-        with closing(fills_db._connect()) as fconn:
-            for ar in open_rows:
-                fill = fconn.execute(
-                    """
-                    SELECT id, ts_utc, realized_pnl_usdt, fee_usdt, net_pnl_usdt
-                    FROM pod_fills
-                    WHERE pod_id = ? AND ts_utc > ? AND action IN (?, ?, ?, ?, ?, ?, ?)
-                    ORDER BY ts_utc ASC, id ASC LIMIT 1;
-                    """,
-                    (str(ar["pod_id"]), str(ar["signal_ts"]), *sorted(_CLOSING_ACTIONS)),
-                ).fetchone()
-                if fill is not None:
-                    net = float(fill["net_pnl_usdt"]) if fill["net_pnl_usdt"] is not None else (
-                        float(fill["realized_pnl_usdt"] or 0.0) - float(fill["fee_usdt"] or 0.0)
-                    )
-                    with closing(self._connect()) as conn, conn:
-                        conn.execute(
-                            """
-                            UPDATE ai_audit_scores
-                            SET linked_fill_id = ?, realized_pnl_usdt = ?, status = 'settled', settled_at = ?
-                            WHERE id = ?;
-                            """,
-                            (int(fill["id"]), round(net, 4), str(fill["ts_utc"]), int(ar["id"])),
-                        )
-                        conn.commit()
-                    settled += 1
-        return settled
-
-    @staticmethod
-    def _calc_group_stats(pnls: list[float], base_cap: float = 1500.0) -> dict[str, Any]:
-        n = len(pnls)
-        if not n:
-            return {"trades": 0, "win_rate_pct": None, "net_pnl_usdt": 0.0, "max_dd_pct": 0.0}
-        wins = sum(1 for x in pnls if x > 0)
-        net = sum(pnls)
-        eq = base_cap
-        peak = base_cap
-        max_dd = 0.0
-        for p in pnls:
-            eq += p
-            if eq > peak:
-                peak = eq
-            if peak > 0:
-                dd = (eq / peak - 1.0) * 100.0
-                if dd < max_dd:
-                    max_dd = dd
-        return {
-            "trades": n,
-            "win_rate_pct": round(wins / n * 100.0, 1),
-            "net_pnl_usdt": round(net, 2),
-            "max_dd_pct": round(max_dd, 2),
-        }
-
-    def comparison_summary(self, user_id: int) -> dict[str, Any]:
-        rows = self.list_records(user_id, limit=200)
-        settled = [r for r in rows if r.get("status") == "settled" and r.get("realized_pnl_usdt") is not None]
-        raw_pnls = [float(r["realized_pnl_usdt"]) for r in reversed(settled)]
-        flt_pnls = [float(r["realized_pnl_usdt"]) for r in reversed(settled) if r.get("ai_decision") == "APPROVE"]
-        raw = self._calc_group_stats(raw_pnls)
-        flt = self._calc_group_stats(flt_pnls)
-        return {
-            "total_records": len(rows),
-            "open_records": len(rows) - len(settled),
-            "settled_records": len(settled),
-            "raw": raw,
-            "filtered": flt,
-            "delta": {
-                "trades": flt["trades"] - raw["trades"],
-                "win_rate_pct": round(flt["win_rate_pct"] - raw["win_rate_pct"], 1)
-                if (flt["win_rate_pct"] is not None and raw["win_rate_pct"] is not None)
-                else None,
-                "net_pnl_usdt": round(flt["net_pnl_usdt"] - raw["net_pnl_usdt"], 2),
-                "max_dd_pct": round(flt["max_dd_pct"] - raw["max_dd_pct"], 2),
-            },
-        }
-
-
 def _load_offline_research(output_dir: Path) -> dict[str, Any]:
     rdir = output_dir / "research"
     summary_rows: list[dict[str, Any]] = []
     regime_rows: list[dict[str, Any]] = []
     factors_rows: list[dict[str, Any]] = []
 
-    def _read_csv(path: Path, limit: int = 80) -> list[dict[str, Any]]:
+    def _read_csv(path: Path) -> list[dict[str, Any]]:
         if not path.exists():
             return []
         try:
             with path.open("r", encoding="utf-8", errors="ignore", newline="") as f:
-                return list(csv.DictReader(f))[:limit]
+                return [r for r in csv.DictReader(f) if (
+                    r.get("key", "").startswith("history-") if path.name == "factors.csv"
+                    else r.get("source") == "history"
+                )]
         except Exception:
             return []
 
-    for r in _read_csv(rdir / "summary.csv", 60):
+    for r in _read_csv(rdir / "summary.csv"):
         summary_rows.append(
             {
                 "source": r.get("source") or "",
@@ -689,7 +497,7 @@ def _load_offline_research(output_dir: Path) -> dict[str, Any]:
                 "no_top5": round(_safe_float(r.get("no_top5")), 2) if r.get("no_top5") else None,
             }
         )
-    for r in _read_csv(rdir / "regime.csv", 60):
+    for r in _read_csv(rdir / "regime.csv"):
         if int(_safe_float(r.get("n"))) <= 0:
             continue
         regime_rows.append(
@@ -706,7 +514,7 @@ def _load_offline_research(output_dir: Path) -> dict[str, Any]:
                 "mae": round(_safe_float(r.get("mae")), 2) if r.get("mae") else None,
             }
         )
-    for r in _read_csv(rdir / "factors.csv", 40):
+    for r in _read_csv(rdir / "factors.csv"):
         factors_rows.append(
             {
                 "key": r.get("key") or "",
@@ -726,59 +534,61 @@ def _load_offline_research(output_dir: Path) -> dict[str, Any]:
     }
 
 
-def match_offline_for_strategy(
-    strategy_id: str,
-    strategy_name: str,
-    offline: dict[str, Any],
-) -> dict[str, Any] | None:
-    """Map a registered strategy to its offline MFE/MAE & regime research rows."""
-    if not offline or not offline.get("has_offline"):
-        return None
-    sid = str(strategy_id or "").lower()
-    sname = str(strategy_name or "").lower()
-    keys: set[str] = set()
-    if "atr_trend" in sid or "atr 趋势" in sname or "atr趋势" in sname:
-        keys.add("atr4h")
-    if "tsmom" in sid or "d5" in sname or "动量" in sname and "神经" not in sname:
-        keys.update({"D5", "momentum", "B15"})
-    if "neural" in sid or "神经动量" in sname:
-        keys.add("nm_1h_4h_be")
-    if "dip" in sid or "回调" in sname:
-        keys.add("dip_4h_1d_hwr")
-    if "grid" in sid or "网格" in sname:
-        keys.add("grid_15m_wide")
-    if "鳄鱼" in sname or "碎形" in sname or "fractal" in sid or "alligator" in sid:
-        keys.update({"fractal4h", "fa_1h_4h_be"})
-    if "turtle" in sid or "海龟" in sname:
-        keys.add("turtle")
-    if "squeeze" in sid or "收缩" in sname:
-        keys.add("squeeze")
-    if not keys:
-        return None
+def frozen_config(output_dir):
+    """Load only matching metadata, never return the private snapshot to clients."""
+    try:
+        root = output_dir / "research"
+        path = root / "snapshot.json"
+        if path.exists():
+            snapshot = json.loads(path.read_text(encoding="utf8"))
+        else:
+            # Deployment ships matching metadata only, never private fill snapshots.
+            import hashlib
+            snapshot = json.loads((root / "frozen_config.json").read_text(encoding="utf8"))
+            if any(hashlib.sha256((root / name).read_bytes()).hexdigest() != snapshot["hashes"][name]
+                   for name in ("summary.csv", "regime.csv")):
+                return [], {}
+        if isinstance(snapshot, dict):
+            return snapshot.get("pods", []), snapshot.get("defs", {})
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return [], {}
 
-    sum_rows = [r for r in (offline.get("summary") or []) if r.get("strategy") in keys and int(r.get("n") or 0) > 0]
-    reg_rows = [r for r in (offline.get("regime") or []) if r.get("strategy") in keys and int(r.get("n") or 0) > 0]
-    if not sum_rows:
+
+def match_offline_for_strategy(spec, pods, offline, frozen):
+    """Only the frozen 4H runs have a verifiable mapping to registered pods."""
+    sid = spec["strategy_id"]
+    configs, defs = frozen
+    if sid == "perp_atr_trend":
+        key = "atr4h"
+    elif sid in defs:
+        d = defs[sid]
+        try:
+            if d["engine_type"] != spec["engine_type"] or json.loads(d["definition_json"]) != spec["definition"]:
+                return None
+        except (ValueError, KeyError, TypeError):
+            return None
+        key = "fractal4h"
+    else:
         return None
-    total_n = sum(int(r["n"]) for r in sum_rows)
-    w_mfe = sum(float(r["mfe"]) * int(r["n"]) for r in sum_rows if r.get("mfe") is not None)
-    n_mfe = sum(int(r["n"]) for r in sum_rows if r.get("mfe") is not None)
-    w_mae = sum(float(r["mae"]) * int(r["n"]) for r in sum_rows if r.get("mae") is not None)
-    n_mae = sum(int(r["n"]) for r in sum_rows if r.get("mae") is not None)
-    w_cap = sum(float(r["capture"]) * int(r["n"]) for r in sum_rows if r.get("capture") is not None)
-    n_cap = sum(int(r["n"]) for r in sum_rows if r.get("capture") is not None)
-    net_sum = sum(float(r.get("net") or 0.0) for r in sum_rows)
-    fee_sum = sum(float(r.get("fees") or 0.0) for r in sum_rows)
-    return {
-        "samples": total_n,
-        "net": round(net_sum, 2),
-        "fees": round(fee_sum, 2),
-        "mfe": round(w_mfe / n_mfe, 2) if n_mfe else None,
-        "mae": round(w_mae / n_mae, 2) if n_mae else None,
-        "capture": round(w_cap / n_cap, 1) if n_cap else None,
-        "rows": sum_rows[:6],
-        "regimes": reg_rows[:8],
-    }
+    coins = set()
+    for p in pods:
+        for cfg in configs:
+            if (cfg.get("strategy_id") == sid == p.strategy_id and len(p.coins) == 1
+                    and p.timeframe.upper() == "4H"
+                    and all(cfg.get(k) == getattr(p, k) for k in
+                            ("coins", "timeframe", "params", "leverage", "initial_capital_usdt", "margin_mode", "daily_loss_limit_pct"))):
+                coins.update(p.coins)
+    def select(group):
+        return [r for r in offline.get(group, []) if r.get("source") == "history"
+                and r["strategy"] == key and r["coin"] in coins and r["n"] > 0]
+    rows = select("summary")
+    if not rows or len({r["coin"] for r in rows}) != len(rows):
+        return None
+    # Medians cannot be pooled by averaging group medians.
+    return dict(samples=sum(r["n"] for r in rows), net=round(sum(r["net"] for r in rows), 2),
+                fees=round(sum(r["fees"] for r in rows), 2), rows=rows, regimes=select("regime"),
+                **{k: rows[0].get(k) if len(rows) == 1 else None for k in ("mfe", "mae", "capture")})
 
 
 def build_diagnostics(
@@ -795,16 +605,8 @@ def build_diagnostics(
             for r in conn.execute("SELECT * FROM pod_fills ORDER BY ts_utc ASC, id ASC;").fetchall()
         ]
 
-    active_coins: set[str] = set()
-    if active_pod_ids is not None:
-        for pid in active_pod_ids:
-            meta = pod_name_map.get(pid) or {}
-            c = str(meta.get("coin") or "").upper()
-            if c:
-                for part in c.split("/"):
-                    if part.strip():
-                        active_coins.add(part.strip())
-
+    flows, trades = reconstruct(rows, pod_name_map)
+    unassigned = 0.0
     total_fees = 0.0
     total_funding = 0.0
     total_gross = 0.0
@@ -814,42 +616,25 @@ def build_diagnostics(
     by_strat: dict[str, dict[str, Any]] = {}
     by_coin: dict[str, dict[str, Any]] = {}
 
-    for r in rows:
-        act = str(r.get("action") or "")
-        pid = str(r.get("pod_id") or "")
-        coin = str(r.get("coin") or "").upper() or "账户"
-        if active_pod_ids is not None:
-            if act == "FUNDING":
-                if active_coins and coin not in active_coins:
-                    continue
-            elif act == "ADJUSTMENT":
-                continue
-            elif pid not in active_pod_ids:
-                continue
-        filtered_count += 1
-        meta = pod_name_map.get(pid) or {}
-        strat_key = str(r.get("strategy_id") or meta.get("strategy_id") or ("__funding__" if act in _NON_TRADE_ACTIONS else pid or "other"))
-        fee = _safe_float(r.get("fee_usdt"))
-        realized = _safe_float(r.get("realized_pnl_usdt"))
-        net = _safe_float(r.get("net_pnl_usdt"), realized - fee)
-
-        if act == "FUNDING":
+    for pid, coin, strat_key, realized, fee, net, funding in flows:
+        if active_pod_ids is not None and pid not in active_pod_ids:
+            continue
+        if funding:
             total_funding += net
-            continue
-        if act == "ADJUSTMENT":
-            continue
-
-        total_fees += fee
-        total_gross += realized
-        total_net += realized - fee
-        is_close = act in _CLOSING_ACTIONS
-
+            if pid is None:
+                unassigned += net
+                continue
+        else:
+            filtered_count += 1
+            total_fees += fee
+            total_gross += realized
+            total_net += net
         for bucket, key in ((by_strat, strat_key), (by_coin, coin)):
             b = bucket.setdefault(
                 key,
                 {
                     "key": key,
-                    "label": meta.get("name") or key if bucket is by_strat else key,
+                    "label": key,
                     "fills": 0,
                     "closes": 0,
                     "wins": 0,
@@ -859,17 +644,21 @@ def build_diagnostics(
                     "pnls": [],
                 },
             )
-            b["fills"] += 1
+            b["fills"] += int(not funding)
             b["fees"] += fee
             b["gross"] += realized
-            b["net"] += realized - fee
-            if is_close:
-                b["closes"] += 1
-                b["pnls"].append(net)
-                if net > 0:
-                    b["wins"] += 1
-        if is_close:
-            closing_pnls.append(net)
+            b["net"] += net
+
+    for trip in trades.values():
+        entry = trip["entry"]
+        if active_pod_ids is not None and entry["pod_id"] not in active_pod_ids:
+            continue
+        net = trip["net"]
+        closing_pnls.append(net)
+        for b in (by_strat[trip["sid"]], by_coin[entry["coin"].upper()]):
+            b["closes"] += 1
+            b["pnls"].append(net)
+            b["wins"] += int(net > 0)
 
     def _finalize(bucket: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         out = []
@@ -915,7 +704,7 @@ def build_diagnostics(
             {
                 "level": "err",
                 "title": "手续费侵蚀偏高",
-                "detail": f"累计交易手续费 {total_fees:.2f} U，已实现毛利 {total_gross:.2f} U（资金费率 {total_funding:+.2f} U）。需警惕小周期频繁交易。",
+                "detail": f"累计交易手续费 {total_fees:.2f} U，已实现毛利 {total_gross:.2f} U（资金费 {total_funding:+.2f} U）。需警惕小周期频繁交易。",
                 "sample_n": len(rows),
             }
         )
@@ -935,7 +724,7 @@ def build_diagnostics(
         insights.append(
             {
                 "level": "ok",
-                "title": "当前账本成本与回撤处于受控区间",
+                "title": "当前账本统计",
                 "detail": f"累计净盈亏（含资金费）{overall_net:+.2f} U，手续费 {total_fees:.4f} U，继续保持前向模拟验证。",
                 "sample_n": len(closing_pnls),
             }
@@ -944,6 +733,8 @@ def build_diagnostics(
     return {
         "live": {
             "total_fills": filtered_count,
+            "closed_net_usdt": round(sum(closing_pnls), 4),
+            "unassigned_funding_usdt": round(unassigned, 4),
             "closing_trades": len(closing_pnls),
             "win_rate_pct": round(wins_all / len(closing_pnls) * 100.0, 1) if closing_pnls else None,
             "gross_pnl_usdt": round(total_gross, 2),
@@ -965,19 +756,20 @@ def evaluate_bypass_deterministic(pod_row: dict[str, Any], regime: dict[str, Any
     reg_code = (regime or {}).get("code") or "unknown"
     reg_lbl = (regime or {}).get("label") or "未知"
     side = str(pod_row.get("side") or "FLAT").upper()
-    tf = str(pod_row.get("timeframe") or "4H").upper()
 
+    if reg_code == "unknown" or side == "FLAT":
+        return dict(decision="WAIT", reason="暂无持仓方向或有效行情", risk="不计入对照", model_label="规则基线")
     if side == "LONG" and reg_code in ("trend_down", "range_down"):
         return {
             "decision": "REJECT",
-            "reason": f"当前 {tf} 市场环境偏空（{reg_lbl}），逆势做多易冲高回落。",
+            "reason": f"当前 4H 市场环境偏空（{reg_lbl}），逆势做多易冲高回落。",
             "risk": "若放量反转突破关键压力位，可能错过右侧趋势。",
             "model_label": "规则基线",
         }
     if side == "SHORT" and reg_code in ("trend_up", "range_up"):
         return {
             "decision": "REJECT",
-            "reason": f"当前 {tf} 市场环境偏多（{reg_lbl}），逆势做空易遭逼空止损。",
+            "reason": f"当前 4H 市场环境偏多（{reg_lbl}），逆势做空易遭逼空止损。",
             "risk": "若遇重大利空突发下跌，可能错过左侧入场。",
             "model_label": "规则基线",
         }

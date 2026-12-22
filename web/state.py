@@ -794,7 +794,7 @@ class DemoProcessManager:
             ts_now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             popen_kwargs: dict[str, Any] = {
                 "cwd": str(ROOT_DIR),
-                "env": self.build_child_env(),
+                "env": {**self.build_child_env(), "QL_POD_STRATEGY_ID": target_pod.strategy_id},
                 "stdin": subprocess.DEVNULL,
                 "stderr": subprocess.STDOUT,
                 "close_fds": True,

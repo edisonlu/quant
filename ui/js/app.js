@@ -52,8 +52,9 @@ async function startWorkbench() {
   const initialRoute = parseRouteFromHash();
   if (typeof syncDeskCurveSlot === "function") syncDeskCurveSlot();
   switchDeskTab(state.deskTab);
-  switchView(initialRoute.view, { researchTab: initialRoute.researchTab, archiveTab: initialRoute.archiveTab, stratTab: initialRoute.stratTab, aiTab: initialRoute.aiTab });
   state.workbenchStarted = true;
+  switchView(initialRoute.view, { researchTab: initialRoute.researchTab, archiveTab: initialRoute.archiveTab, stratTab: initialRoute.stratTab, aiTab: initialRoute.aiTab });
+
   startPollingLoop();
 
   if (!state.resizeBound) {
@@ -97,7 +98,7 @@ async function completeAuthEntry(user) {
     ]);
     const r = parseRouteFromHash();
     switchDeskTab(state.deskTab);
-    switchView(r.view, { researchTab: r.researchTab });
+    switchView(r.view, r);
     startPollingLoop();
   }
 }
