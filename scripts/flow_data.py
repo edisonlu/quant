@@ -12,7 +12,7 @@ import requests
 
 ROOT = Path(__file__).resolve().parents[1] / "output/ai_active"
 DB = ROOT / "flow.sqlite3"
-COINS = ("BTC", "ETH", "SOL")
+from scripts.coin_pool import COINS
 HORIZONS = {"15m": 3, "1h": 12, "4h": 48}
 GUIDE = """
 15m.flow 是收盘前已采集的快照，end为UTC秒。spot为OKX币种现货，swap为USDT永续。

@@ -79,6 +79,7 @@
       add(line,"b",date(r.at)+" · "+r.coin+" · "+describe({...r,conflict_4h:r.conflict}));
       add(line,"div",actions[r.decision]+" · "+r.reason);
       add(line,"div","基准 "+fmt(r.price)+" · "+horizons(r),"muted");
+      if(r.delayed4!=null) add(line,"div","同一 4h 终点 · 信号收盘 "+fmt(r.r4)+"% · 晚 15 分钟 "+fmt(r.delayed4)+"%（未计成本）","muted");
     }
     if(!rows.childElementCount) add(rows,"div","最近 120 条候选中暂无匹配记录");
   }
@@ -102,7 +103,7 @@
     tabs(head,{"15m":"15 分钟","1h":"1 小时","4h":"4 小时"},interval,v=>interval=v);
     const grid=add(root,"div","","flowGrid");
     const show=(n,s="")=>n==null?"—":n+s;
-    for(const coin of ["BTC","ETH","SOL"]) {
+    for(const coin of Object.keys(data.coins)) {
       const item=add(grid,"section"),f=data.coins[coin];
       const title=add(item,"div","","flowBar");
       add(title,"strong",coin+" / USDT");
@@ -153,7 +154,49 @@
     }
     for(const x of r.recent) add(detail,"div",date(x.at)+" · "+x.coin+(x.side>0?" 多 ":" 空 ")+x.source+" · "+x.tags.join(" / "),"muted");
   }
+  let poolDirty=false, poolUser=null;
+  function renderPool(data){
+    const box=$("poolOptions"), save=$("poolSave");
+    if(!box || !data.universe) return;
+    if(poolUser!==state.currentUser){
+      poolUser=state.currentUser;
+      poolDirty=false;
+      $("poolNote").textContent="";
+    }
+    if(!poolDirty){
+      box.replaceChildren();
+      for(const coin of data.universe){
+        const label=add(box,"label","");
+        const check=document.createElement("input");
+        check.type="checkbox";
+        check.value=coin;
+        check.checked=data.selected.includes(coin);
+        check.onchange=()=>{poolDirty=true;save.disabled=false;$("poolNote").textContent="尚未保存";};
+        label.append(check," "+coin);
+      }
+      save.disabled=true;
+    }
+    const all=Object.values(data.coins||{});
+    const used=all.filter(r=>r.reserved||r.pos).length;
+    const calls=all.reduce((n,r)=>n+(r.day===Math.floor(data.heartbeat/86400)?r.calls:0),0);
+    const pnl=all.reduce((n,r)=>n+r.cash-400+(r.pos?r.pos.side*r.pos.qty*(r.price-r.pos.entry):0),0);
+    $("poolMetrics").textContent="已选 "+data.selected.length+" 币 · AI 占用 "+used+"/3 仓 · 共享权益 "+
+      (1200+pnl).toFixed(2)+" U · 今日审核 "+calls+"/36";
+  }
+  if($("poolSave")) $("poolSave").onclick=async()=>{
+    const coins=Array.from($("poolOptions").querySelectorAll("input:checked"),c=>c.value);
+    if(!coins.length){$("poolNote").textContent="至少选择一个币种，全部暂停请使用暂停新开仓";return;}
+    const save=$("poolSave");
+    save.disabled=true;
+    try{
+      await apiFetch("/api/admin/active-paper/pool",{method:"PUT",body:JSON.stringify({coins})});
+      poolDirty=false;
+      $("poolNote").textContent="已保存，下次扫描生效";
+      await load();
+    }catch(err){save.disabled=false;$("poolNote").textContent=err.message;}
+  };
   function render(data) {
+    renderPool(data);
     flows(data.flow);
     paused=data.paused;
     button.textContent=paused?"恢复新开仓":"暂停新开仓";
@@ -176,14 +219,18 @@
     const label=paused?"已暂停新开仓":data.mode!=="ready"?"模型未启用或不可用":"OKX 模拟盘 · 自动扫描";
     status.textContent=(stale?"后台更新延迟 · ":"")+label+" · "+data.provider+" · 心跳 "+date(data.heartbeat);
     for (const [coin,r] of Object.entries(data.coins)) {
+      if(data.selected && !data.selected.includes(coin) && !r.reserved && !r.pos) continue;
       const box=add(cards,"section");
       const p=r.pos, q=r.plan;
       const equity=r.cash+(p?p.side*p.qty*(r.price-p.entry):0);
       const title=add(box,"strong",coin+" / USDT");
       add(title,"span",p?(p.side===1?"持多":"持空"):r.reserved?"委托锁定":q?"待入场":/普通策略|已有/.test(r.status)?"互斥":"观察池");
-      add(box,"div","权益 "+equity.toFixed(2)+" U · "+((equity/400-1)*100).toFixed(2)+"%",equity>=400?"gain":"loss");
+      const closed=data.events.filter(e=>e.coin===coin&&e.action==="已平仓"&&e.delta!=null);
+      const wins=closed.filter(e=>e.delta>0).length;
+      add(box,"div","累计盈亏 "+(equity-400).toFixed(2)+" U · 近期平仓 "+closed.length+" 笔"+
+        (closed.length?" · 胜率 "+(100*wins/closed.length).toFixed(0)+"%":""),equity>=400?"gain":"loss");
       add(box,"div","累计手续费 "+fmt(r.fees??0)+" U · 资金费 "+fmt(r.funding??0)+" U","muted");
-      add(box,"div",r.status+" · 今日调用 "+(r.day===Math.floor(data.heartbeat/86400)?r.calls:0)+"/4");
+      add(box,"div",r.status+" · 今日调用 "+(r.day===Math.floor(data.heartbeat/86400)?r.calls:0)+"/"+(data.daily_limit||4));
       if(r.setup) add(box,"b",describe(r.setup));
       if(r.snapshot) context(box,r.snapshot);
       if(r.watch) add(box,"div","等待触及 "+fmt(r.watch.level)+(r.watch.side===1?" 后收回上方":" 后收回下方")+" · "+date(r.watch.expiry)+" 到期");
@@ -204,6 +251,7 @@
     for (const e of data.events) {
       const line=add(log,"article");
       add(line,"b",date(e.at)+" · "+e.coin+" · "+e.action);
+      if(e.tier) add(line,"small",(e.tier==="trial"?"轻仓":"标准仓")+(e.immediate?" · 即时委托":" · 延后委托"));
       if(e.setup) add(line,"div",describe(e.setup));
       add(line,"div",e.reason+(e.risk?" · "+e.risk:""));
       if(e.snapshot) {
@@ -211,7 +259,7 @@
         add(detail,"summary","查看信号时的量价与持仓量");
         context(detail,e.snapshot);
       }
-      if(e.plan) add(line,"small",e.model+" · "+fmt(e.plan.low)+" – "+fmt(e.plan.high));
+      if(e.plan) add(line,"small",(e.plan.tier==="trial"?"轻仓 · ":"")+e.model+" · "+fmt(e.plan.low)+" – "+fmt(e.plan.high));
       if(e.entry) add(line,"small","入场 "+fmt(e.entry)+" · 数量 "+fmt(e.qty));
       if(e.price) add(line,"small","退出 "+fmt(e.price)+" · 净盈亏 "+e.pnl.toFixed(3)+" U");
       if(e.delta!=null) add(line,"small",(e.fill&&Number(e.contracts)?e.contracts+" 张 @ "+e.fill+" · ":"")+fmt(e.delta)+" U");

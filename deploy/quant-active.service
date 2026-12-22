@@ -1,0 +1,19 @@
+[Unit]
+Description=Quant Lab AI OKX demo executor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=edison
+WorkingDirectory=/home/edison/quant-lab
+ExecStart=/home/edison/quant-lab/.venv/bin/python -u -m scripts.active_demo
+Restart=always
+RestartSec=20
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/home/edison/quant-lab/output/ai_active
+
+[Install]
+WantedBy=multi-user.target

@@ -100,3 +100,35 @@ class Signals(TestCase):
             self.assertIsNone(row["watch"])
             self.assertIsNone(row["plan"])
 
+
+    def test_demo_v2_retest(self):
+        cfg=("deepseek","ready",("","m",""),"dummy")
+        switch=dict(paused=False,version=2)
+        for decision in ["WAIT","TRIAL","LONG","SKIP"]:
+            book=a.initial()
+            row=book["coins"]["BTC"]
+            with patch.object(a,"write"),patch.object(a,"control",return_value=switch),patch.object(
+                    m,"market",return_value=self.frames),patch.object(a.time,"time") as now,patch.object(
+                    a.review_models,"structured") as ask:
+                now.return_value=self.t+15
+                ask.return_value=dict(decision="WAIT",entry="NONE",reason="w",risk="r")
+                a.tick(book,"BTC",self.t,cfg,switch,demo_v2=True)
+                self.assertEqual(row["watch"]["expiry"],self.t+7200)
+                row["calls"]=11
+                self.f.update(low=100.4)
+                ask.return_value=dict(decision=decision,entry="CLOSE" if decision in ("TRIAL","LONG") else "NONE",
+                                      reason="x",risk="r")
+                now.return_value+=900
+                a.tick(book,"BTC",self.t+900,cfg,switch,demo_v2=True)
+                self.assertEqual(row["calls"],12)
+                self.assertNotIn("WAIT",ask.call_args.args[4]["decision"]["enum"])
+                self.assertIsNone(row["watch"])
+                if decision in ("WAIT","SKIP"):
+                    self.assertEqual(row["status"],"SKIP")
+                    self.assertIsNone(row["plan"])
+                    now.return_value+=900
+                    a.tick(book,"BTC",self.t+1800,cfg,switch,demo_v2=True)
+                    self.assertEqual(ask.call_count,2)
+                else:
+                    self.assertEqual(row["plan"]["valid"],self.t+900)
+                    self.assertEqual(row["plan"]["tier"],"trial" if decision=="TRIAL" else "standard")

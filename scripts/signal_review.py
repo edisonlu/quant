@@ -32,6 +32,9 @@ def classify(frames, status, setup, reason, model):
     shape = setup or signals.candidate(frames) or signals.candidate(frames,shape_only=True)
     if not shape:
         return None
+    if actual and setup.get("policy")=="V2" and status in ("LONG","SHORT","SKIP","WAIT"):
+        tier = {"trial":"轻仓","standard":"标准仓"}.get(setup.get("tier"),"")
+        reason = "V2 " + tier + " · " + reason
     decision = status if actual and status in ("LONG","SHORT","WAIT","SKIP") else "FILTER"
     if decision=="FILTER":
         reason = status
@@ -99,6 +102,13 @@ def report(db,end):
     since=end-30*86400
     rows=[dict(r) for r in db.execute("""SELECT * FROM scans WHERE at>? AND at<=? AND kind IS NOT NULL
             ORDER BY at DESC,coin""",(since,end))]
+    # Compare signal close against the next close, with a common 4h exit.
+    for r in rows:
+        if r["decision"] in ("LONG","SHORT") and r["r4"] is not None:
+            nxt=db.execute("SELECT price FROM scans WHERE coin=? AND at=?",(r["coin"],r["at"]+STEP)).fetchone()
+            if nxt and nxt[0]>0:
+                end_price=r["price"]*(1+r["side"]*r["r4"]/100)
+                r["delayed4"]=round(r["side"]*(end_price/nxt[0]-1)*100,6)
     groups={}
     for name,conflict in (("all",None),("conflict",1),("regular",0)):
         subset=[r for r in rows if conflict is None or r["conflict"]==conflict]
@@ -134,7 +144,9 @@ class Observer:
         frames=trace.get("frames")
         state=blocked or row["status"]
         setup=row.get("setup") if frames and not blocked and row["last"]==end else None
-        args=(coin,end,frames,state,setup,row.get("reason",""),model)
+        # Immediate submission may already have changed the execution status.
+        state,setup,reason=trace.get("approval",(state,setup,row.get("reason","")))
+        args=(coin,end,frames,state,setup,reason,model)
         self.worker.submit(self._record,args)
         self.scheduled[coin]=end
 

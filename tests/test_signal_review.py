@@ -96,3 +96,14 @@ class Review(TestCase):
         r.insert(self.db,"ETH",self.t,f,"观察 · 未出现入场形态")
         self.assertEqual(r.report(self.db,self.t)["recent"][0]["decision"],"FILTER")
 
+
+
+class Timing(TestCase):
+    def test_same_horizon(self):
+        db=sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.row_factory=sqlite3.Row
+        db.executescript(r.SCHEMA)
+        db.execute("INSERT INTO scans(coin,at,kind,side,price,decision,r4) VALUES('ETH',900,'breakout',-1,100,'SHORT',10)")
+        db.execute("INSERT INTO scans(coin,at,price) VALUES('ETH',1800,95)")
+        self.assertAlmostEqual(r.report(db,15300)["recent"][0]["delayed4"],100*(1-90/95),places=5)

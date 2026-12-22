@@ -125,3 +125,35 @@ class DemoTests(TestCase):
                 g.reserve_regular("BTC")
             g.reserve_regular("ETH").unlink()
 
+
+    def test_trial_limits(self):
+        quote=dict(askPx="100")
+        for distance in (2,0.1):
+            standard=d.build(self.ins,dict(self.plan,distance=distance),400,quote)
+            trial=d.build(self.ins,dict(self.plan,distance=distance,tier="trial"),400,quote)
+            self.assertLessEqual(float(trial["body"]["sz"])*2,float(standard["body"]["sz"])+1e-8)
+            self.assertEqual(trial["stop"],standard["stop"])
+            self.assertEqual(len(trial["body"]["attachAlgoOrds"]),3)
+
+    def test_immediate_demo_quote(self):
+        for price in ("100","105"):
+            end=int(time.time())-10
+            self.row.update(last=end-900,plan=None)
+            def approve(*args,**kwargs):
+                self.assertTrue(kwargs["demo_v2"])
+                self.row.update(last=end,status="LONG",setup={},reason="approved",plan=dict(self.plan,signal_ts=end,tier="trial"))
+            trace={}
+            with patch.object(d,"owner_credentials",return_value=self.raw),patch.object(d,"allowed"),patch.object(
+                    d,"Demo") as cls,patch.object(d.ai,"tick",side_effect=approve),patch.object(d,"send") as send:
+                api=cls.return_value
+                api.positions.return_value=[]
+                api.pending.return_value=[]
+                api.check.return_value=self.ins
+                api.get.return_value=[dict(askPx=price,ts=time.time()*1000)]
+                d.process(self.book,"BTC",end,("deepseek","ready"),dict(paused=False),trace)
+                self.assertEqual(trace["approval"][0],"LONG")
+                self.assertEqual(send.call_count,int(price=="100"))
+                if send.called:
+                    self.assertTrue(send.call_args.args[-1]["immediate"])
+                else:
+                    self.assertIsNotNone(self.row["plan"])

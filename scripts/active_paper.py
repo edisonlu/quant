@@ -7,6 +7,7 @@ import time
 from datetime import datetime, timezone
 
 import requests
+from scripts import coin_pool
 from scripts import entry_signals as signals, market_review, review_models, review_store
 
 ROOT = Path(__file__).resolve().parents[1] / "output/ai_active"
@@ -32,9 +33,9 @@ def control():
     return data
 
 
-def initial():
+def initial(coins=COINS):
     return dict(events=[], coins={c:dict(cash=400., last=0, calls=0, day=-1, asked=0,
-                                         pos=None, plan=None, status="等待行情") for c in COINS})
+                                         pos=None, plan=None, status="等待行情") for c in coins})
 
 
 def event(book, coin, at, action, reason, **extra):
@@ -110,7 +111,7 @@ def candles(coin, end, last):
     return result
 
 
-def tick(book, coin, end, config, switch, save_path=BOOK, trace=None):
+def tick(book, coin, end, config, switch, save_path=BOOK, trace=None, *, demo_v2=False):
     row = book["coins"][coin]
     provider, mode, spec, key = config
     enabled = mode=="ready" and not switch["paused"]
@@ -163,8 +164,12 @@ def tick(book, coin, end, config, switch, save_path=BOOK, trace=None):
         return
     if row["day"]!=end//86400:
         row.update(day=end//86400,calls=0)
-    if row["calls"]>=4 or end-row["asked"]<3600:
-        row["status"] = "今日额度用完" if row["calls"]>=4 else "模型冷却中"
+    if demo_v2 and coin_pool.used(book,end//86400)>=coin_pool.DAILY:
+        row["status"]="共享审核额度用完"
+        return
+    limit, cooldown = (12, STEP) if demo_v2 else (4, 3600)
+    if row["calls"]>=limit or end-row["asked"]<cooldown:
+        row["status"] = "今日额度用完" if row["calls"]>=limit else "模型冷却中"
         return
     if time.time()-end>300 or control()!=switch:
         row["status"]="跳过延迟扫描"
@@ -172,29 +177,43 @@ def tick(book, coin, end, config, switch, save_path=BOOK, trace=None):
     direction = "LONG" if setup["side"]==1 else "SHORT"
     bands = signals.options(setup,fast["close"],distance)
     row.update(asked=end,calls=row["calls"]+1,status="请求模型中",reason="",risk="")
+    retest = setup["kind"]=="retest"
+    if demo_v2 and retest:
+        row["watch"] = None
     write(save_path,book)
+    trial = False
     try:
         packet = dict(coin=coin,frames=frames,candidate=direction,setup=signals.LABELS[setup["kind"]],
                       level=setup["level"],options=bands,stop_distance=distance,conflict_4h=setup["conflict_4h"])
-        result = review_models.structured(packet,key,provider,spec,signals.FIELDS,signals.PROMPT,"active_signal",900)
+        fields, prompt = signals.demo_policy(direction,retest) if demo_v2 else (signals.FIELDS,signals.PROMPT)
+        result = review_models.structured(packet,key,provider,spec,fields,prompt,"active_signal",900)
+        if demo_v2 and retest and result["decision"]=="WAIT":
+            result = dict(result,decision="SKIP",entry="NONE",reason="复测后仍要求等待，结束该信号")
+        if demo_v2 and result["decision"]=="TRIAL":
+            trial = True
+            result = dict(result, decision=direction)
         signals.check_answer(result,direction,bands)
         decision = result["decision"]
         now = int(time.time())
         if decision not in (direction,"SKIP","WAIT") or now-end>300 or control()!=switch:
             raise ValueError("invalid or stale")
     except Exception:
-        row["status"]="模型失败或信号失效"
+        row["status"]="复测未通过 · 模型无效或过期" if demo_v2 and retest else "模型失败或信号失效"
         event(book,coin,int(time.time()),"跳过",row["status"])
         return
+    if demo_v2:
+        setup.update(policy="V2",tier=("trial" if trial else "standard") if decision==direction else None)
     row.update(status=decision,reason=result["reason"],risk=result["risk"],watch=None)
     if decision=="WAIT":
-        row["watch"] = watch or dict(**setup,distance=distance,expiry=end+16*STEP,
+        row["watch"] = watch or dict(**setup,distance=distance,expiry=end+(8 if demo_v2 else 16)*STEP,
                                       version=switch["version"],provider=provider,model=spec[1])
     if decision==direction:
         ref = fast["close"] if result["entry"]=="CLOSE" else setup["level"]
         row["plan"] = dict(side=setup["side"],ref=ref,distance=distance,entry=result["entry"],
-                           **bands[result["entry"]],valid=end+STEP,
+                           **bands[result["entry"]],valid=end if demo_v2 else end+STEP,
                            expiry=end+16*STEP,version=switch["version"],provider=provider,model=spec[1])
+        if demo_v2:
+            row["plan"].update(policy="V2",tier=setup["tier"],signal_ts=end)
     event(book,coin,now,decision,result["reason"],risk=result["risk"],model=spec[1],plan=row["plan"],
           setup=setup,snapshot=row["snapshot"],watch=row["watch"])
 

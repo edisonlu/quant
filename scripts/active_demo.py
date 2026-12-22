@@ -8,6 +8,7 @@ from contextlib import closing
 from decimal import Decimal as D, ROUND_DOWN, ROUND_HALF_UP
 from urllib.parse import urlencode
 
+from scripts import coin_pool as pool
 from scripts import active_paper as ai, review_store, signal_review
 from scripts.demo_gate import DEMO, gate
 from web import state as st
@@ -38,7 +39,7 @@ def occupancy():
         # Only legacy processes without the order interlock need to be drained.
         if st.is_pid_alive(item["pid"]) and not item.get("ai_guard"):
             used.update(pods[pid].coins)
-    for coin in ai.COINS:
+    for coin in pool.COINS:
         if any(ai.ROOT.glob(f"ordinary-{coin}-*.pending")):
             used.add(coin)
     for r in st.read_all_pod_ledgers(st.ROOT_DIR/"state").values():
@@ -111,6 +112,8 @@ def build(ins,plan,cash,quote):
     dist = num(plan["distance"])
     cap = num(cash)
     size = min(cap/num(plan["high"]),cap*D(".005")/(dist+price*D(".0013")))
+    if plan.get("tier")=="trial":
+        size /= 2
     half = (size/ct/lot/2).to_integral_value(rounding=ROUND_DOWN)*lot
     if half<minimum or half<=0 or dist<tick*2:
         raise Blocked("风险预算不足以分两批止盈")
@@ -133,6 +136,8 @@ def send(book,coin,api,tx):
     with gate():
         raw = owner_credentials()
         allowed(raw,coin)
+        if coin not in pool.enabled() or pool.capacity(book)<=0:
+            raise Blocked("币种已停用或共享仓位已满")
         plan = row["plan"]
         provider,mode,spec,_ = review_store.runtime()
         switch = ai.control()
@@ -142,7 +147,8 @@ def send(book,coin,api,tx):
             raise Blocked("下单前校验未通过")
         tx.update(key=api.fingerprint,submitted=int(time.time()*1000),seen={},balance=row["cash"])
         row.update(tx=tx,plan=None,status="等待 OKX 确认")
-        ai.event(book,coin,int(time.time()),"委托","OKX 模拟 · "+tx["body"]["clOrdId"])
+        ai.event(book,coin,int(time.time()),"委托","OKX 模拟 · "+tx["body"]["clOrdId"],
+                 tier=tx.get("tier"),immediate=tx.get("immediate"),signal_ts=plan.get("signal_ts"))
         ai.write(DEMO,book)
     # Never resend a timed-out POST. Resolve the durable client ID by GET.
     response = st.signed_demo(api.raw,"POST","/api/v5/trade/order",tx["body"])
@@ -256,6 +262,12 @@ def process(book,coin,end,config,switch,trace=None):
     if row.get("tx"):
         reconcile(book,coin,api)
         return
+    if coin not in pool.enabled():
+        row.update(watch=None,plan=None,setup=None,last=end,status="已停用")
+        return
+    if pool.capacity(book)<=0:
+        row.update(watch=None,plan=None,setup=None,last=end,status="共享仓位或预算已满")
+        raise Blocked(row["status"])
     try:
         allowed(raw,coin)
     except Blocked:
@@ -266,10 +278,24 @@ def process(book,coin,end,config,switch,trace=None):
     plan = row["plan"]
     if not plan:
         if row["last"]<end and config[1]=="ready" and not switch["paused"]:
+            if book.get("pool_version"):
+                quote, = api.get("market/ticker",instId=api.inst)
+                if not pool.ready(quote):
+                    row.update(last=end,setup=None,watch=None)
+                    raise Blocked("成交额或买卖价差未达标")
             if api.positions() or api.pending():
                 row.update(watch=None,setup=None,snapshot=None)
                 raise Blocked("OKX 已有仓位或挂单")
-        ai.tick(book,coin,end,config,switch,save_path=DEMO,trace=trace)
+        ai.tick(book,coin,end,config,switch,save_path=DEMO,trace=trace,demo_v2=True)
+        plan = row["plan"]
+        if not plan or plan.get("signal_ts")!=end:
+            return
+        if trace is not None:
+            trace["approval"] = (row["status"], row["setup"], row["reason"])
+        ai.write(DEMO,book)
+        row["status"]="等待入场"
+        if time.time()-end <= 300:
+            try_entry(book,coin,api,plan,immediate=True)
         return
     now = time.time()
     if (switch["paused"] or switch["version"]!=plan["version"] or config[1]!="ready"
@@ -286,12 +312,39 @@ def process(book,coin,end,config,switch,trace=None):
         row.update(plan=None,status="行情中断或信号失效")
         ai.event(book,coin,int(now),"撤销",row["status"])
         return
+    try_entry(book,coin,api,plan,immediate=False)
+
+
+def try_entry(book,coin,api,plan,*,immediate):
+    row = book["coins"][coin]
     ins = api.check()
     quote, = api.get("market/ticker",instId=api.inst)
-    tx = build(ins,plan,row["cash"],quote)
+    if book.get("pool_version") and not pool.ready(quote):
+        raise Blocked("成交额或买卖价差未达标")
+    budget=min(row["cash"],pool.capacity(book))
+    if budget<=0:
+        raise Blocked("共享仓位或预算已满")
+    tx = build(ins,plan,budget,quote)
+    if immediate and time.time()-plan["signal_ts"]>300:
+        return
     if tx:
-        tx.update(quoted=int(quote["ts"])/1000)
+        tx.update(tier=plan.get("tier","standard"), immediate=immediate, quoted=int(quote["ts"])/1000)
         send(book,coin,api,tx)
+    elif immediate:
+        row["status"]="即时报价超出入场区间 · 等待下一根收盘"
+
+
+def expand(book):
+    for coin, defaults in ai.initial(pool.COINS)["coins"].items():
+        if coin not in book["coins"]:
+            book["coins"][coin]=dict(defaults,funding=0.,fees=0.,tx=None)
+    book.update(pool_version=1,shared_limit=pool.DAILY,slots=pool.SLOTS,slot_budget=pool.SLOT)
+
+
+def scan_order(book,end):
+    offset=(end//ai.STEP)%len(pool.COINS)
+    coins=pool.COINS[offset:]+pool.COINS[:offset]
+    return sorted(coins,key=lambda c:not pool.reserved(book["coins"][c]))
 
 
 def run():
@@ -307,13 +360,21 @@ def run():
                 row.update(funding=0.,fees=0.,tx=None)
             book.update(venue="OKX Demo")
             ai.write(DEMO,book)
+        expand(book)
         observer=signal_review.Observer()
         while True:
             end = (int(time.time())-10)//ai.STEP*ai.STEP
             config,switch = review_store.runtime(),ai.control()
-            book.update(mode=config[1],provider=config[0])
-            for coin in ai.COINS:
+            book.update(mode=config[1],provider=config[0],policy="V2",daily_limit=12)
+            selected=pool.enabled()
+            book["pool_enabled"]=selected
+            for coin in scan_order(book,end):
                 row = book["coins"][coin]
+                if coin not in selected and not pool.reserved(row):
+                    row.update(plan=None,watch=None,setup=None,last=end,status="已停用")
+                    continue
+                if row["last"]>=end and not (row.get("tx") or row.get("plan")):
+                    continue
                 trace={}
                 blocked="AI 持仓或订单对账" if row.get("tx") else "已有待入场计划" if row.get("plan") else None
                 fresh=row["last"]<end or bool(blocked)
@@ -330,6 +391,8 @@ def run():
                 ai.write(DEMO,book)
                 if fresh and not switch["paused"] and config[1]=="ready":
                     observer.capture(coin,end,trace,row,blocked,config[2][1])
+            book["heartbeat"]=int(time.time())
+            ai.write(DEMO,book)
             time.sleep(25)
 
 

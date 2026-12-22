@@ -34,7 +34,7 @@ from pods_store import read_all_pod_ledgers
 from users_store import UserRecord
 from web import platform_hub as hub
 from web import state as st
-from scripts import active_paper, review_models, review_store
+from scripts import active_paper, review_models, review_store, coin_pool
 from scripts.demo_gate import DEMO
 from scripts import review_view, flow_view
 from scripts import market_review
@@ -852,6 +852,8 @@ def active_snapshot(_admin: UserRecord = Depends(st.require_admin)):
         book = json.loads(DEMO.read_text(encoding="utf8")) if DEMO.exists() else {}
         for row in book.get("coins",{}).values():
             row["reserved"] = bool(row.pop("tx",None))
+        book["universe"] = coin_pool.COINS
+        book["selected"] = coin_pool.enabled()
         book["review"] = review_view.snapshot()
         try:
             book["flow"] = flow_view.snapshot(st.tenant_ws(_admin).fills_db_path)
@@ -860,6 +862,24 @@ def active_snapshot(_admin: UserRecord = Depends(st.require_admin)):
         return dict(**book, **active_paper.control())
     except (OSError, ValueError, KeyError, TypeError):
         raise HTTPException(503, "模拟账本不可用") from None
+
+
+class ActivePool(BaseModel):
+    coins: list[str]
+
+
+@router.put("/api/admin/active-paper/pool")
+def active_pool(payload: ActivePool, _admin: UserRecord = Depends(st.require_admin)):
+    if not _admin.is_legacy_owner:
+        raise HTTPException(403,"仅初始管理员可修改 AI 币种池")
+    try:
+        selected = coin_pool.validate(payload.coins)
+    except ValueError as exc:
+        raise HTTPException(400,str(exc)) from None
+    with st.gate():
+        coin_pool.CONFIG.parent.mkdir(parents=True,exist_ok=True)
+        active_paper.write(coin_pool.CONFIG,selected)
+    return {"selected":selected}
 
 
 @router.post("/api/admin/active-paper")

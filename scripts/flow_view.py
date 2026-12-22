@@ -85,9 +85,11 @@ def snapshot(fills):
         with closing(f.read(fills)) as db:
             rows = db.execute("""SELECT coin,ts_ns,action,strategy_id,price FROM pod_fills
                 WHERE ts_ns>=? AND action IN ('OPEN_LONG','OPEN_SHORT') AND abs(pos_before)<1e-9
-                AND coin IN ('BTC','ETH','SOL') AND price>0 ORDER BY ts_ns DESC""",(start*10**9,))
+                AND price>0 ORDER BY ts_ns DESC""",(start*10**9,))
             events = []
             for c,ns,act,strategy,price in rows:
+                if c not in f.COINS:
+                    continue
                 side = 1 if act=="OPEN_LONG" else -1
                 t = ns//10**9
                 values = []
