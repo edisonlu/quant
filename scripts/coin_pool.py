@@ -27,14 +27,22 @@ def enabled():
         return []  # keep reconciliation alive while blocking new orders
 
 
-def ready(quote):
+def liquidity_issue(quote):
     try:
         bid,ask,last,volume=(float(quote[k]) for k in ("bidPx","askPx","last","volCcy24h"))
-        return (all(math.isfinite(v) and v>0 for v in (bid,ask,last,volume))
-                and ask>=bid and ask-bid <= MAX_SPREAD*(bid+ask)/2
-                and last*volume>=MIN_VOLUME)
+        if all(math.isfinite(v) and v>0 for v in (bid,ask,last,volume)) and ask>=bid:
+            if ask-bid > MAX_SPREAD*(bid+ask)/2:
+                return "买卖价差过大"
+            if last*volume<MIN_VOLUME:
+                return "成交额不足"
+            return ""
     except (TypeError,KeyError,ValueError):
-        return False
+        pass
+    return "报价数据缺失"
+
+
+def ready(quote):
+    return not liquidity_issue(quote)
 
 
 def used(book,day):

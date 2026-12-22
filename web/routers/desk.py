@@ -36,7 +36,8 @@ from web import platform_hub as hub
 from web import state as st
 from scripts import active_paper, review_models, review_store, coin_pool
 from scripts.demo_gate import DEMO
-from scripts import review_view, flow_view
+import sqlite3
+from scripts import review_view, flow_view, trade_funnel
 from scripts import market_review
 from fastapi import Request
 from starlette.concurrency import run_in_threadpool
@@ -862,6 +863,18 @@ def active_snapshot(_admin: UserRecord = Depends(st.require_admin)):
         return dict(**book, **active_paper.control())
     except (OSError, ValueError, KeyError, TypeError):
         raise HTTPException(503, "模拟账本不可用") from None
+
+
+@router.get("/api/admin/active-paper/funnel")
+def active_funnel(days: int = 1, coin: str = "", _admin: UserRecord = Depends(st.require_admin)):
+    if not _admin.is_legacy_owner:
+        raise HTTPException(403, "仅初始管理员可访问模拟账户")
+    if days not in (1, 7, 30) or (coin and coin not in coin_pool.COINS):
+        raise HTTPException(400, "请选择有效币种和统计周期")
+    try:
+        return trade_funnel.snapshot(days,coin)
+    except sqlite3.Error:
+        raise HTTPException(503, "交易漏斗暂时不可用") from None
 
 
 class ActivePool(BaseModel):

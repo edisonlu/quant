@@ -263,7 +263,7 @@ function updateCurrentUserUI(user) {
   state.currentUser = user || null;
   if ($("activePaper")) {
     $("activePaper").hidden = user?.role !== "admin" || !user?.is_legacy_owner;
-    for (const id of ["activeCards","activeLog","activeStatus","reviewStats","reviewRows","priorRows"]) $(id)?.replaceChildren();
+    for (const id of ["activeCards","activeLog","activeStatus","poolMetrics","funnelBody","reviewStats","reviewRows","priorRows"]) $(id)?.replaceChildren();
     if ($("reviewScope")) $("reviewScope").onclick=null;
     if ($("priorReview")) $("priorReview").hidden=true;
     $("activeSwitch").disabled = true;

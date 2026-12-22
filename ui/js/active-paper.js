@@ -195,7 +195,81 @@
       await load();
     }catch(err){save.disabled=false;$("poolNote").textContent=err.message;}
   };
+  let funnelRequest=0;
+  function drawFunnel(root,data){
+    const opened=root.querySelector("details")?.open;
+    root.replaceChildren();
+    if(!data.first){
+      add(root,"p","此范围暂无新开仓扫描记录。完整漏斗从功能上线后开始采集，按 15 分钟收盘更新。","muted");
+      return;
+    }
+    const c=data.counts;
+    add(root,"div","本期首根 "+date(data.first)+" · 按币种和 15 分钟收盘去重，已有计划或持仓的复查不重复计入。","muted");
+    const grid=add(root,"div","","funnelStages");
+    for(const [key,label] of Object.entries({scans:"入场扫描",shapes:"原始形态",reviews:"请求 AI",approved:"批准",fills:"开仓成交"})){
+      const box=add(grid,"section");
+      add(box,"span",label,"muted");
+      add(box,"b",String(c[key]||0));
+      const bar=add(box,"progress");
+      bar.max=c.scans;
+      bar.value=c[key]||0;
+      bar.setAttribute("aria-label",label+"占扫描次数");
+    }
+    const parts=(obj,labels)=>Object.entries(labels).map(([k,v])=>v+" "+(obj[k]||0)).join(" · ");
+    if(c.missing) add(root,"div","另有 "+c.missing+" 条形态记录缺失或待同步，尚未计入方向复盘。","muted");
+    add(root,"div","形态　"+parts(data.shapes,kinds));
+    add(root,"div","审核　"+parts(data.decisions,{"标准仓":"标准仓","轻仓":"轻仓","等待":"等待","放弃":"放弃","审核异常":"异常"}));
+    const rate=c.orders?((c.fills||0)/c.orders*100).toFixed(1)+"%":"—";
+    add(root,"div","执行　提交 "+(c.orders||0)+" · 待入场或确认 "+(c.pending||0)+" · 委托成交率 "+rate+" · 已平仓 "+(c.closed||0));
+    add(root,"div","账单　平仓净收益 "+(c.closed?fmt(data.net)+" U":"—")+" · 手续费 "+fmt(data.fees)+" U · 资金费 "+fmt(data.funding)+" U");
+    add(root,"div","按原信号时间归集。费用含未平仓账单，平仓净收益已包含该笔已结费用。","muted");
+    add(root,"div","未入场及受阻原因　"+(data.blocks.map(([label,n])=>label+" "+n).join(" · ")||"暂无"));
+    add(root,"div","同一计划每种受阻原因只记一次，后续仍可能成交。","muted");
+    if(!data.recent.length){
+      add(root,"div","暂无可按方向复盘的未成交形态。","muted");
+      return;
+    }
+    add(root,"strong","未成交形态的后续表现");
+    const wrap=add(root,"div");
+    wrap.style.overflowX="auto";
+    const table=add(wrap,"table"),head=table.createTHead().insertRow(),body=table.createTBody();
+    for(const label of ["原因","样本","1 小时","4 小时","12 小时"]) add(head,"th",label);
+    for(const [label,g] of Object.entries(data.groups)){
+      const tr=body.insertRow();
+      add(tr,"td",label);
+      add(tr,"td",String(g.n));
+      for(const h of [1,4,12]){
+        const a=g[h];
+        add(tr,"td",a.n?pct(a.mean)+" · "+a.positive+"/"+a.n:"待结算");
+      }
+    }
+    add(root,"div","从信号收盘价计算方向平均涨跌，做空取反。分数为有利数 / 已结算数。仅统计有方向的信号，等待与复测分开计算，未扣成本，不等同可实现利润。","muted");
+    const detail=add(root,"details");
+    detail.open=!!opened;
+    add(detail,"summary","查看最近 "+data.recent.length+" 条未成交形态");
+    for(const r of data.recent){
+      const line=add(detail,"article");
+      add(line,"b",date(r.at)+" · "+r.coin+" "+(r.side===1?"多":"空")+" · "+(kinds[r.kind]||r.kind)+" · "+r.reason);
+      add(line,"div",horizons(r),"muted");
+    }
+  }
+  async function refreshFunnel(universe){
+    const root=$("funnelBody"),coin=$("funnelCoin"),days=$("funnelDays");
+    if(!root || !universe) return;
+    if(coin.options.length===1){
+      for(const c of universe) coin.add(new Option(c,c));
+      coin.onchange=days.onchange=()=>{root.textContent="正在更新…";refreshFunnel(universe);};
+    }
+    const req=++funnelRequest,user=state.currentUser;
+    try{
+      const data=await apiFetch("/api/admin/active-paper/funnel?"+new URLSearchParams({coin:coin.value,days:days.value}),{cache:"no-store"});
+      if(req===funnelRequest && user===state.currentUser) drawFunnel(root,data);
+    }catch(err){
+      if(req===funnelRequest && user===state.currentUser) root.textContent="漏斗读取失败 · "+err.message;
+    }
+  }
   function render(data) {
+    refreshFunnel(data.universe);
     renderPool(data);
     flows(data.flow);
     paused=data.paused;

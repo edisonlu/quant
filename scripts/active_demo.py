@@ -9,7 +9,7 @@ from decimal import Decimal as D, ROUND_DOWN, ROUND_HALF_UP
 from urllib.parse import urlencode
 
 from scripts import coin_pool as pool
-from scripts import active_paper as ai, review_store, signal_review
+from scripts import active_paper as ai, review_store, signal_review, trade_funnel
 from scripts.demo_gate import DEMO, gate
 from web import state as st
 
@@ -115,7 +115,9 @@ def build(ins,plan,cash,quote):
     if plan.get("tier")=="trial":
         size /= 2
     half = (size/ct/lot/2).to_integral_value(rounding=ROUND_DOWN)*lot
-    if half<minimum or half<=0 or dist<tick*2:
+    if dist<tick*2:
+        raise Blocked("止损距离不足两个价格档位")
+    if half<minimum or half<=0:
         raise Blocked("风险预算不足以分两批止盈")
     def target(mult):
         px = price+s*dist*num(mult)
@@ -145,7 +147,7 @@ def send(book,coin,api,tx):
                 or time.time()>=plan["expiry"] or mode!="ready" or provider!=plan["provider"]
                 or spec[1]!=plan["model"] or abs(time.time()-tx["quoted"])>8):
             raise Blocked("下单前校验未通过")
-        tx.update(key=api.fingerprint,submitted=int(time.time()*1000),seen={},balance=row["cash"])
+        tx.update(signal_ts=plan.get("signal_ts"),key=api.fingerprint,submitted=int(time.time()*1000),seen={},balance=row["cash"])
         row.update(tx=tx,plan=None,status="等待 OKX 确认")
         ai.event(book,coin,int(time.time()),"委托","OKX 模拟 · "+tx["body"]["clOrdId"],
                  tier=tx.get("tier"),immediate=tx.get("immediate"),signal_ts=plan.get("signal_ts"))
@@ -156,7 +158,7 @@ def send(book,coin,api,tx):
     if result["sCode"]=="0" and result["ordId"]:
         tx["ordId"]=result["ordId"]
     elif result["sCode"] in ("51000","51008","51020","51076","51083","51089","51091","51092","51093","51121"):
-        ai.event(book,coin,int(time.time()),"拒单","OKX "+result["sCode"])
+        ai.event(book,coin,int(time.time()),"拒单","OKX "+result["sCode"],signal_ts=tx.get("signal_ts"))
         row.update(tx=None,status="OKX 拒单 "+result["sCode"])
     else:
         raise Blocked("订单待核对 · "+result["sCode"])
@@ -194,7 +196,7 @@ def account(book,coin,bills):
         if funding:
             row["funding"] += float(pnl)
         ai.event(book,coin,int(b["ts"])//1000,label,"OKX 账单 "+bid,
-                 delta=float(pnl+fee),fee=float(fee),fill=b.get("px",""),contracts=str(abs(qty)))
+                 signal_ts=tx.get("signal_ts"),delta=float(pnl+fee),fee=float(fee),fill=b.get("px",""),contracts=str(abs(qty)))
 
 
 def reconcile(book,coin,api):
@@ -211,7 +213,7 @@ def reconcile(book,coin,api):
             if api.positions() or api.pending():
                 raise Blocked("撤单后仍有订单或仓位")
             row.update(tx=None,status="未成交 · 已撤单")
-            ai.event(book,coin,int(time.time()),"撤单","OKX 未全额成交")
+            ai.event(book,coin,int(time.time()),"撤单","OKX 未全额成交",signal_ts=tx.get("signal_ts"))
             return
         if order["state"]!="filled" or D(order["accFillSz"])!=D(body["sz"]):
             raise Blocked("委托尚未确认")
@@ -251,7 +253,7 @@ def reconcile(book,coin,api):
         raise Blocked("等待完整成交账单")
     if now-tx.setdefault("flat",now)<60000 or api.pending() or api.positions():
         return
-    ai.event(book,coin,now//1000,"已平仓","本轮净盈亏（含手续费、已结资金费）",delta=row["cash"]-tx["balance"])
+    ai.event(book,coin,now//1000,"已平仓","本轮净盈亏（含手续费、已结资金费）",signal_ts=tx.get("signal_ts"),delta=row["cash"]-tx["balance"])
     row.update(tx=None,status="已平仓 · 对账完成")
 
 
@@ -282,7 +284,7 @@ def process(book,coin,end,config,switch,trace=None):
                 quote, = api.get("market/ticker",instId=api.inst)
                 if not pool.ready(quote):
                     row.update(last=end,setup=None,watch=None)
-                    raise Blocked("成交额或买卖价差未达标")
+                    raise Blocked(pool.liquidity_issue(quote))
             if api.positions() or api.pending():
                 row.update(watch=None,setup=None,snapshot=None)
                 raise Blocked("OKX 已有仓位或挂单")
@@ -300,7 +302,7 @@ def process(book,coin,end,config,switch,trace=None):
     now = time.time()
     if (switch["paused"] or switch["version"]!=plan["version"] or config[1]!="ready"
             or config[0]!=plan["provider"] or config[2][1]!=plan["model"] or now>=plan["expiry"]):
-        row.update(plan=None,status="过期或配置变化",last=end)
+        row.update(plan=None,status="计划过期" if now>=plan["expiry"] else "暂停或配置变化",last=end)
         ai.event(book,coin,int(now),"撤销",row["status"])
         return
     if now<plan["valid"] or end<=row["last"]:
@@ -320,7 +322,7 @@ def try_entry(book,coin,api,plan,*,immediate):
     ins = api.check()
     quote, = api.get("market/ticker",instId=api.inst)
     if book.get("pool_version") and not pool.ready(quote):
-        raise Blocked("成交额或买卖价差未达标")
+        raise Blocked(pool.liquidity_issue(quote))
     budget=min(row["cash"],pool.capacity(book))
     if budget<=0:
         raise Blocked("共享仓位或预算已满")
@@ -330,8 +332,8 @@ def try_entry(book,coin,api,plan,*,immediate):
     if tx:
         tx.update(tier=plan.get("tier","standard"), immediate=immediate, quoted=int(quote["ts"])/1000)
         send(book,coin,api,tx)
-    elif immediate:
-        row["status"]="即时报价超出入场区间 · 等待下一根收盘"
+    else:
+        row["status"]="报价未到入场区间 · 等待下一根收盘"
 
 
 def expand(book):
@@ -362,6 +364,8 @@ def run():
             ai.write(DEMO,book)
         expand(book)
         observer=signal_review.Observer()
+        funnel=trade_funnel.Recorder()
+        funnel.resume(book,(int(time.time())-10)//ai.STEP*ai.STEP)
         while True:
             end = (int(time.time())-10)//ai.STEP*ai.STEP
             config,switch = review_store.runtime(),ai.control()
@@ -375,7 +379,9 @@ def run():
                     continue
                 if row["last"]>=end and not (row.get("tx") or row.get("plan")):
                     continue
-                trace={}
+                previous=row.get("plan") or row.get("tx") or {}
+                trace={"origin":previous.get("signal_ts"),"busy":bool(previous)}
+                before=book["events"][0] if book["events"] else None
                 blocked="AI 持仓或订单对账" if row.get("tx") else "已有待入场计划" if row.get("plan") else None
                 fresh=row["last"]<end or bool(blocked)
                 try:
@@ -389,6 +395,8 @@ def run():
                     print(coin,type(exc).__name__)
                 book["heartbeat"]=int(time.time())
                 ai.write(DEMO,book)
+                if trace["busy"] or (not switch["paused"] and config[1]=="ready"):
+                    funnel.capture(coin,end,trace,row,blocked if blocked==row["status"] else None,book["events"],before)
                 if fresh and not switch["paused"] and config[1]=="ready":
                     observer.capture(coin,end,trace,row,blocked,config[2][1])
             book["heartbeat"]=int(time.time())

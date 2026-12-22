@@ -59,7 +59,7 @@
   <link rel="stylesheet" href="/static/css/d5-review.css?v=1">
   <link rel="stylesheet" href="/static/css/settings-layout.css?v=1">
   <link rel="stylesheet" href="/static/css/market-review.css?v=1">
-  <link rel="stylesheet" href="/static/css/active-paper.css?v=4">
+  <link rel="stylesheet" href="/static/css/active-paper.css?v=5">
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -572,6 +572,18 @@
               <span id="poolNote" role="status" class="muted"></span>
               <p class="muted">取消勾选将停止新入场，已有持仓继续管理。每轮要求模拟合约 24h 估算成交额至少 1,000 万 U，买卖价差不超过 0.10%。</p>
             </details>
+            <section id="tradeFunnel">
+              <div class="flowBar">
+                <strong>交易漏斗与错失机会</strong>
+                <div class="flowTabs">
+                  <select id="funnelCoin" aria-label="漏斗币种"><option value="">全部币种</option></select>
+                  <select id="funnelDays" aria-label="漏斗周期">
+                    <option value="1">近 24 小时</option><option value="7">近 7 天</option><option value="30">近 30 天</option>
+                  </select>
+                </div>
+              </div>
+              <div id="funnelBody">正在读取扫描记录…</div>
+            </section>
             <div id="activeCards"></div>
             <details><summary>信号与成交历史</summary><div id="activeLog"></div></details>
             <details><summary>模拟规则与费用</summary>
@@ -1718,9 +1730,9 @@
   <script src="/static/js/vendor/anime.min.js?v=1"></script>
   <script src="/static/js/vendor/ola.min.js?v=1"></script>
   <script src="/static/js/motion.js?v=1"></script>
-  <script src="/static/js/core.js?v=38"></script>
+  <script src="/static/js/core.js?v=39"></script>
   <script src="/static/js/market-review.js?v=2"></script>
-  <script src="/static/js/active-paper.js?v=10"></script>
+  <script src="/static/js/active-paper.js?v=11"></script>
   <script src="/static/js/settings.js?v=9"></script>
   <script src="/static/js/review-settings.js?v=5"></script>
   <script src="/static/js/desk.js?v=30"></script>

@@ -38,3 +38,16 @@
 #reviewStats .loss{color:var(--loss)}
 @media(max-width:600px){#reviewStats .reviewGrid{font-size:11px;line-height:1.5}#reviewScope{min-height:40px}#reviewStats .reviewGrid>*{padding:7px 2px}}
 @media(max-width:980px){#activeCards{grid-template-columns:1fr}#activePaper button{min-height:40px}}
+
+#tradeFunnel{margin:14px 0;padding:14px 0;border-block:1px solid var(--border)}
+#tradeFunnel select{font-size:13px;min-height:32px;max-width:150px}
+.funnelStages{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:12px 0}
+.funnelStages section{padding:10px 12px;border:1px solid var(--border);border-radius:7px;background:var(--bg-elevated)}
+.funnelStages b{display:block;font-size:20px;line-height:1.4}
+.funnelStages progress{display:block;width:100%;height:6px;margin-top:6px;accent-color:var(--accent)}
+#tradeFunnel details{margin-top:8px}
+#tradeFunnel summary{cursor:pointer;color:var(--accent)}
+#tradeFunnel table{width:100%;min-width:520px;font-size:12px}
+#tradeFunnel :is(th,td){text-align:left;border-bottom:1px solid var(--border);padding:6px}
+#tradeFunnel article{padding:8px 0;border-bottom:1px solid var(--border)}
+@media(max-width:760px){.funnelStages{grid-template-columns:repeat(2,minmax(0,1fr))}.funnelStages section:first-child{grid-column:1/-1}}
