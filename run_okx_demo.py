@@ -14,12 +14,19 @@ from nautilus_trader.adapters.okx import OKXDataClientConfig
 from nautilus_trader.adapters.okx import OKXExecClientConfig
 from nautilus_trader.adapters.okx import OKXLiveDataClientFactory
 from nautilus_trader.adapters.okx import OKXLiveExecClientFactory
+from nautilus_trader.adapters.okx.data import OKXDataClient
+from nautilus_trader.adapters.okx.execution import OKXExecutionClient
+from nautilus_trader.adapters.okx.factories import get_cached_okx_http_client
+from nautilus_trader.adapters.okx.factories import get_cached_okx_instrument_provider
 from nautilus_trader.adapters.okx.providers import OKXInstrumentProvider
 from nautilus_trader.config import InstrumentProviderConfig
 from nautilus_trader.config import LiveExecEngineConfig
 from nautilus_trader.config import LoggingConfig
 from nautilus_trader.config import TradingNodeConfig
 from nautilus_trader.core import nautilus_pyo3
+from nautilus_trader.core.uuid import UUID4
+from nautilus_trader.execution.messages import GeneratePositionStatusReports
+from nautilus_trader.execution.reports import ExecutionMassStatus
 from nautilus_trader.core.nautilus_pyo3 import OKXContractType
 from nautilus_trader.core.nautilus_pyo3 import OKXEnvironment
 from nautilus_trader.core.nautilus_pyo3 import OKXInstrumentType
@@ -35,6 +42,7 @@ from config_store import resolve_proxy_url
 from pods_store import DEFAULT_STATE_PATH
 from pods_store import PodConfig
 from pods_store import PodPortfolioConfig
+from pods_store import PodStateStore
 from pods_store import detect_pod_conflicts
 from pods_store import load_pods_config
 from pods_store import pod_state_file
@@ -76,6 +84,183 @@ def build_instrument_ids(coins: list[str]) -> list[str]:
     return [f"{c.strip().upper()}-USDT-SWAP.OKX" for c in coins if c.strip()]
 
 
+def ledger_is_flat(rows: dict) -> bool:
+    return all(
+        float(row["virtual_qty"]) == 0 and not row.get("reconciliation")
+        and not (row.get("rule_state") or {}).get("pending")
+        for row in rows.values()
+    )
+
+
+class GuardedExecutionClient(OKXExecutionClient):
+    @staticmethod
+    def _guarded():
+        return os.getenv("QL_AI_INTERLOCK")=="1"
+
+    async def _reserve(self, inst):
+        from scripts.demo_gate import reserve_regular
+        try:
+            return await asyncio.to_thread(reserve_regular,str(inst).split("-")[0])
+        except Exception:
+            self._log.warning(f"AI demo interlock: skipping {inst}")
+            return None
+
+    async def _release_after(self, path, orders):
+        while not all(o.is_closed for o in orders):
+            await asyncio.sleep(0.5)
+        # Allow the fill handler to commit the independent strategy ledger.
+        await asyncio.sleep(1)
+        path.unlink(missing_ok=True)
+
+    async def _guard_orders(self, command, orders, submit):
+        if not self._guarded():
+            return await submit(command)
+        path = await self._reserve(command.instrument_id)
+        if not path:
+            for order in orders:
+                self.generate_order_denied(strategy_id=order.strategy_id,instrument_id=order.instrument_id,
+                    client_order_id=order.client_order_id,reason="AI demo position or pending reconciliation",
+                    ts_event=self._clock.timestamp_ns())
+            return
+        try:
+            await submit(command)
+        finally:
+            self.create_task(self._release_after(path,orders))
+
+    async def _submit_order(self,command):
+        await self._guard_orders(command,[command.order],super()._submit_order)
+
+    async def _submit_order_list(self,command):
+        await self._guard_orders(command,command.order_list.orders,super()._submit_order_list)
+
+    async def _cancel_all_orders(self,command):
+        if not self._guarded():
+            return await super()._cancel_all_orders(command)
+        path = await self._reserve(command.instrument_id)
+        if path:
+            await super()._cancel_all_orders(command)
+            path.unlink(missing_ok=True)
+
+
+class FlatPodExecutionClient(GuardedExecutionClient):
+    """Use a current snapshot only for a clean, single-instrument cold start."""
+
+    async def generate_mass_status(self, lookback_mins=None):
+        ids = self._config.instrument_provider.load_ids
+        if len(ids) != 1 or self._cache.orders() or self._cache.positions():
+            return await super().generate_mass_status(lookback_mins)
+        inst = InstrumentId.from_str(str(next(iter(ids))))
+        self.reconciliation_active = True
+        try:
+            # A bulk positions response omits flat contracts. An instrument-specific
+            # request returns an explicit FLAT report, or no report on API failure.
+            # Check orders first so an order filled during startup is seen as a position.
+            orders = await self._http_client.request_order_status_reports(
+                account_id=self.pyo3_account_id,
+                instrument_id=nautilus_pyo3.InstrumentId.from_str(str(inst)),
+                start=None, end=None, open_only=True,
+            )
+            positions = await self.generate_position_status_reports(
+                GeneratePositionStatusReports(
+                    instrument_id=inst, start=None, end=None, command_id=UUID4(),
+                    ts_init=self._clock.timestamp_ns(),
+                )
+            )
+            if orders is None or not positions:
+                raise RuntimeError(f"Cannot verify startup orders/position for {inst}")
+            if (not orders and len(positions) == 1 and positions[0].instrument_id == inst
+                    and positions[0].signed_decimal_qty == 0
+                    and not self._cache.orders() and not self._cache.positions()):
+                # A truncated trade history may begin with a reduce-only close.
+                # There is no outstanding trade lifecycle to reconstruct here.
+                status = ExecutionMassStatus(
+                    client_id=self.id, account_id=self.account_id, venue=self.venue,
+                    report_id=UUID4(), ts_init=self._clock.timestamp_ns(),
+                )
+                status.add_position_reports(positions)
+                self._log.info(f"Verified flat startup snapshot for {inst}, no open orders")
+                return status
+        finally:
+            self.reconciliation_active = False
+        return await super().generate_mass_status(lookback_mins)
+
+
+class FlatPodExecFactory(OKXLiveExecClientFactory):
+    client_type = FlatPodExecutionClient
+
+    @classmethod
+    def create(cls, loop, name, config, msgbus, cache, clock):
+        if config.environment != OKXEnvironment.DEMO:
+            raise ValueError("Demo pods only")
+        client = get_cached_okx_http_client(
+            api_key=config.api_key, api_secret=config.api_secret,
+            api_passphrase=config.api_passphrase, environment=config.environment,
+            base_url=config.base_url_http or nautilus_pyo3.get_okx_http_base_url(config.region),
+            timeout_secs=config.http_timeout_secs, max_retries=config.max_retries,
+            retry_delay_ms=config.retry_delay_initial_ms, retry_delay_max_ms=config.retry_delay_max_ms,
+            proxy_url=config.proxy_url,
+        )
+        provider = get_cached_okx_instrument_provider(
+            client=client, instrument_types=config.instrument_types,
+            contract_types=config.contract_types, instrument_families=config.instrument_families,
+            load_spreads=config.load_spreads, config=config.instrument_provider,
+        )
+        return cls.client_type(
+            loop=loop, name=name, config=config, msgbus=msgbus, cache=cache,
+            clock=clock, client=client, instrument_provider=provider,
+        )
+
+
+class GuardedExecFactory(FlatPodExecFactory):
+    client_type = GuardedExecutionClient
+
+
+class PublicBarsClient(OKXDataClient):
+    """Use the public market for prices, never for demo contract definitions."""
+
+    def _handle_instrument_update(self, pyo3_instrument):
+        # Public websocket instruments can have different lot sizes or IDs.
+        # Keep the demo provider's specs for the lifetime of this process.
+        return
+
+
+class PublicBarsFactory(OKXLiveDataClientFactory):
+    @staticmethod
+    def create(loop, name, config, msgbus, cache, clock):
+        if config.environment != OKXEnvironment.LIVE or any(
+            (config.api_key, config.api_secret, config.api_passphrase)
+        ):
+            raise ValueError("Public market data must be anonymous")
+        # This adapter resolves absent REST credentials from the environment.
+        # Supply fixed, non-secret placeholders as in _fetch_demo_instruments.
+        params = dict(api_key="public-only",api_secret="public-only",api_passphrase="public-only",
+                      base_url=nautilus_pyo3.get_okx_http_base_url(config.region),
+                      timeout_secs=config.http_timeout_secs, max_retries=config.max_retries,
+                      retry_delay_ms=config.retry_delay_initial_ms,
+                      retry_delay_max_ms=config.retry_delay_max_ms, proxy_url=config.proxy_url)
+        prices = get_cached_okx_http_client(environment=OKXEnvironment.LIVE, **params)
+        if prices.api_key != "public-only":
+            raise ValueError("Unexpected credentials on public client")
+        specs = get_cached_okx_http_client(environment=OKXEnvironment.DEMO, **params)
+        provider = get_cached_okx_instrument_provider(
+            client=specs, instrument_types=config.instrument_types,
+            contract_types=config.contract_types, instrument_families=config.instrument_families,
+            load_spreads=config.load_spreads, config=config.instrument_provider,
+        )
+        return PublicBarsClient(loop=loop, name=name, config=config, msgbus=msgbus,
+                                cache=cache, clock=clock, client=prices, instrument_provider=provider)
+
+
+def public_bars_enabled():
+    # Other tenants retain their existing feed until explicitly migrated.
+    if os.getenv("QUANT_LAB_ISOLATED_ENV")=="1" and not GuardedExecutionClient._guarded():
+        return False
+    mode = os.getenv("QL_DEMO_MARKET_DATA","public")
+    if mode not in ("public","demo"):
+        raise ValueError("QL_DEMO_MARKET_DATA must be public or demo")
+    return mode=="public"
+
+
 def build_node_config(
     instrument_ids: list[str],
     api_key: str,
@@ -87,23 +272,29 @@ def build_node_config(
     trader_id_str: str = "OKX-DEMO-001",
     log_file_name: str = "okx_demo",
 ) -> TradingNodeConfig:
-    """Build TradingNodeConfig hard-locked to OKXEnvironment.DEMO."""
+    """Select only the data feed. Execution always uses OKX DEMO."""
     log_dir = os.getenv("QUANT_LAB_LOG_DIR", "").strip() or "logs"
     Path(log_dir).mkdir(parents=True, exist_ok=True)
     provider_cfg = InstrumentProviderConfig(load_ids=frozenset(instrument_ids))
+    anonymous = public_bars_enabled()
+    feed = OKXEnvironment.LIVE if anonymous else OKXEnvironment.DEMO
+    public = nautilus_pyo3.get_okx_ws_url_public(feed, region)
+    private = nautilus_pyo3.get_okx_ws_url_private(OKXEnvironment.DEMO, region)
 
     data_cfg = OKXDataClientConfig(
-        api_key=api_key,
-        api_secret=api_secret,
-        api_passphrase=api_passphrase,
+        base_url_ws=public.replace(":8443/", ":443/"),
+        api_key=None if anonymous else api_key,
+        api_secret=None if anonymous else api_secret,
+        api_passphrase=None if anonymous else api_passphrase,
         instrument_types=(OKXInstrumentType.SWAP,),
         contract_types=(OKXContractType.LINEAR,),
-        environment=OKXEnvironment.DEMO,  # Hard-locked to DEMO; never LIVE in this script
+        environment=feed,
         region=region,
         proxy_url=proxy_url,
         instrument_provider=provider_cfg,
     )
     exec_cfg = OKXExecClientConfig(
+        base_url_ws=private.replace(":8443/", ":443/"),
         api_key=api_key,
         api_secret=api_secret,
         api_passphrase=api_passphrase,
@@ -126,7 +317,10 @@ def build_node_config(
             log_file_name=log_file_name,
             log_colors=False,
         ),
-        exec_engine=LiveExecEngineConfig(reconciliation=True),
+        exec_engine=LiveExecEngineConfig(
+            reconciliation=True,
+            reconciliation_instrument_ids=[InstrumentId.from_str(i) for i in instrument_ids],
+        ),
         data_clients={OKX: data_cfg},
         exec_clients={OKX: exec_cfg},
     )
@@ -458,9 +652,19 @@ def main() -> int:
         trader_id_str=trader_id_str,
         log_file_name=log_file_name,
     )
+    if node_cfg.exec_clients[OKX].environment != OKXEnvironment.DEMO:
+        raise ValueError("Demo execution required")
+    public_data = node_cfg.data_clients[OKX].environment == OKXEnvironment.LIVE
+    print(f"[OKX DEMO] bar_source={'public' if public_data else 'demo'} execution=demo specs=demo",flush=True)
     node = TradingNode(config=node_cfg)
-    node.add_data_client_factory(OKX, OKXLiveDataClientFactory)
-    node.add_exec_client_factory(OKX, OKXLiveExecClientFactory)
+    node.add_data_client_factory(OKX, PublicBarsFactory if public_data else OKXLiveDataClientFactory)
+    factory = GuardedExecFactory if GuardedExecutionClient._guarded() else OKXLiveExecClientFactory
+    if pods_cfg is not None and only_pod_id and len(instrument_ids) == 1:
+        path = (pod_state_file(only_pod_id) if args.pods_state in ("", str(DEFAULT_STATE_PATH))
+                else Path(args.pods_state))
+        if ledger_is_flat(PodStateStore(path).read_all()):
+            factory = FlatPodExecFactory
+    node.add_exec_client_factory(OKX, factory)
 
     if pods_cfg is not None:
         for w in pod_warnings:
