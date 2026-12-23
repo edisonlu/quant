@@ -59,7 +59,7 @@
   <link rel="stylesheet" href="/static/css/d5-review.css?v=1">
   <link rel="stylesheet" href="/static/css/settings-layout.css?v=1">
   <link rel="stylesheet" href="/static/css/market-review.css?v=1">
-  <link rel="stylesheet" href="/static/css/active-paper.css?v=8">
+  <link rel="stylesheet" href="/static/css/active-paper.css?v=9">
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -569,10 +569,10 @@
                 <button class="btn btn-sm" id="activeSwitch" disabled>暂停新开仓</button>
               </div>
             </div>
-            <div class="ai-tabs" id="aiTraderTabs" role="tablist" aria-label="AI 独立交易员页面">
-              <button type="button" class="btn btn-sm" data-ai-pane="overview" aria-pressed="true">交易概览</button>
-              <button type="button" class="btn btn-sm" data-ai-pane="records" aria-pressed="false">交易记录</button>
-              <button type="button" class="btn btn-sm" data-ai-pane="analysis" aria-pressed="false">执行分析</button>
+            <div class="tab-bar ai-tabs" id="aiTraderTabs" role="tablist" aria-label="AI 独立交易员页面">
+              <button type="button" class="tab-btn active" data-ai-pane="overview" aria-pressed="true">交易概览</button>
+              <button type="button" class="tab-btn" data-ai-pane="records" aria-pressed="false">交易记录</button>
+              <button type="button" class="tab-btn" data-ai-pane="analysis" aria-pressed="false">执行分析</button>
             </div>
             <div id="aiPaneOverview">
               <div id="aiKpis" class="ai-kpis"></div>
@@ -581,7 +581,7 @@
               <section id="aiMonitor" class="ai-block"></section>
             </div>
             <div id="aiPaneRecords" hidden>
-              <div class="ai-monitor-bar" id="aiTradeFilters"></div>
+              <div class="ai-filters" id="aiTradeFilters"></div>
               <div id="aiTradeTable"></div>
             </div>
             <div id="aiPaneAnalysis" hidden>
@@ -1778,7 +1778,7 @@
       </details>
     </div>
   </aside>
-  <script src="/static/js/active-paper.js?v=15"></script>
+  <script src="/static/js/active-paper.js?v=16"></script>
   <script src="/static/js/settings.js?v=9"></script>
   <script src="/static/js/review-settings.js?v=5"></script>
   <script src="/static/js/desk.js?v=30"></script>

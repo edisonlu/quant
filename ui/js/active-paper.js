@@ -324,28 +324,38 @@
     add(box,"b",value);
   }
   function priceBar(parent,p,price){
-    const points=[p.stop,p.entry,price,p.t1,p.t2].filter(x=>x!=null);
+    const points=[
+      ["止损", p.stop],
+      ["入场", p.entry],
+      ["现价", price, "mark"],
+      [p.partial?"T1 已减半":"第一止盈", p.t1],
+      ["第二止盈", p.t2],
+    ].filter(x=>x[1]!=null);
     if(points.length<2) return;
-    const lo=Math.min(...points), hi=Math.max(...points), span=hi-lo||1;
-    const bar=add(parent,"div","","ai-bar");
-    const place=(value,cls)=>{
-      if(value==null) return;
-      const mark=add(bar,"i", "", cls);
+    const values=points.map(x=>x[1]);
+    const lo=Math.min(...values), hi=Math.max(...values), span=hi-lo||1;
+    const rail=add(parent,"div","","ai-rail");
+    const bar=add(rail,"div","","ai-bar");
+    if(p.entry!=null && price!=null){
+      const fill=add(bar,"b");
+      const a=((Math.min(p.entry,price)-lo)/span*100);
+      const b=((Math.max(p.entry,price)-lo)/span*100);
+      fill.style.left=a+"%";
+      fill.style.width=Math.max(0,b-a)+"%";
+    }
+    for(const [,value,cls] of points){
+      const mark=add(bar,"i","",cls||"");
       mark.style.left=((value-lo)/span*100)+"%";
       mark.title=fmt(value);
-    };
-    place(p.stop); place(p.entry); place(p.t1); place(p.t2); place(price,"mark");
-    const labels=add(parent,"div","","ai-metrics");
-    metric(labels,"止损",fmt(p.stop));
-    metric(labels,"入场",fmt(p.entry));
-    metric(labels,p.partial?"T1 已减半":"第一止盈",p.partial?"已完成":fmt(p.t1));
-    metric(labels,"第二止盈",fmt(p.t2));
+    }
+    const legend=add(rail,"div","","ai-rail-legend");
+    for(const [label,value] of points) metric(legend, label, fmt(value));
   }
   function renderKpis(data){
     const box=$("aiKpis"), o=data.overview||{};
     box.replaceChildren();
     const items=[
-      ["策略权益", fmt(o.equity)+" U", "初始 "+fmt(o.budget)+" U"],
+      ["策略权益", (o.equity==null?"—":Number(o.equity).toFixed(2))+" U", "初始 "+(o.budget==null?"—":Number(o.budget).toFixed(2))+" U"],
       ["累计净盈亏", money(o.cumulative), o.cumulative==null?"":((o.cumulative/o.budget)*100).toFixed(2)+"%"],
       ["今日已实现", money(o.realized_today), "北京时间 · 今日平仓 "+(o.closed_today||0)+" 笔"],
       ["持仓浮盈", money(o.floating), (o.positions||0)+" 个持仓"],
@@ -354,7 +364,7 @@
     for(const [label,value,sub] of items){
       const card=add(box,"section");
       add(card,"span",label);
-      add(card,"b",value, tone(label==="策略权益"?null:parseFloat(String(value))));
+      add(card,"b",value, ["累计净盈亏","今日已实现","持仓浮盈"].includes(label)?tone(parseFloat(String(value))):"");
       add(card,"small",sub);
     }
     if(o.history_partial) add(box,"small","历史事件已达保留上限，今日盈亏只统计仍保留的平仓记录。","muted");
@@ -363,7 +373,8 @@
     const root=$("aiPositions");
     root.replaceChildren();
     const rows=Object.entries(data.coins).filter(([,r])=>r.pos);
-    add(root,"h3","当前持仓  "+rows.length);
+    const posTitle=add(root,"h3","当前持仓");
+    add(posTitle,"small", rows.length+" / 3");
     if(!rows.length){
       add(root,"div","当前没有 AI 持仓。待入场计划和币种监控见下方。","ai-empty");
       return;
@@ -371,30 +382,36 @@
     const grid=add(root,"div","", "ai-pos-grid n"+rows.length);
     for(const [coin,r] of rows){
       const p=r.pos, t=r.trade||{}, pnl=r.trade_pnl||{};
-      const card=add(grid,"article","", "ai-pos");
-      const head=add(card,"header");
-      add(head,"strong",coin+" / USDT");
-      add(head,"span",(p.side===1?"多单":"空单")+" · "+(t.tier==="trial"?"轻仓":"标准仓")+(p.partial?" · 已止盈 50%":""));
-      add(head,"span",/已挂保护/.test(r.status)?"保护单正常":r.status);
-      if(t.opened_at) add(card,"div","已持仓 "+holdText(data.heartbeat-t.opened_at)+(r.setup?" · "+describe(r.setup):""),"muted");
-      const hero=add(card,"div","","hero");
-      const left=add(hero,"div");
-      add(left,"span","本笔综合盈亏","muted");
-      add(left,"b",money(pnl.combined),tone(pnl.combined));
-      add(hero,"b",(pnl.pct==null?"—":((pnl.pct>0?"+":"")+pnl.pct.toFixed(2)+"%")),tone(pnl.pct));
-      add(card,"div","已实现 "+money(pnl.realized)+" · 未实现 "+money(pnl.floating),"muted");
-      const metrics=add(card,"div","","ai-metrics");
-      metric(metrics,"开仓均价",fmt(p.entry));
-      metric(metrics,"标记价格",fmt(r.price));
+      const card=add(grid,"article","", "ai-pos "+(p.side===1?"long":"short"));
+      const top=add(card,"div","","ai-pos-top");
+      const id=add(top,"div","","ai-pos-id");
+      add(id,"strong",coin+" / USDT");
+      add(id,"span", p.side===1?"多":"空", "ai-chip "+(p.side===1?"long":"short"));
+      add(id,"span", t.tier==="trial"?"轻仓":"标准仓", "ai-chip");
+      if(p.partial) add(id,"span","已止盈 50%","ai-chip");
+      add(id,"span", /已挂保护/.test(r.status)?"保护单正常":r.status, /已挂保护/.test(r.status)?"ai-chip ok":"ai-chip");
+      const pnlBox=add(top,"div","","ai-pos-pnl");
+      add(pnlBox,"span","本笔综合盈亏");
+      add(pnlBox,"b", money(pnl.combined), tone(pnl.combined));
+      add(pnlBox,"small", (pnl.pct==null?"—":((pnl.pct>0?"+":"")+pnl.pct.toFixed(2)+"%"))+" · 已实现 "+money(pnl.realized)+" · 未实现 "+money(pnl.floating));
+      const body=add(card,"div","","ai-pos-body");
+      if(t.opened_at) add(body,"div","已持仓 "+holdText(data.heartbeat-t.opened_at)+(r.setup?" · "+describe(r.setup):""),"muted");
+      const metrics=add(body,"div","","ai-metrics");
       metric(metrics,"剩余持仓",fmt(p.qty)+" "+coin);
+      metric(metrics,"已实现",money(pnl.realized));
+      metric(metrics,"未实现",money(pnl.floating));
       metric(metrics,"币种累计",money(r.coin_pnl));
-      priceBar(card,p,r.price);
-      add(card,"div","AI 开仓理由"+(t.entry_reason_at?" · "+date(t.entry_reason_at):""),"muted");
-      add(card,"p",t.entry_reason||"开仓理由未保留在当前事件窗口");
-      if(t.entry_risk||r.risk) add(card,"div","风险提示 · "+(t.entry_risk||r.risk),"muted");
-      add(card,"div","当前状态 · "+r.status,"muted");
-      add(card,"div","手续费 "+fmt(r.fees??0)+" U · 资金费 "+fmt(r.funding??0)+" U","muted");
-      const more=add(card,"button","查看详情","btn btn-sm");
+      priceBar(body,p,r.price);
+      const copy=add(body,"div","","ai-copy");
+      const reason=add(copy,"div");
+      add(reason,"span","开仓理由"+(t.entry_reason_at?" · "+date(t.entry_reason_at):""));
+      add(reason,"p",t.entry_reason||"开仓理由未保留在当前事件窗口");
+      const risk=add(copy,"div");
+      add(risk,"span","风险提示");
+      add(risk,"p", t.entry_risk||r.risk||"暂无额外风险说明");
+      const foot=add(body,"div","","ai-pos-foot");
+      add(foot,"span","手续费 "+Number(r.fees??0).toFixed(2)+" U · 资金费 "+Number(r.funding??0).toFixed(2)+" U");
+      const more=add(foot,"button","查看详情","btn btn-sm");
       more.type="button";
       more.onclick=()=>showCoin(coin,data);
     }
@@ -403,7 +420,8 @@
     const root=$("aiPending");
     root.replaceChildren();
     const rows=Object.entries(data.coins).filter(([,r])=>r.plan && !r.pos);
-    add(root,"h3","待入场计划  "+rows.length);
+    const title=add(root,"h3","待入场计划");
+    add(title,"small", String(rows.length));
     if(!rows.length){
       add(root,"div","当前没有待入场计划。","ai-empty");
       return;
@@ -413,9 +431,11 @@
       const q=r.plan, quote=r.quote||{};
       const card=add(list,"article");
       const head=add(card,"header");
-      add(head,"strong",coin+" / USDT");
-      add(head,"span",(q.tier==="trial"?"轻仓":"标准仓")+(q.side===1?"做多":"做空"));
-      add(head,"span","剩余 "+holdText(q.expiry-data.heartbeat));
+      const id=add(head,"div","","ai-pos-id");
+      add(id,"strong",coin+" / USDT");
+      add(id,"span", q.side===1?"多":"空", "ai-chip "+(q.side===1?"long":"short"));
+      add(id,"span", q.tier==="trial"?"轻仓":"标准仓", "ai-chip");
+      add(head,"span","剩余 "+holdText(q.expiry-data.heartbeat),"muted");
       const metrics=add(card,"div","","ai-metrics");
       metric(metrics,q.side===1?"当前卖一":"当前买一",fmt(q.side===1?quote.ask:quote.bid));
       metric(metrics,"入场区间",fmt(q.low)+" – "+fmt(q.high));
@@ -433,9 +453,9 @@
     const root=$("aiMonitor");
     root.replaceChildren();
     add(root,"h3","币种监控");
-    const bar=add(root,"div","","ai-monitor-bar");
+    const bar=add(root,"div","","ai-seg");
     for(const [key,label] of [["all","全部"],["pos","持仓"],["plan","待入场"],["watch","观察中"],["block","受限"]]){
-      const btn=add(bar,"button",label,"btn btn-sm");
+      const btn=add(bar,"button",label);
       btn.type="button";
       btn.setAttribute("aria-pressed", String(monitorFilter===key));
       btn.onclick=()=>{monitorFilter=key; renderMonitor(data);};
@@ -443,7 +463,10 @@
     const wrap=add(root,"div","","ai-table-wrap");
     const table=add(wrap,"table","","ai-table");
     const head=table.createTHead().insertRow();
-    for(const label of ["币种","当前价格","交易状态","最近判断","今日调用","累计盈亏","当前原因"]) add(head,"th",label);
+    for(const [label,num] of [["币种"],["当前价格",1],["交易状态"],["最近判断"],["今日调用",1],["累计盈亏",1],["当前原因"]]){
+      const th=add(head,"th",label);
+      if(num) th.className="num";
+    }
     const body=table.createTBody();
     const rows=Object.entries(data.coins).map(([coin,r])=>({coin,r,state:coinState(coin,r,data)}))
       .filter(x=>{
@@ -458,11 +481,12 @@
       const tr=body.insertRow();
       const px=displayPrice(r);
       add(tr,"td",coin);
-      add(tr,"td",fmt(px.px));
-      add(tr,"td",state[0]);
+      add(tr,"td",fmt(px.px),"num");
+      const st=add(tr,"td");
+      add(st,"span", state[0], "ai-chip"+(r.pos?(r.pos.side===1?" long":" short"):""));
       add(tr,"td",r.setup?describe(r.setup):"—");
-      add(tr,"td", String(r.day===Math.floor(data.heartbeat/86400)?r.calls:0));
-      add(tr,"td", money(r.coin_pnl), tone(r.coin_pnl));
+      add(tr,"td", String(r.day===Math.floor(data.heartbeat/86400)?r.calls:0),"num");
+      add(tr,"td", money(r.coin_pnl), "num "+tone(r.coin_pnl));
       add(tr,"td", r.status||"—");
       tr.onclick=()=>showCoin(coin,data);
     }
@@ -501,7 +525,9 @@
     traderPane=name;
     sessionStorage.setItem("ai_trader_pane", name);
     for(const btn of $("aiTraderTabs")?.querySelectorAll("button")||[]){
-      btn.setAttribute("aria-pressed", String(btn.dataset.aiPane===name));
+      const on=btn.dataset.aiPane===name;
+      btn.setAttribute("aria-pressed", String(on));
+      btn.classList.toggle("active", on);
     }
     $("aiPaneOverview").hidden = name!=="overview";
     $("aiPaneRecords").hidden = name!=="records";
@@ -511,6 +537,7 @@
     const root=$("aiTradeTable"), filters=$("aiTradeFilters");
     if(!root||!filters) return;
     filters.replaceChildren();
+    filters.className="ai-filters";
     const coins=["", ...(data.universe||[])];
     const makeSelect=(key, options, label)=>{
       const sel=document.createElement("select");
@@ -542,18 +569,22 @@
     const wrap=add(root,"div","","ai-table-wrap");
     const table=add(wrap,"table","","ai-table");
     const head=table.createTHead().insertRow();
-    for(const label of ["开仓时间","币种","方向","形态","开仓均价","平仓均价","持仓时长","净盈亏","退出原因"]) add(head,"th",label);
+    for(const [label,num] of [["开仓时间"],["币种"],["方向"],["形态"],["开仓均价",1],["平仓均价",1],["持仓时长"],["净盈亏",1],["退出原因"]]){
+      const th=add(head,"th",label);
+      if(num) th.className="num";
+    }
     const body=table.createTBody();
     for(const t of rows){
       const tr=body.insertRow();
       add(tr,"td", t.opened_at?date(t.opened_at):"—");
       add(tr,"td", t.coin);
-      add(tr,"td", t.side===1?"多":"空");
+      const side=add(tr,"td");
+      add(side,"span", t.side===1?"多":"空", "ai-chip "+(t.side===1?"long":"short"));
       add(tr,"td", t.kind_label||"—");
-      add(tr,"td", fmt(t.entry));
-      add(tr,"td", t.status==="持仓中"?(t.exit_label||"持仓中"):fmt(t.exit));
+      add(tr,"td", fmt(t.entry), "num");
+      add(tr,"td", t.status==="持仓中"?(t.exit_label||"持仓中"):fmt(t.exit), "num");
       add(tr,"td", holdText(t.hold_sec));
-      add(tr,"td", money(t.pnl), tone(t.pnl));
+      add(tr,"td", money(t.pnl), "num "+tone(t.pnl));
       add(tr,"td", t.exit_reason||"待核实");
       tr.onclick=()=>showTrade(t);
     }
@@ -602,17 +633,20 @@
       const wrap=add(kinds,"div","","ai-table-wrap");
       const table=add(wrap,"table","","ai-table");
       const head=table.createTHead().insertRow();
-      for(const label of ["形态","次数","胜率","净收益","平均盈利","平均亏损","盈亏比"]) add(head,"th",label);
+      for(const [label,num] of [["形态"],["次数",1],["胜率",1],["净收益",1],["平均盈利",1],["平均亏损",1],["盈亏比",1]]){
+        const th=add(head,"th",label);
+        if(num) th.className="num";
+      }
       const body=table.createTBody();
       for(const row of x.kinds){
         const tr=body.insertRow();
         add(tr,"td", row.label);
-        add(tr,"td", String(row.n));
-        add(tr,"td", row.win_pct==null?"—":row.win_pct.toFixed(0)+"%");
-        add(tr,"td", money(row.net), tone(row.net));
-        add(tr,"td", money(row.avg_win));
-        add(tr,"td", money(row.avg_loss));
-        add(tr,"td", row.payoff==null?"—":row.payoff.toFixed(2));
+        add(tr,"td", String(row.n), "num");
+        add(tr,"td", row.win_pct==null?"—":row.win_pct.toFixed(0)+"%", "num");
+        add(tr,"td", money(row.net), "num "+tone(row.net));
+        add(tr,"td", money(row.avg_win), "num");
+        add(tr,"td", money(row.avg_loss), "num");
+        add(tr,"td", row.payoff==null?"—":row.payoff.toFixed(2), "num");
       }
     }
     paths.replaceChildren();
