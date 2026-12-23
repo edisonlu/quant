@@ -150,26 +150,26 @@ def excursion(side, entry, high, low):
         raise ValueError("invalid excursion")
     mfe = (high-entry) if side==1 else (entry-low)
     mae = (entry-low) if side==1 else (high-entry)
-    return dict(mfe_pct=round(mfe/entry*100, 4), mae_pct=round(mae/entry*100, 4),
-                high=high, low=low)
+    return dict(mfe_pct=mfe/entry*100, mae_pct=mae/entry*100, high=high, low=low)
 
 
 def path_stats(side, entry, exit_px, high, low, *, complete=True, net_pct=None):
-    stats = excursion(side, entry, high, low)
+    raw = excursion(side, entry, high, low)
     realized = ((exit_px-entry) if side==1 else (entry-exit_px))/entry*100
-    mfe = stats["mfe_pct"]
-    capture = None if mfe<=0 else round(realized/mfe*100, 2)
-    giveback = round(mfe-realized, 4)
-    if realized-mfe > 1e-9 or (capture is not None and capture>100) or giveback<0:
+    mfe = raw["mfe_pct"]
+    capture = None if mfe<=0 else realized/mfe*100
+    giveback = mfe-realized
+    if realized-mfe > 1e-9 or (capture is not None and capture>100+1e-9) or giveback < -1e-9:
         complete = False
         capture = None
         giveback = None
-    stats.update(exit=exit_px, realized_pct=round(realized, 4),
-                 net_pct=None if net_pct is None else round(net_pct, 4),
-                 capture_pct=capture if complete else None,
-                 giveback_pct=giveback if complete else None,
-                 path_complete=bool(complete))
-    return stats
+    return dict(high=high, low=low, exit=exit_px,
+                mfe_pct=round(raw["mfe_pct"], 4), mae_pct=round(raw["mae_pct"], 4),
+                realized_pct=round(realized, 4),
+                net_pct=None if net_pct is None else round(net_pct, 4),
+                capture_pct=None if capture is None or not complete else round(capture, 2),
+                giveback_pct=None if giveback is None or not complete else round(giveback, 4),
+                path_complete=bool(complete))
 
 
 def seed_extremes(entry, prices=(), mark_high=None, mark_low=None):
@@ -182,6 +182,15 @@ def seed_extremes(entry, prices=(), mark_high=None, mark_low=None):
     return max(vals), min(vals)
 
 
+def expected_complete_bars(start_ms, end_ms, step):
+    ts = ((int(start_ms)+step-1)//step)*step
+    out = []
+    while ts+step<=end_ms:
+        out.append(ts)
+        ts += step
+    return out
+
+
 def demo_bars(inst, bar, start_ms, end_ms):
     rows, cursor = [], None
     headers = {"x-simulated-trading":"1"}
@@ -190,25 +199,26 @@ def demo_bars(inst, bar, start_ms, end_ms):
                           params=dict(instId=inst, bar=bar, limit=300), headers=headers, timeout=6)
     recent.raise_for_status()
     rows.extend(recent.json().get("data") or [])
-    for _ in range(8):
+    reached = bool(rows) and min(int(x[0]) for x in rows) <= start_ms
+    pages = 0
+    while not reached and pages<8:
         params = dict(instId=inst, bar=bar, limit=100)
         if cursor:
             params["after"] = cursor
         elif rows:
-            oldest = min(int(x[0]) for x in rows)
-            if oldest <= start_ms:
-                break
-            params["after"] = str(oldest)
+            params["after"] = str(min(int(x[0]) for x in rows))
         response = requests.get("https://www.okx.com/api/v5/market/history-candles",
                                 params=params, headers=headers, timeout=6)
         response.raise_for_status()
         data = response.json().get("data") or []
+        pages += 1
         if not data:
             break
         rows.extend(data)
         cursor = data[-1][0]
         if int(cursor) <= start_ms:
-            break
+            reached = True
+    truncated = (not reached) and pages>=8 and bool(rows) and min(int(x[0]) for x in rows)>start_ms
     seen, out = set(), []
     for item in rows:
         ts = int(item[0])
@@ -218,19 +228,21 @@ def demo_bars(inst, bar, start_ms, end_ms):
         if 0 < low <= high < math.inf:
             seen.add(ts)
             out.append((ts, high, low))
-    return out
+    return out, truncated
 
 
 def demo_trades(inst, start_ms, end_ms):
     headers = {"x-simulated-trading":"1"}
     cursor, out = str(end_ms+1), []
-    for _ in range(20):
+    covered = False
+    for page in range(20):
         response = requests.get("https://www.okx.com/api/v5/market/history-trades",
                                 params=dict(instId=inst, type="2", after=cursor, limit=100),
                                 headers=headers, timeout=6)
         response.raise_for_status()
         data = response.json().get("data") or []
         if not data:
+            covered = True
             break
         for item in data:
             ts, px = int(item["ts"]), float(item["px"])
@@ -238,9 +250,12 @@ def demo_trades(inst, start_ms, end_ms):
                 out.append(px)
         oldest = min(int(x["ts"]) for x in data)
         if oldest < start_ms or len(data)<100:
+            covered = True
             break
         cursor = str(oldest)
-    return out
+    else:
+        covered = False
+    return out, covered
 
 
 def hold_extremes(inst, start_ms, end_ms, entry, mark_high=None, mark_low=None, fills=()):
@@ -250,31 +265,37 @@ def hold_extremes(inst, start_ms, end_ms, entry, mark_high=None, mark_low=None, 
     bar = "1m" if span <= 6*3600*1000 else "5m"
     step = BAR_MS[bar]
     try:
-        bars = demo_bars(inst, bar, start_ms, end_ms)
+        bars, truncated = demo_bars(inst, bar, start_ms, end_ms)
         if not bars and bar=="1m":
             bar, step = "5m", BAR_MS["5m"]
-            bars = demo_bars(inst, bar, start_ms, end_ms)
-        covered = False
+            bars, truncated = demo_bars(inst, bar, start_ms, end_ms)
+        if truncated:
+            complete = False
+        expected = expected_complete_bars(start_ms, end_ms, step)
+        got = sorted(ts for ts,_,_ in bars if ts>=start_ms and ts+step<=end_ms)
+        if got != expected:
+            complete = False
         for ts, h, l in bars:
             if ts+step<=start_ms or ts>=end_ms:
                 continue
             if ts>=start_ms and ts+step<=end_ms:
                 high, low = max(high, h), min(low, l)
-                covered = True
-            else:
-                left, right = max(start_ms, ts), min(end_ms, ts+step-1)
-                if left<=right:
-                    trades = demo_trades(inst, left, right)
-                    if trades:
-                        high, low = max(high, max(trades)), min(low, min(trades))
-                        covered = True
-                    else:
-                        complete = False
-        if span>0 and not covered:
-            trades = demo_trades(inst, start_ms, end_ms)
+        windows = []
+        if expected:
+            first, last = expected[0], expected[-1]
+            if start_ms < first:
+                windows.append((start_ms, first-1))
+            if last+step < end_ms:
+                windows.append((last+step, end_ms))
+        elif span>0:
+            windows.append((start_ms, end_ms))
+        for left, right in windows:
+            if left>right:
+                continue
+            trades, covered = demo_trades(inst, left, right)
             if trades:
                 high, low = max(high, max(trades)), min(low, min(trades))
-            else:
+            if not trades or not covered:
                 complete = False
     except (requests.RequestException, ValueError, TypeError, KeyError, IndexError):
         complete = False
@@ -693,13 +714,13 @@ def try_entry(book,coin,api,plan,*,immediate):
         row["status"]="报价未到入场区间 · 等待复查"
         return
     ins = api.check()
+    if api.positions() or api.pending():
+        raise Blocked("OKX 已有挂单或仓位")
     quote, = api.get("market/ticker",instId=api.inst)
     view = quote_view(quote, plan)
     row.update(quote=view, quote_at=time.time())
     if book.get("pool_version") and not pool.ready(quote):
         raise Blocked(pool.liquidity_issue(quote))
-    if api.positions() or api.pending():
-        raise Blocked("OKX 已有挂单或仓位")
     if not view["in_range"]:
         row["status"]="报价未到入场区间 · 等待复查"
         return

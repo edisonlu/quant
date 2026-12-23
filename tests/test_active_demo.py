@@ -250,9 +250,9 @@ class DemoTests(TestCase):
             self.assertEqual(api.get.call_count, 2)
 
     def test_hold_extremes_excludes_post_close_bar(self):
-        start, end = 1_000_000, 1_120_000
-        bars=[(1_000_000, 102.0, 99.5), (1_060_000, 101.5, 100.0), (1_120_000, 135.0, 101.0)]
-        with patch.object(d,"demo_bars",return_value=bars), patch.object(d,"demo_trades",return_value=[]):
+        start, end = 960_000, 1_080_000
+        bars=[(960_000, 102.0, 99.5), (1_020_000, 101.5, 100.0), (1_080_000, 135.0, 101.0)]
+        with patch.object(d,"demo_bars",return_value=(bars, False)), patch.object(d,"demo_trades",return_value=([], True)):
             high, low, complete = d.hold_extremes("BTC-USDT-SWAP", start, end, 100.0, fills=[100.0,101.0])
         self.assertAlmostEqual(high, 102.0)
         self.assertAlmostEqual(low, 99.5)
@@ -279,3 +279,62 @@ class DemoTests(TestCase):
         ])
         self.assertEqual(summary["n"], 1)
         self.assertAlmostEqual(summary["capture_pct"], 100.0)
+
+    def test_rounded_mfe_does_not_drop_full_capture(self):
+        stats=d.path_stats(1, 300.0, 301.0, 301.0, 300.0, complete=True)
+        self.assertTrue(stats["path_complete"])
+        self.assertAlmostEqual(stats["mfe_pct"], 0.3333)
+        self.assertAlmostEqual(stats["realized_pct"], 0.3333)
+        self.assertAlmostEqual(stats["capture_pct"], 100.0)
+        self.assertAlmostEqual(stats["giveback_pct"], 0.0)
+
+    def test_missing_bars_mark_path_incomplete(self):
+        start, end = 0, 180_000
+        bars=[(0, 102.0, 99.0)]
+        with patch.object(d,"demo_bars",return_value=(bars, False)), patch.object(d,"demo_trades",return_value=([], True)):
+            high, low, complete = d.hold_extremes("BTC-USDT-SWAP", start, end, 100.0, fills=[100.0,101.0])
+        self.assertFalse(complete)
+        self.assertAlmostEqual(high, 102.0)
+
+    def test_truncated_bar_pages_mark_path_incomplete(self):
+        start, end = 960_000, 1_080_000
+        bars=[(960_000, 102.0, 99.5), (1_020_000, 101.5, 100.0)]
+        with patch.object(d,"demo_bars",return_value=(bars, True)), patch.object(d,"demo_trades",return_value=([], True)):
+            _, _, complete = d.hold_extremes("BTC-USDT-SWAP", start, end, 100.0, fills=[100.0,101.0])
+        self.assertFalse(complete)
+
+    def test_second_quote_follows_final_occupancy_check(self):
+        end=int(time.time())-10
+        self.plan.update(signal_ts=end-900,valid=end-900,ref=100)
+        self.row.update(last=end,plan=self.plan,quote_at=0)
+        order=[]
+        quotes=[
+            [dict(askPx="100",bidPx="99.9",last="100",ts=time.time()*1000)],
+            [dict(askPx="100",bidPx="99.9",last="100",ts=time.time()*1000)],
+        ]
+        with patch.object(d,"owner_credentials",return_value=self.raw),patch.object(d,"allowed"), \
+                patch.object(d,"Demo") as cls,patch.object(d,"send") as send:
+            api=cls.return_value
+            def take_quote(*args, **kwargs):
+                order.append("quote")
+                return quotes.pop(0)
+            def take_check():
+                order.append("check")
+                return self.ins
+            def take_positions():
+                order.append("positions")
+                return []
+            def take_pending():
+                order.append("pending")
+                return []
+            api.get.side_effect=take_quote
+            api.check.side_effect=take_check
+            api.positions.side_effect=take_positions
+            api.pending.side_effect=take_pending
+            d.process(self.book,"BTC",end,("deepseek","ready",["env","m"]),
+                      dict(paused=False,version=1))
+            send.assert_called_once()
+            self.assertEqual(order[:1], ["quote"])
+            self.assertEqual(order[-1], "quote")
+            self.assertLess(order.index("check"), len(order)-1)
+            self.assertLess(max(i for i,x in enumerate(order) if x in ("positions","pending")), len(order)-1)
