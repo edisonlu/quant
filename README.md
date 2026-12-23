@@ -65,10 +65,10 @@ uv pip install --python .venv nautilus_trader pandas requests
 
 针对 `1,000 USDT` 资金、币安 + OKX VIP0 手续费（Maker `0.02%` / Taker `0.05%`）、滑点与每 8 小时真实资金费率，新增了以下模块：
 
-- [download_perp_and_funding.py](file:///d:/agyProject/量化/scripts/download_perp_and_funding.py)：下载币安永续 K 线与资金费率（2024 & 2026）及 OKX 永续 K 线与资金费率。
-- [perp_atr_trend.py](file:///d:/agyProject/量化/strategies/perp_atr_trend.py) / [backtest_perp_trend.py](file:///d:/agyProject/量化/backtest_perp_trend.py)：**策略 A**（4h Donchian 突破 + EfficiencyRatio 过滤 + EMA 趋势过滤 + ATR 等风险定仓与移动止损）及 `PerpEMACross` 基准，支持币安（最小 `0.001 BTC` / `100U`）和 OKX（最小 `0.0001 BTC` / `5U`）合约规格。
-- [backtest_funding_arb.py](file:///d:/agyProject/量化/backtest_funding_arb.py)：**策略 B**（`B1-Hold` / `B1-Filter` 期现套利 + `B2` 币安↔OKX 跨所永续资金费率差套利）。
-- [compare_strategies.py](file:///d:/agyProject/量化/compare_strategies.py)：在 2024 年牛市与 2026 年初至今两段样本上同台运行并导出对比表至 `output/comparison_summary.csv`。
+- [download_perp_and_funding.py](./scripts/download_perp_and_funding.py)：下载币安永续 K 线与资金费率（2024 & 2026）及 OKX 永续 K 线与资金费率。
+- [perp_atr_trend.py](./strategies/perp_atr_trend.py) / [backtest_perp_trend.py](./backtest_perp_trend.py)：**策略 A**（4h Donchian 突破 + EfficiencyRatio 过滤 + EMA 趋势过滤 + ATR 等风险定仓与移动止损）及 `PerpEMACross` 基准，支持币安（最小 `0.001 BTC` / `100U`）和 OKX（最小 `0.0001 BTC` / `5U`）合约规格。
+- [backtest_funding_arb.py](./backtest_funding_arb.py)：**策略 B**（`B1-Hold` / `B1-Filter` 期现套利 + `B2` 币安↔OKX 跨所永续资金费率差套利）。
+- [compare_strategies.py](./compare_strategies.py)：在 2024 年牛市与 2026 年初至今两段样本上同台运行并导出对比表至 `output/comparison_summary.csv`。
 
 运行步骤：
 
@@ -94,7 +94,7 @@ uv pip install --python .venv nautilus_trader pandas requests
 .venv\Scripts\python run_okx_demo.py
 ```
 
-`backtest_portfolio_trend.py` 会将单币种 vs 3 币种组合对比以及 27 组 3D 参数网格结果导出至 `output/portfolio_comparison.csv` 与 `output/parameter_sensitivity_grid.csv`；模拟盘详细接入流程见 [OKX_DEMO_GUIDE.md](file:///d:/agyProject/量化/docs/OKX_DEMO_GUIDE.md)。
+`backtest_portfolio_trend.py` 会将单币种 vs 3 币种组合对比以及 27 组 3D 参数网格结果导出至 `output/portfolio_comparison.csv` 与 `output/parameter_sensitivity_grid.csv`；模拟盘详细接入流程见 [OKX_DEMO_GUIDE.md](./docs/OKX_DEMO_GUIDE.md)。
 
 ## 重要风险与局限提示
 
