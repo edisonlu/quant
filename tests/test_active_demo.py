@@ -88,15 +88,19 @@ class DemoTests(TestCase):
                                             ("8","174",".04","0"),("2","2","3","-.01")]):
             bills.append(dict(instId=api.inst,ccy="USDT",mgnMode="isolated",billId=str(i),ts=now,
                               type=typ,subType=sub,sz=b["sz"],ordId="close" if i else "open",
-                              pnl=pnl,fee=fee,balChg="999"))
+                              pnl=pnl,fee=fee,balChg="999",
+                              px="100" if i==0 else "101" if i==3 else ""))
         api.bills.return_value=bills+bills
         d.reconcile(self.book,"BTC",api)
         self.assertIsNotNone(self.row["tx"])
         self.tx["flat"]-=61000
-        with patch.object(d,"hold_extremes",return_value=(101.0, 99.0)):
-            d.reconcile(self.book,"BTC",api)
+        d.reconcile(self.book,"BTC",api)
         self.assertIsNone(self.row["tx"])
         self.assertAlmostEqual(self.book["events"][0]["mfe_pct"], 1.0)
+        self.assertFalse(self.book["events"][0]["path_complete"])
+        self.assertTrue(self.book["events"][0]["path_pending"])
+        self.assertEqual(self.book["events"][0]["open_fill_ms"], now)
+        self.assertEqual(self.book["events"][0]["close_fill_ms"], now)
         self.assertAlmostEqual(self.row["cash"],402.92)
         self.assertAlmostEqual(self.row["fees"],-.02)
         self.assertAlmostEqual(self.row["funding"],-.06)
@@ -171,6 +175,8 @@ class DemoTests(TestCase):
             api=cls.return_value
             api.get.return_value=[dict(askPx="100",bidPx="99.9",last="100",ts=time.time()*1000)]
             api.check.return_value=self.ins
+            api.positions.return_value=[]
+            api.pending.return_value=[]
             d.process(self.book,"BTC",end,("deepseek","ready",["env","m"]),
                       dict(paused=False,version=1))
             send.assert_called_once()
@@ -194,8 +200,11 @@ class DemoTests(TestCase):
         self.row.update(tx=self.tx,plan=None)
         self.tx.update(key="key",balance=400,seen={})
         b=self.tx["body"]
+        self.tx.update(submitted=1_000, quote=dict(bid=99.9, ask=100.1), body=dict(b, px="100"))
         api.get.return_value=[dict(clOrdId=b["clOrdId"],instId=api.inst,ordId="",state="canceled",
-                                   accFillSz="0",cancelSource="13")]
+                                   accFillSz="0",cancelSource="13",
+                                   cancelSourceReason="Order canceled: FOK order was canceled due to incompletely filled.",
+                                   cTime="1000",uTime="1120")]
         api.pending.return_value=False
         api.positions.return_value=[]
         d.reconcile(self.book,"BTC",api)
@@ -204,6 +213,10 @@ class DemoTests(TestCase):
         self.assertEqual(event["action"],"撤单")
         self.assertIn("13", event["reason"])
         self.assertEqual(event["cancel_source"],"13")
+        self.assertIn("FOK", event["cancel_reason"])
+        self.assertEqual(event["cancel_ms"], 120)
+        self.assertEqual(event["bid"], 99.9)
+        self.assertEqual(event["ask"], 100.1)
 
     def test_path_stats_short(self):
         stats=d.path_stats(-1, 100, 97, 101, 96)
@@ -212,3 +225,57 @@ class DemoTests(TestCase):
         self.assertAlmostEqual(stats["realized_pct"], 3)
         self.assertAlmostEqual(stats["giveback_pct"], 1)
         self.assertAlmostEqual(stats["capture_pct"], 75)
+        self.assertTrue(stats["path_complete"])
+
+    def test_second_quote_can_abort_stale_entry(self):
+        end=int(time.time())-10
+        self.plan.update(signal_ts=end-900,valid=end-900,ref=100)
+        self.row.update(last=end,plan=self.plan,quote_at=0)
+        quotes=[
+            [dict(askPx="100",bidPx="99.9",last="100",ts=time.time()*1000)],
+            [dict(askPx="105",bidPx="104.9",last="105",ts=time.time()*1000)],
+        ]
+        with patch.object(d,"owner_credentials",return_value=self.raw),patch.object(d,"allowed"), \
+                patch.object(d,"Demo") as cls,patch.object(d,"send") as send:
+            api=cls.return_value
+            api.get.side_effect=quotes
+            api.check.return_value=self.ins
+            api.positions.return_value=[]
+            api.pending.return_value=[]
+            d.process(self.book,"BTC",end,("deepseek","ready",["env","m"]),
+                      dict(paused=False,version=1))
+            send.assert_not_called()
+            self.assertIsNotNone(self.row["plan"])
+            self.assertIn("等待复查", self.row["status"])
+            self.assertEqual(api.get.call_count, 2)
+
+    def test_hold_extremes_excludes_post_close_bar(self):
+        start, end = 1_000_000, 1_120_000
+        bars=[(1_000_000, 102.0, 99.5), (1_060_000, 101.5, 100.0), (1_120_000, 135.0, 101.0)]
+        with patch.object(d,"demo_bars",return_value=bars), patch.object(d,"demo_trades",return_value=[]):
+            high, low, complete = d.hold_extremes("BTC-USDT-SWAP", start, end, 100.0, fills=[100.0,101.0])
+        self.assertAlmostEqual(high, 102.0)
+        self.assertAlmostEqual(low, 99.5)
+        self.assertTrue(complete)
+        stats=d.path_stats(1, 100.0, 101.0, high, low)
+        self.assertAlmostEqual(stats["mfe_pct"], 2.0)
+        self.assertAlmostEqual(stats["giveback_pct"], 1.0)
+
+    def test_fill_prices_prevent_capture_over_100(self):
+        high, low = d.seed_extremes(100.0, [100.0, 103.0], mark_high=101.0, mark_low=100.0)
+        stats=d.path_stats(1, 100.0, 103.0, high, low, complete=True, net_pct=2.7)
+        self.assertAlmostEqual(stats["mfe_pct"], 3.0)
+        self.assertAlmostEqual(stats["realized_pct"], 3.0)
+        self.assertAlmostEqual(stats["capture_pct"], 100.0)
+        self.assertAlmostEqual(stats["giveback_pct"], 0.0)
+        self.assertAlmostEqual(stats["net_pct"], 2.7)
+        broken=d.path_stats(1, 100.0, 103.0, 101.0, 100.0, complete=True)
+        self.assertFalse(broken["path_complete"])
+        self.assertIsNone(broken["capture_pct"])
+        self.assertIsNone(broken["giveback_pct"])
+        summary=d.path_summary([
+            dict(action="已平仓", path_complete=True, mfe_pct=3.0, mae_pct=0.2, capture_pct=100.0, realized_pct=3.0, net_pct=2.7),
+            dict(action="已平仓", path_complete=False, mfe_pct=1.0, mae_pct=0.1, capture_pct=300.0, realized_pct=3.0, net_pct=2.7),
+        ])
+        self.assertEqual(summary["n"], 1)
+        self.assertAlmostEqual(summary["capture_pct"], 100.0)
