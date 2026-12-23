@@ -166,4 +166,166 @@ def enrich_book(book, now=None):
         else:
             row["price_kind"] = None
     book["overview"] = overview(book, now)
+    book["trades"] = trade_records(book, now)
+    book["execution"] = execution_stats(book)
     return book
+
+
+KINDS = {
+    "breakout": "放量突破",
+    "pullback": "趋势回调",
+    "sweep": "扫高低点反转",
+    "retest": "关键位复测",
+}
+
+
+def _trade_key(event):
+    if event.get("signal_ts") is None:
+        return None
+    return event.get("coin"), int(event["signal_ts"])
+
+
+def trade_records(book, now=None):
+    now = int(now or book.get("heartbeat") or 0)
+    events = list(reversed(book.get("events") or []))
+    grouped = {}
+    decisions = [e for e in events if e.get("action") in ("LONG", "SHORT")]
+    for event in events:
+        key = _trade_key(event)
+        if not key or event.get("action") not in (
+            "LONG", "SHORT", "委托", "开多", "开空", "平仓成交", "资金费", "已平仓", "撤单", "拒单"
+        ):
+            continue
+        grouped.setdefault(key, []).append(event)
+    for (coin, signal_ts), items in grouped.items():
+        if any(e.get("action") in ("LONG", "SHORT") for e in items):
+            continue
+        opened = next((e.get("at") for e in items if e.get("action") in ("开多", "开空", "委托")), signal_ts)
+        nearby = [e for e in decisions if e.get("coin")==coin and abs(int(e.get("at") or 0)-int(opened or signal_ts))<=900]
+        if nearby:
+            items.insert(0, min(nearby, key=lambda e: abs(int(e.get("at") or 0)-int(opened or signal_ts))))
+    live = {}
+    for coin, row in (book.get("coins") or {}).items():
+        trade = row.get("trade") or {}
+        if trade.get("signal_ts") is not None and (row.get("pos") or row.get("reserved")):
+            live[(coin, int(trade["signal_ts"]))] = row
+    records = []
+    for (coin, signal_ts), items in grouped.items():
+        opens = [e for e in items if e.get("action") in ("开多", "开空")]
+        closes = [e for e in items if e.get("action") == "平仓成交" and e.get("fill")]
+        done = next((e for e in items if e.get("action") == "已平仓"), None)
+        decision = next((e for e in items if e.get("action") in ("LONG", "SHORT")), None)
+        order = next((e for e in items if e.get("action") == "委托"), None)
+        if not opens and not done and (coin, signal_ts) not in live:
+            continue
+        row = live.get((coin, signal_ts)) or {}
+        side = 1 if any(e.get("action") in ("LONG", "开多") for e in items) else -1
+        if decision:
+            side = 1 if decision.get("action") == "LONG" else -1
+        opened_at = opens[0]["at"] if opens else (order or {}).get("at")
+        closed_at = done.get("at") if done else None
+        entry = None
+        if opens and opens[0].get("fill"):
+            entry = _num(opens[0].get("fill"))
+        elif row.get("pos"):
+            entry = _num(row["pos"].get("entry"))
+        exit_px = None
+        if closes:
+            qty = sum(_num(e.get("contracts")) or 0 for e in closes)
+            if qty:
+                exit_px = sum((_num(e.get("fill")) or 0) * (_num(e.get("contracts")) or 0) for e in closes) / qty
+        setup = (decision or {}).get("setup") or row.get("setup") or {}
+        pnl = None
+        if done and done.get("delta") is not None:
+            pnl = float(done["delta"])
+        elif row.get("trade_pnl"):
+            pnl = row["trade_pnl"].get("combined")
+        status = "持仓中" if (coin, signal_ts) in live and row.get("pos") else ("已平仓" if done else "未完成")
+        records.append(dict(
+            id=f"{coin}-{signal_ts}",
+            coin=coin,
+            signal_ts=signal_ts,
+            side=side,
+            tier=(order or {}).get("tier") or (row.get("trade") or {}).get("tier"),
+            kind=setup.get("kind"),
+            kind_label=KINDS.get(setup.get("kind"), setup.get("kind") or "—"),
+            opened_at=opened_at,
+            closed_at=closed_at,
+            hold_sec=None if not opened_at else (closed_at or now) - opened_at,
+            entry=entry,
+            exit=None if status == "持仓中" else exit_px,
+            exit_label="部分平仓" if status == "持仓中" and closes else (None if exit_px is None else exit_px),
+            pnl=pnl,
+            status=status,
+            exit_reason="持仓中" if status == "持仓中" else "待核实",
+            entry_reason=(decision or {}).get("reason") or (row.get("trade") or {}).get("entry_reason"),
+            mfe_pct=None if not done else done.get("mfe_pct"),
+            mae_pct=None if not done else done.get("mae_pct"),
+            capture_pct=None if not done else done.get("capture_pct"),
+            giveback_pct=None if not done else done.get("giveback_pct"),
+            path_complete=None if not done else done.get("path_complete"),
+            realized_pct=None if not done else done.get("realized_pct"),
+            net_pct=None if not done else done.get("net_pct"),
+            timeline=[dict(at=e.get("at"), action=e.get("action"), reason=e.get("reason"),
+                           fill=e.get("fill"), contracts=e.get("contracts"), delta=e.get("delta"),
+                           px=e.get("px"), bid=e.get("bid"), ask=e.get("ask"),
+                           cancel_source=e.get("cancel_source"), cancel_reason=e.get("cancel_reason"),
+                           cancel_ms=e.get("cancel_ms")) for e in items],
+        ))
+    records.sort(key=lambda r: r.get("opened_at") or 0, reverse=True)
+    return records
+
+
+def execution_stats(book):
+    events = book.get("events") or []
+    orders = [e for e in events if e.get("action") == "委托"]
+    opens = [e for e in events if e.get("action") in ("开多", "开空")]
+    cancels = [e for e in events if e.get("action") == "撤单"]
+    rejects = [e for e in events if e.get("action") == "拒单"]
+    closed = [e for e in events if e.get("action") == "已平仓" and e.get("delta") is not None]
+    complete = [e for e in closed if e.get("path_complete") and e.get("mfe_pct") is not None]
+    slippages = [e.get("slippage") for e in closed if e.get("slippage") is not None]
+    cancel_ms = [e.get("cancel_ms") for e in cancels if e.get("cancel_ms") is not None]
+    trades = book.get("trades") or trade_records(book)
+    by_kind = {}
+    for trade in trades:
+        if trade.get("status") != "已平仓" or trade.get("pnl") is None:
+            continue
+        key = trade.get("kind") or "unknown"
+        row = by_kind.setdefault(key, dict(kind=key, label=trade.get("kind_label") or "未标注", n=0, wins=0, net=0.0, win_sum=0.0, loss_sum=0.0, losses=0))
+        row["n"] += 1
+        row["net"] += trade["pnl"]
+        if trade["pnl"] > 0:
+            row["wins"] += 1
+            row["win_sum"] += trade["pnl"]
+        elif trade["pnl"] < 0:
+            row["losses"] += 1
+            row["loss_sum"] += trade["pnl"]
+    kinds = []
+    for row in by_kind.values():
+        avg_win = None if not row["wins"] else row["win_sum"] / row["wins"]
+        avg_loss = None if not row["losses"] else row["loss_sum"] / row["losses"]
+        kinds.append(dict(
+            kind=row["kind"], label=row["label"], n=row["n"],
+            win_pct=None if not row["n"] else row["wins"] / row["n"] * 100,
+            net=row["net"], avg_win=avg_win, avg_loss=avg_loss,
+            payoff=None if not avg_win or not avg_loss else abs(avg_win / avg_loss),
+        ))
+    def avg(xs):
+        return None if not xs else sum(xs) / len(xs)
+    return dict(
+        orders=len(orders),
+        fills=len(opens),
+        cancels=len(cancels),
+        rejects=len(rejects),
+        fill_rate=None if not orders else len(opens) / len(orders) * 100,
+        cancel_rate=None if not orders else len(cancels) / len(orders) * 100,
+        avg_cancel_ms=avg(cancel_ms),
+        avg_slippage=avg(slippages),
+        closed=len(closed),
+        complete_paths=len(complete),
+        path_summary=book.get("path_summary") or {},
+        kinds=kinds,
+        history_partial=len(events) >= 500,
+        events_kept=len(events),
+    )
