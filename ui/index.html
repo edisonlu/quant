@@ -59,7 +59,7 @@
   <link rel="stylesheet" href="/static/css/d5-review.css?v=1">
   <link rel="stylesheet" href="/static/css/settings-layout.css?v=1">
   <link rel="stylesheet" href="/static/css/market-review.css?v=1">
-  <link rel="stylesheet" href="/static/css/active-paper.css?v=5">
+  <link rel="stylesheet" href="/static/css/active-paper.css?v=6">
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -590,7 +590,7 @@
               扫描 15 分钟放量突破、趋势回调和扫高低点反转。支撑与阻力取此前 20 根低点与高点，量比为本根成交量除以前 20 根均量。扫高低点仅为价格形态推断。<br>
               4 小时反向也提交 AI 评估，结合 1 小时趋势、日线及持仓量判断反转。WAIT 最多等待 2 小时，触及关键位并收回后只复审一次。每币每 15 分钟最多一次，每 UTC 日单币最多 12 次，全部币种合计最多 36 次，可能计费。沿用系统 AI 模型及启用开关。<br>
               空仓时普通策略和 AI 均可扫描。同币种一方持仓，另一方暂停入场。下单和对账期间临时锁定，防止同时成交。<br>
-              批准后立即检查报价，区间内限价全成或撤。报价超出范围则在后续 15 分钟收盘复查，计划最长有效 4 小时。逐仓，按委托价设置 1.5 倍小时 ATR 止损，1.5R / 3R 各止盈一半。标准仓计划风险 0.5%、名义上限 1 倍，轻仓分别为 0.25% 和 0.5 倍，跳空可能超出。<br>
+              批准后立即检查报价，区间内限价全成或撤。报价超出范围则每 30 秒复查一次，计划最长有效 4 小时。15 分钟收盘仍只用于信号与失效判断。逐仓，按委托价设置 1.5 倍小时 ATR 止损，1.5R / 3R 各止盈一半。标准仓计划风险 0.5%、名义上限 1 倍，轻仓分别为 0.25% 和 0.5 倍，跳空可能超出。成交后记录委托价、盘口、滑点和撤单来源；平仓后统计 MFE、MAE 与盈利回吐。<br>
               AI 共用 1,200 U 初始预算，最多同时 3 仓（含在途订单），单仓预算上限 400 U。按 OKX 模拟成交、手续费及已结算资金费记账。暂停仅阻止新入场，已提交订单及保护单继续执行。
             </details>
           </div>
@@ -1732,7 +1732,7 @@
   <script src="/static/js/motion.js?v=1"></script>
   <script src="/static/js/core.js?v=39"></script>
   <script src="/static/js/market-review.js?v=2"></script>
-  <script src="/static/js/active-paper.js?v=11"></script>
+  <script src="/static/js/active-paper.js?v=12"></script>
   <script src="/static/js/settings.js?v=9"></script>
   <script src="/static/js/review-settings.js?v=5"></script>
   <script src="/static/js/desk.js?v=30"></script>

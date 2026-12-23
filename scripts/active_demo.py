@@ -1,6 +1,7 @@
 """Shared-account OKX demo execution. The sole account writer for AI signals."""
 import hashlib
 import json
+import math
 import secrets
 import sqlite3
 import time
@@ -8,12 +9,16 @@ from contextlib import closing
 from decimal import Decimal as D, ROUND_DOWN, ROUND_HALF_UP
 from urllib.parse import urlencode
 
+import requests
+
 from scripts import coin_pool as pool
 from scripts import active_paper as ai, review_store, signal_review, trade_funnel
 from scripts.demo_gate import DEMO, gate
 from web import state as st
 
 ALGO = ("conditional","oco","trigger","move_order_stop","iceberg","twap")
+QUOTE_INTERVAL = 30
+EXEC_LOG_LIMIT = 300
 
 
 class Blocked(Exception):
@@ -103,6 +108,98 @@ def num(x):
     return D(str(x))
 
 
+def quote_view(quote, plan):
+    side = plan["side"]
+    bid = float(quote.get("bidPx") or quote.get("askPx") or quote["last"])
+    ask = float(quote.get("askPx") or quote.get("bidPx") or quote["last"])
+    last = float(quote.get("last") or (bid+ask)/2)
+    px = ask if side==1 else bid
+    low, high = float(plan["low"]), float(plan["high"])
+    mid = (bid+ask)/2
+    spread_bps = ((ask-bid)/mid*10000) if mid>0 else None
+    return dict(bid=bid, ask=ask, last=last, px=px, low=low, high=high,
+                in_range=low<=px<=high, spread_bps=None if spread_bps is None else round(spread_bps, 3),
+                ts=int(quote.get("ts") or time.time()*1000))
+
+
+def log_exec(book, rec):
+    book.setdefault("exec_log", []).insert(0, rec)
+    del book["exec_log"][EXEC_LOG_LIMIT:]
+
+
+def excursion(side, entry, high, low):
+    if not all(math.isfinite(x) and x>0 for x in (entry, high, low)) or high<low:
+        raise ValueError("invalid excursion")
+    mfe = (high-entry) if side==1 else (entry-low)
+    mae = (entry-low) if side==1 else (high-entry)
+    return dict(mfe_pct=round(mfe/entry*100, 4), mae_pct=round(mae/entry*100, 4),
+                high=high, low=low)
+
+
+def path_stats(side, entry, exit_px, high, low):
+    stats = excursion(side, entry, high, low)
+    realized = ((exit_px-entry) if side==1 else (entry-exit_px))/entry*100
+    mfe = stats["mfe_pct"]
+    stats.update(exit=exit_px, realized_pct=round(realized, 4),
+                 capture_pct=None if mfe<=0 else round(realized/mfe*100, 2),
+                 giveback_pct=round(mfe-realized, 4))
+    return stats
+
+
+def demo_bars(inst, bar, start_ms, end_ms):
+    rows, cursor = [], None
+    headers = {"x-simulated-trading":"1"}
+    recent = requests.get("https://www.okx.com/api/v5/market/candles",
+                          params=dict(instId=inst, bar=bar, limit=300), headers=headers, timeout=6)
+    recent.raise_for_status()
+    rows.extend(recent.json().get("data") or [])
+    for _ in range(8):
+        params = dict(instId=inst, bar=bar, limit=100)
+        if cursor:
+            params["after"] = cursor
+        elif rows:
+            oldest = min(int(x[0]) for x in rows)
+            if oldest <= start_ms:
+                break
+            params["after"] = str(oldest)
+        response = requests.get("https://www.okx.com/api/v5/market/history-candles",
+                                params=params, headers=headers, timeout=6)
+        response.raise_for_status()
+        data = response.json().get("data") or []
+        if not data:
+            break
+        rows.extend(data)
+        cursor = data[-1][0]
+        if int(cursor) <= start_ms:
+            break
+    seen, out = set(), []
+    for item in rows:
+        ts = int(item[0])
+        if ts in seen or not (start_ms <= ts <= end_ms):
+            continue
+        high, low = float(item[2]), float(item[3])
+        if 0 < low <= high < math.inf:
+            seen.add(ts)
+            out.append((ts, high, low))
+    return out
+
+
+def hold_extremes(inst, start_ms, end_ms, entry, mark_high=None, mark_low=None):
+    high = max(x for x in (entry, mark_high) if x is not None)
+    low = min(x for x in (entry, mark_low) if x is not None)
+    span = max(0, end_ms-start_ms)
+    bar = "1m" if span <= 6*3600*1000 else "5m"
+    try:
+        bars = demo_bars(inst, bar, start_ms, end_ms)
+        if not bars and bar=="1m":
+            bars = demo_bars(inst, "5m", start_ms, end_ms)
+        for _, h, l in bars:
+            high, low = max(high, h), min(low, l)
+    except (requests.RequestException, ValueError, TypeError, KeyError, IndexError):
+        pass
+    return high, low
+
+
 def build(ins,plan,cash,quote):
     s = plan["side"]
     tick,lot,ct,minimum = (D(ins[k]) for k in ("tickSz","lotSz","ctVal","minSz"))
@@ -149,8 +246,15 @@ def send(book,coin,api,tx):
             raise Blocked("下单前校验未通过")
         tx.update(signal_ts=plan.get("signal_ts"),key=api.fingerprint,submitted=int(time.time()*1000),seen={},balance=row["cash"])
         row.update(tx=tx,plan=None,status="等待 OKX 确认")
+        quote = tx.get("quote") or {}
         ai.event(book,coin,int(time.time()),"委托","OKX 模拟 · "+tx["body"]["clOrdId"],
-                 tier=tx.get("tier"),immediate=tx.get("immediate"),signal_ts=plan.get("signal_ts"))
+                 tier=tx.get("tier"),immediate=tx.get("immediate"),signal_ts=plan.get("signal_ts"),
+                 bid=quote.get("bid"),ask=quote.get("ask"),px=tx["body"]["px"],
+                 spread_bps=quote.get("spread_bps"),in_range=quote.get("in_range"))
+        log_exec(book, dict(at=int(time.time()), coin=coin, action="委托",
+                            signal_ts=plan.get("signal_ts"), immediate=tx.get("immediate"),
+                            px=tx["body"]["px"], bid=quote.get("bid"), ask=quote.get("ask"),
+                            spread_bps=quote.get("spread_bps"), sz=tx["body"]["sz"]))
         ai.write(DEMO,book)
     # Never resend a timed-out POST. Resolve the durable client ID by GET.
     response = st.signed_demo(api.raw,"POST","/api/v5/trade/order",tx["body"])
@@ -212,19 +316,39 @@ def reconcile(book,coin,api):
         if order["state"]=="canceled" and not D(order["accFillSz"]):
             if api.positions() or api.pending():
                 raise Blocked("撤单后仍有订单或仓位")
+            source = order.get("cancelSource") or order.get("cancelSourceReason") or ""
+            reason = "OKX 未全额成交" + (f" · 撤单来源 {source}" if source != "" else "")
             row.update(tx=None,status="未成交 · 已撤单")
-            ai.event(book,coin,int(time.time()),"撤单","OKX 未全额成交",signal_ts=tx.get("signal_ts"))
+            ai.event(book,coin,int(time.time()),"撤单",reason,signal_ts=tx.get("signal_ts"),
+                     px=body.get("px"),fill_sz=order.get("accFillSz"),cancel_source=source or None)
+            log_exec(book, dict(at=int(time.time()), coin=coin, action="撤单",
+                                signal_ts=tx.get("signal_ts"), px=body.get("px"),
+                                fill_sz=order.get("accFillSz"), cancel_source=source or None,
+                                state=order.get("state")))
             return
         if order["state"]!="filled" or D(order["accFillSz"])!=D(body["sz"]):
             raise Blocked("委托尚未确认")
-        tx.update(ordId=order["ordId"],start=int(order["cTime"]),entry=float(order["avgPx"]))
+        avg = float(order["avgPx"])
+        submit = float(body["px"])
+        tx.update(ordId=order["ordId"],start=int(order["cTime"]),entry=avg,
+                  avg_px=avg,submit_px=submit,slippage=round((avg-submit)*tx["side"], 8),
+                  mark_high=avg,mark_low=avg)
+        row["fill_diag"] = dict(submit=submit, avg=avg, slippage=tx["slippage"],
+                                bid=(tx.get("quote") or {}).get("bid"),
+                                ask=(tx.get("quote") or {}).get("ask"))
+        log_exec(book, dict(at=int(time.time()), coin=coin, action="成交",
+                            signal_ts=tx.get("signal_ts"), submit=submit, avg=avg,
+                            slippage=tx["slippage"], sz=body["sz"]))
     positions = api.positions()
     if positions:
         p, = positions
         if (p["mgnMode"]!="isolated" or p["posSide"]!="net"
                 or not 0<D(p["pos"])*tx["side"]<=D(body["sz"])):
             raise Blocked("持仓不匹配，请核对")
-        row.update(price=float(p["markPx"]),pos=dict(entry=tx["entry"],side=tx["side"],
+        mark = float(p["markPx"])
+        tx["mark_high"] = max(float(tx.get("mark_high") or tx["entry"]), mark)
+        tx["mark_low"] = min(float(tx.get("mark_low") or tx["entry"]), mark)
+        row.update(price=mark,pos=dict(entry=tx["entry"],side=tx["side"],
                    qty=float(abs(D(p["pos"]))*D(tx["ct"])),stop=tx["stop"],t1=tx["t1"],
                    t2=tx["t2"],partial=abs(D(p["pos"]))<D(body["sz"])))
         legs = [a for kind in ("conditional","oco") for a in
@@ -253,8 +377,26 @@ def reconcile(book,coin,api):
         raise Blocked("等待完整成交账单")
     if now-tx.setdefault("flat",now)<60000 or api.pending() or api.positions():
         return
-    ai.event(book,coin,now//1000,"已平仓","本轮净盈亏（含手续费、已结资金费）",signal_ts=tx.get("signal_ts"),delta=row["cash"]-tx["balance"])
-    row.update(tx=None,status="已平仓 · 对账完成")
+    high, low = hold_extremes(body["instId"], tx["start"], now, tx["entry"],
+                              tx.get("mark_high"), tx.get("mark_low"))
+    exit_px = float(row.get("price") or tx["entry"])
+    closes = [e for e in book.get("events") or []
+              if e.get("coin")==coin and e.get("action")=="平仓成交" and e.get("signal_ts")==tx.get("signal_ts")
+              and e.get("fill")]
+    if closes:
+        qty = sum(float(e.get("contracts") or 0) for e in closes)
+        if qty:
+            exit_px = sum(float(e["fill"])*float(e.get("contracts") or 0) for e in closes)/qty
+    stats = path_stats(tx["side"], tx["entry"], exit_px, high, low)
+    ai.event(book,coin,now//1000,"已平仓","本轮净盈亏（含手续费、已结资金费）",
+             signal_ts=tx.get("signal_ts"),delta=row["cash"]-tx["balance"],
+             mfe_pct=stats["mfe_pct"],mae_pct=stats["mae_pct"],capture_pct=stats["capture_pct"],
+             giveback_pct=stats["giveback_pct"],realized_pct=stats["realized_pct"],
+             path_high=stats["high"],path_low=stats["low"],exit=stats["exit"],
+             slippage=tx.get("slippage"))
+    log_exec(book, dict(at=now//1000, coin=coin, action="已平仓", signal_ts=tx.get("signal_ts"),
+                        delta=row["cash"]-tx["balance"], **stats, slippage=tx.get("slippage")))
+    row.update(tx=None,status="已平仓 · 对账完成",path=stats)
 
 
 def process(book,coin,end,config,switch,trace=None):
@@ -305,35 +447,44 @@ def process(book,coin,end,config,switch,trace=None):
         row.update(plan=None,status="计划过期" if now>=plan["expiry"] else "暂停或配置变化",last=end)
         ai.event(book,coin,int(now),"撤销",row["status"])
         return
-    if now<plan["valid"] or end<=row["last"]:
+    if now<plan.get("valid", 0):
         return
-    bars = ai.candles(coin,end,row["last"])
-    row.update(last=end,status="等待入场")
-    if len(bars)!=1 or any((b[2]<=plan["ref"]-plan["distance"] if plan["side"]==1 else
-                            b[1]>=plan["ref"]+plan["distance"]) for _,b in bars):
-        row.update(plan=None,status="行情中断或信号失效")
-        ai.event(book,coin,int(now),"撤销",row["status"])
+    if end>row["last"]:
+        bars = ai.candles(coin,end,row["last"])
+        row.update(last=end,status="等待入场")
+        if len(bars)!=1 or any((b[2]<=plan["ref"]-plan["distance"] if plan["side"]==1 else
+                                b[1]>=plan["ref"]+plan["distance"]) for _,b in bars):
+            row.update(plan=None,status="行情中断或信号失效")
+            ai.event(book,coin,int(now),"撤销",row["status"])
+            return
+    if now-row.get("quote_at",0) < QUOTE_INTERVAL:
         return
     try_entry(book,coin,api,plan,immediate=False)
 
 
 def try_entry(book,coin,api,plan,*,immediate):
     row = book["coins"][coin]
-    ins = api.check()
     quote, = api.get("market/ticker",instId=api.inst)
+    view = quote_view(quote, plan)
+    row.update(quote=view, quote_at=time.time())
     if book.get("pool_version") and not pool.ready(quote):
         raise Blocked(pool.liquidity_issue(quote))
+    if immediate and time.time()-plan["signal_ts"]>300:
+        return
+    if not view["in_range"]:
+        row["status"]="报价未到入场区间 · 等待复查"
+        return
+    ins = api.check()
     budget=min(row["cash"],pool.capacity(book))
     if budget<=0:
         raise Blocked("共享仓位或预算已满")
     tx = build(ins,plan,budget,quote)
-    if immediate and time.time()-plan["signal_ts"]>300:
-        return
     if tx:
-        tx.update(tier=plan.get("tier","standard"), immediate=immediate, quoted=int(quote["ts"])/1000)
+        tx.update(tier=plan.get("tier","standard"), immediate=immediate,
+                  quoted=int(quote["ts"])/1000, quote=view)
         send(book,coin,api,tx)
     else:
-        row["status"]="报价未到入场区间 · 等待下一根收盘"
+        row["status"]="报价未到入场区间 · 等待复查"
 
 
 def expand(book):
@@ -401,7 +552,7 @@ def run():
                     observer.capture(coin,end,trace,row,blocked,config[2][1])
             book["heartbeat"]=int(time.time())
             ai.write(DEMO,book)
-            time.sleep(25)
+            time.sleep(15)
 
 
 if __name__=="__main__":
