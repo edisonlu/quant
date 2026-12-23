@@ -276,6 +276,8 @@
     return h?h+"小时"+m+"分钟":m+"分钟";
   };
   let monitorFilter="all", openCoin=null, lastData=null;
+  let traderPane=sessionStorage.getItem("ai_trader_pane")||"overview";
+  let tradeFilter={coin:"", side:"", pnl:"", kind:""};
   function coinState(coin,r,data){
     if(/警告|待核对|失败/.test(r.status||"")) return ["异常",0];
     if(r.pos) return [r.pos.side===1?"持多":"持空",1];
@@ -495,6 +497,131 @@
     for(const e of recent) add(body,"div",date(e.at)+" · "+e.action+" · "+(e.reason||""),"muted");
     openDrawer("coin");
   }
+  function showPane(name){
+    traderPane=name;
+    sessionStorage.setItem("ai_trader_pane", name);
+    for(const btn of $("aiTraderTabs")?.querySelectorAll("button")||[]){
+      btn.setAttribute("aria-pressed", String(btn.dataset.aiPane===name));
+    }
+    $("aiPaneOverview").hidden = name!=="overview";
+    $("aiPaneRecords").hidden = name!=="records";
+    $("aiPaneAnalysis").hidden = name!=="analysis";
+  }
+  function renderRecords(data){
+    const root=$("aiTradeTable"), filters=$("aiTradeFilters");
+    if(!root||!filters) return;
+    filters.replaceChildren();
+    const coins=["", ...(data.universe||[])];
+    const makeSelect=(key, options, label)=>{
+      const sel=document.createElement("select");
+      sel.setAttribute("aria-label", label);
+      for(const [value,text] of options) sel.add(new Option(text, value));
+      sel.value=tradeFilter[key];
+      sel.onchange=()=>{tradeFilter[key]=sel.value; renderRecords(data);};
+      filters.append(sel);
+    };
+    makeSelect("coin", coins.map(c=>[c, c||"全部币种"]), "币种");
+    makeSelect("side", [["","全部方向"],["1","多"],["-1","空"]], "方向");
+    makeSelect("pnl", [["","全部盈亏"],["win","盈利"],["loss","亏损"],["open","持仓中"]], "盈亏");
+    makeSelect("kind", [["","全部形态"],["breakout","放量突破"],["pullback","趋势回调"],["sweep","扫高低点反转"],["retest","关键位复测"]], "形态");
+    const rows=(data.trades||[]).filter(t=>{
+      if(tradeFilter.coin && t.coin!==tradeFilter.coin) return false;
+      if(tradeFilter.side && String(t.side)!==tradeFilter.side) return false;
+      if(tradeFilter.kind && t.kind!==tradeFilter.kind) return false;
+      if(tradeFilter.pnl==="win" && !(t.pnl>0)) return false;
+      if(tradeFilter.pnl==="loss" && !(t.pnl<0)) return false;
+      if(tradeFilter.pnl==="open" && t.status!=="持仓中") return false;
+      return true;
+    });
+    root.replaceChildren();
+    if(data.overview?.history_partial) add(root,"div","历史事件已达保留上限，下列交易只覆盖仍保留的记录。","muted");
+    if(!rows.length){
+      add(root,"div","当前筛选下没有交易记录。","ai-empty");
+      return;
+    }
+    const wrap=add(root,"div","","ai-table-wrap");
+    const table=add(wrap,"table","","ai-table");
+    const head=table.createTHead().insertRow();
+    for(const label of ["开仓时间","币种","方向","形态","开仓均价","平仓均价","持仓时长","净盈亏","退出原因"]) add(head,"th",label);
+    const body=table.createTBody();
+    for(const t of rows){
+      const tr=body.insertRow();
+      add(tr,"td", t.opened_at?date(t.opened_at):"—");
+      add(tr,"td", t.coin);
+      add(tr,"td", t.side===1?"多":"空");
+      add(tr,"td", t.kind_label||"—");
+      add(tr,"td", fmt(t.entry));
+      add(tr,"td", t.status==="持仓中"?(t.exit_label||"持仓中"):fmt(t.exit));
+      add(tr,"td", holdText(t.hold_sec));
+      add(tr,"td", money(t.pnl), tone(t.pnl));
+      add(tr,"td", t.exit_reason||"待核实");
+      tr.onclick=()=>showTrade(t);
+    }
+  }
+  function showTrade(trade){
+    openCoin=null;
+    $("aiCoinTitle").textContent=trade.coin+" / USDT · "+(trade.side===1?"做多":"做空");
+    $("aiCoinSub").textContent=(trade.tier==="trial"?"轻仓":"标准仓")+" · "+(trade.kind_label||"")+" · "+trade.status;
+    const body=$("aiCoinBody");
+    body.replaceChildren();
+    add(body,"div","净盈亏 "+money(trade.pnl)+" · 退出 "+(trade.exit_reason||"待核实"));
+    if(trade.entry_reason) add(body,"p",trade.entry_reason);
+    if(trade.mfe_pct!=null) add(body,"div","MFE "+fmt(trade.mfe_pct)+"% · MAE "+fmt(trade.mae_pct)+"% · 价格收益 "+fmt(trade.realized_pct)+"% · 净收益 "+fmt(trade.net_pct)+"%"+(trade.path_complete?"":" · 行情不完整，不计入效率汇总"),"muted");
+    const line=add(body,"div","","ai-timeline");
+    for(const e of trade.timeline||[]){
+      const item=add(line,"article");
+      add(item,"b", date(e.at)+" · "+e.action);
+      add(item,"div", e.reason||"");
+      if(e.fill) add(item,"small", (e.contracts||"")+" @ "+e.fill+(e.delta!=null?" · "+money(e.delta):""),"muted");
+      if(e.cancel_reason||e.cancel_source) add(item,"small","撤单 "+(e.cancel_source||"")+" "+(e.cancel_reason||"")+(e.cancel_ms!=null?" · "+e.cancel_ms+" ms":""),"muted");
+    }
+    openDrawer("coin");
+  }
+  function renderAnalysis(data){
+    refreshFunnel(data.universe);
+    const stats=$("aiExecStats"), kinds=$("aiKindStats"), paths=$("aiPathStats");
+    if(!stats) return;
+    const x=data.execution||{};
+    stats.replaceChildren();
+    const items=[
+      ["委托成交率", x.fill_rate==null?"—":x.fill_rate.toFixed(1)+"%", "提交 "+(x.orders||0)+" · 开仓 "+(x.fills||0)],
+      ["FOK 撤单率", x.cancel_rate==null?"—":x.cancel_rate.toFixed(1)+"%", "撤单 "+(x.cancels||0)+" · 拒单 "+(x.rejects||0)],
+      ["平均撤单耗时", x.avg_cancel_ms==null?"—":Math.round(x.avg_cancel_ms)+" ms", "有耗时记录的撤单"],
+      ["完整路径样本", String(x.complete_paths||0), "已平仓 "+(x.closed||0)+" 笔"],
+    ];
+    for(const [label,value,sub] of items){
+      const card=add(stats,"section");
+      add(card,"span",label);
+      add(card,"b",value);
+      add(card,"small",sub);
+    }
+    kinds.replaceChildren();
+    add(kinds,"h3","分形态收益");
+    if(!(x.kinds||[]).length) add(kinds,"div","还没有已平仓样本。","ai-empty");
+    else {
+      const wrap=add(kinds,"div","","ai-table-wrap");
+      const table=add(wrap,"table","","ai-table");
+      const head=table.createTHead().insertRow();
+      for(const label of ["形态","次数","胜率","净收益","平均盈利","平均亏损","盈亏比"]) add(head,"th",label);
+      const body=table.createTBody();
+      for(const row of x.kinds){
+        const tr=body.insertRow();
+        add(tr,"td", row.label);
+        add(tr,"td", String(row.n));
+        add(tr,"td", row.win_pct==null?"—":row.win_pct.toFixed(0)+"%");
+        add(tr,"td", money(row.net), tone(row.net));
+        add(tr,"td", money(row.avg_win));
+        add(tr,"td", money(row.avg_loss));
+        add(tr,"td", row.payoff==null?"—":row.payoff.toFixed(2));
+      }
+    }
+    paths.replaceChildren();
+    add(paths,"h3","持仓效率");
+    const p=data.path_summary||{};
+    if(!p.n) add(paths,"div","完整行情样本为 0。不完整样本不计入效率汇总。","ai-empty");
+    else add(paths,"div","完整样本 "+p.n+" 笔 · MFE 中位 "+fmt(p.mfe_pct)+"% · MAE 中位 "+fmt(p.mae_pct)+"% · 捕获中位 "+(p.capture_pct==null?"—":fmt(p.capture_pct)+"%")+" · 价格收益中位 "+fmt(p.realized_pct)+"% · 净收益中位 "+fmt(p.net_pct)+"%");
+    if(x.history_partial) add(paths,"div","事件窗口已满，执行统计只覆盖仍保留的记录。","muted");
+  }
   function render(data) {
     lastData=data;
     renderPool(data);
@@ -518,10 +645,13 @@
     const label=paused?"已暂停新开仓":data.mode!=="ready"?"模型未启用或不可用":"OKX 模拟盘 · 自动扫描";
     const age=Math.max(0, Math.round(Date.now()/1000-data.heartbeat));
     status.textContent=(stale?"后台更新延迟 · ":"")+label+" · "+data.provider+" · "+age+" 秒前更新";
+    showPane(traderPane);
     renderKpis(data);
     renderPositions(data);
     renderPending(data);
     renderMonitor(data);
+    renderRecords(data);
+    renderAnalysis(data);
     if(openCoin) showCoin(openCoin,data);
   }
   async function load(change=false) {
@@ -544,5 +674,10 @@
   $("aiSettingsBackdrop")?.addEventListener("click",()=>closeDrawer("settings"));
   $("aiCoinClose")?.addEventListener("click",()=>closeDrawer("coin"));
   $("aiCoinBackdrop")?.addEventListener("click",()=>closeDrawer("coin"));
+  $("aiTraderTabs")?.addEventListener("click",e=>{
+    const btn=e.target.closest("button[data-ai-pane]");
+    if(!btn) return;
+    showPane(btn.dataset.aiPane);
+  });
   setInterval(()=>{if(state.activeView==="ai"&&!document.hidden) load();},45000);
 })();

@@ -48,3 +48,36 @@ class OverviewTests(unittest.TestCase):
         start = ov.beijing_day_start(1_798_041_000)
         self.assertEqual(start, 1_797_955_200)
         self.assertEqual(ov.beijing_day_start(1_798_041_000), 1_797_955_200)
+
+    def test_trade_records_group_one_round_trip(self):
+        book = dict(
+            heartbeat=2000,
+            events=[
+                dict(coin="BNB", at=1600, action="已平仓", delta=-0.86, signal_ts=90, mfe_pct=0.2, path_complete=False),
+                dict(coin="BNB", at=1500, action="平仓成交", fill="456.8", contracts="1", signal_ts=90),
+                dict(coin="BNB", at=1100, action="开多", fill="463.5", contracts="1", signal_ts=90),
+                dict(coin="BNB", at=1000, action="LONG", reason="放量突破", signal_ts=90, setup=dict(kind="breakout")),
+                dict(coin="ETH", at=1200, action="开空", fill="1555.69", contracts="0.3", signal_ts=100),
+                dict(coin="ETH", at=1190, action="SHORT", reason="扫高回落", signal_ts=100, setup=dict(kind="sweep")),
+            ],
+            coins=dict(
+                ETH=dict(cash=399.64, price=1520.0,
+                         pos=dict(entry=1555.69, side=-1, qty=0.015),
+                         trade=dict(signal_ts=100, tier="trial", entry_reason="扫高回落"),
+                         trade_pnl=dict(combined=1.17)),
+            ),
+        )
+        trades = ov.trade_records(book, now=2000)
+        self.assertEqual(len(trades), 2)
+        eth = next(t for t in trades if t["coin"]=="ETH")
+        bnb = next(t for t in trades if t["coin"]=="BNB")
+        self.assertEqual(eth["status"], "持仓中")
+        self.assertEqual(eth["exit_reason"], "持仓中")
+        self.assertAlmostEqual(eth["pnl"], 1.17)
+        self.assertEqual(bnb["status"], "已平仓")
+        self.assertEqual(bnb["exit_reason"], "待核实")
+        self.assertEqual(bnb["kind"], "breakout")
+        self.assertAlmostEqual(bnb["exit"], 456.8)
+        stats = ov.execution_stats(dict(book, trades=trades))
+        self.assertEqual(stats["closed"], 1)
+        self.assertEqual(stats["kinds"][0]["kind"], "breakout")

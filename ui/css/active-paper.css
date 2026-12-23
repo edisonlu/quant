@@ -84,6 +84,10 @@
 .ai-table tbody tr{cursor:pointer}
 .ai-table tbody tr:hover{background:var(--hover-row)}
 .ai-empty{padding:16px;border:1px dashed var(--border);border-radius:8px;color:var(--ink-muted)}
+.ai-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+.ai-tabs button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+.ai-timeline{display:grid;gap:8px}
+.ai-timeline article{padding:8px 0;border-top:1px solid var(--border)}
 @media(min-width:1200px){.ai-pos-grid.n3{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:980px){
   .ai-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
