@@ -111,9 +111,7 @@
 .ai-empty.inline{padding:8px 12px;background:transparent}
 
 /* 持仓卡 */
-.ai-pos-grid{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
 
-.ai-pos-grid.n2,.ai-pos-grid.n3{grid-template-columns:repeat(auto-fit,minmax(min(100%,455px),1fr))}
 .ai-pos{border:1px solid var(--border);border-radius:10px;background:var(--bg-panel);overflow:hidden;container-type:inline-size}
 .ai-pos.long{box-shadow:inset 3px 0 0 var(--profit)}
 .ai-pos.short{box-shadow:inset 3px 0 0 var(--loss)}
@@ -267,7 +265,6 @@
   .ai-tabs{margin-bottom:10px}
   .ai-assets{border-radius:9px;overflow:hidden}
   .ai-assets>p{padding:7px 12px}
-  .ai-pos-grid.n1,.ai-pos-grid.n2,.ai-pos-grid.n3{grid-template-columns:minmax(0,1fr)}
   .ai-pos-pnl{flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:0 8px}
   .ai-pos-pnl .ai-label{flex-basis:100%}
   .ai-pos-pnl b{font-size:24px}
@@ -332,7 +329,6 @@
 @media(min-width:1180px){
  .ai-col-side{border-left:1px solid var(--border);padding-left:18px}
 
- .ai-cols:not(:has(.ai-pos)) .ai-feed{max-height:200px}
 }
 @media(min-width:768px) and (max-width:1179px){
  .ai-col-side{display:grid;grid-template-columns:1fr 1fr}
@@ -379,4 +375,69 @@
  #aiMonitor .ai-table td:nth-child(4)::before{content:"最近判断  ";color:var(--ink-muted)}
  #aiMonitor .ai-table td:nth-child(6)::before{content:"累计 ";color:var(--ink-muted)}
  #aiKindStats .ai-table{min-width:540px}
+}
+
+/* Compare positions without stacking a full diagnostic card per contract. */
+#aiPositions{container-type:inline-size;margin-bottom:18px!important}
+.hold-list{border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.hold-line{display:grid;grid-template-columns:1fr 1.05fr 1.2fr 1.1fr 1.15fr 1.45fr 1.1fr minmax(0,1.65fr) 12px;align-items:center;gap:12px;padding:11px 15px}
+.hold-labels{background:var(--bg-elevated);color:var(--ink-muted);font-size:12px;font-weight:500;padding-block:7px}
+#aiPositions .hold-row{appearance:none;width:100%;border:0;border-radius:0;border-top:1px solid var(--border);background:transparent;font:inherit;color:var(--ink-primary);text-align:left;cursor:pointer;white-space:normal}
+#aiPositions .hold-row:hover,#aiPositions .hold-row:focus-visible{background:var(--accent-soft)}
+.hold-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.hold-row.warning{box-shadow:inset 3px 0 var(--loss)}
+.hold-line>span{min-width:0;line-height:1.5}
+.hold-line>span:nth-child(n+2):nth-child(-n+6){text-align:right;font-variant-numeric:tabular-nums}
+.hold-line>span:nth-child(7){text-align:center}
+.hold-row b:not(.ai-chip){font-weight:600;font-size:13px}
+.hold-row small{display:block;font-size:11.5px;color:var(--ink-muted);margin-top:2px}
+.hold-row .hold-net b{font-size:16px}
+.hold-row .hold-name b{font-size:15px;display:flex;align-items:center;gap:6px}
+.hold-row .hold-why small{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.hold-row .hold-why b{font-size:12px}
+.hold-row .hold-next{font-size:20px;color:var(--ink-muted)}
+.hold-row .gain{color:var(--profit)}
+.hold-row .loss:not(.ai-chip){color:var(--loss)}
+.hold-net b+small{font-weight:500}
+.hold-net b.gain+small{color:var(--profit)}
+.hold-net b.loss+small{color:var(--loss)}
+#aiCoinDrawer{width:min(540px,100vw)}
+#aiCoinBody .ai-pos{margin:0 0 16px;line-height:1.6}
+@container (max-width:1080px){
+ .hold-line{grid-template-columns:1fr 1.1fr 1.25fr 1.1fr 1.13fr 1.4fr 1.1fr 12px;gap:8px;padding-inline:10px}
+ .hold-line>span:nth-child(8){display:none}
+}
+@container (max-width:830px){
+ .hold-line{grid-template-columns:1fr 1fr 1.15fr 1fr 1fr 12px}
+ .hold-line>span:nth-child(5),.hold-line>span:nth-child(6){display:none}
+}
+@container (max-width:600px){
+ .hold-labels{display:none}
+ #aiPositions .hold-row:first-of-type{border-top:0}
+ .hold-row{grid-template-columns:minmax(0,1fr) auto auto 10px;grid-template-areas:"name protect net arrow" "price price float arrow";gap:4px 8px;padding:9px 10px}
+ .hold-row .hold-name{grid-area:name}
+ .hold-row .hold-protect{grid-area:protect}
+ .hold-row .hold-net{grid-area:net}
+ .hold-row .hold-next{grid-area:arrow}
+ .hold-row .hold-float{grid-area:float;font-size:11px}
+ .hold-row .hold-float:before{content:"浮盈 ";color:var(--ink-muted)}
+ .hold-row .hold-price{grid-area:price;display:flex;flex-wrap:wrap;gap:0 5px;align-items:baseline}
+ .hold-row .hold-price small{order:-1;margin:0}
+ .hold-row .hold-price small:after{content:" →"}
+ .hold-row .hold-float b,.hold-row .hold-price b{font-size:11.5px}
+ .hold-row .hold-name small,.hold-row .hold-float small{display:none}
+ .hold-row .hold-net b{font-size:15px}
+ .hold-row .hold-name b{gap:4px;font-size:14px}
+ .hold-row .ai-chip{font-size:10.5px;padding:2px 5px}
+}
+
+.hold-hint{margin-left:auto}
+@container (max-width:450px){.hold-hint{display:none}}
+@container (min-width:601px) and (max-width:1080px){
+ .hold-line>span:nth-child(8){display:block;grid-column:1/-1}
+ .hold-labels>span:nth-child(8){display:none}
+ .hold-row .hold-why{display:flex;align-items:baseline;gap:10px}
+ .hold-row .hold-why b{flex-shrink:0}
+ .hold-row .hold-why small{margin:0}
+ .hold-row .hold-next{grid-row:1;grid-column:-2}
 }
