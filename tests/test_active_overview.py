@@ -81,3 +81,40 @@ class OverviewTests(unittest.TestCase):
         stats = ov.execution_stats(dict(book, trades=trades))
         self.assertEqual(stats["closed"], 1)
         self.assertEqual(stats["kinds"][0]["kind"], "breakout")
+
+
+class TraderUiTests(unittest.TestCase):
+    def test_cross_day_split_and_execution_rate(self):
+        now=1798020000
+        start=ov.beijing_day_start(now)
+        def event(at, action, **fields):
+            return dict(at=at,action=action,coin="ETH",signal_ts=start-1800,**fields)
+        events=[event(start+180,"已平仓",delta=4.3),
+                event(start+160,"平仓成交",delta=3.9,fee=-.1,fill="105",contracts="2"),
+                event(start+120,"资金费",delta=.6),
+                event(start-10,"开多",delta=-.1,fee=-.1,contracts="1",fill="100"),
+                event(start-11,"开多",delta=-.1,fee=-.1,contracts="1",fill="102"),
+                event(start-12,"委托")]
+        b=ov.enrich_book(dict(events=events,coins={}),now)
+        self.assertAlmostEqual(b["overview"]["realized_today"],4.5)
+        self.assertEqual(b["today"]["fills"],0)
+        self.assertEqual(b["execution"]["fill_rate"],100)
+        self.assertEqual(b["trades"][0]["entry"],101)
+
+    def test_delayed_plan_and_partial(self):
+        now=1798020000
+        stamp=now-4600
+        events=[dict(action=a,coin="SOL",signal_ts=stamp,at=now-i,delta=d)
+                for i,(a,d) in enumerate([("平仓成交",.4),("开空",-.02),("开空",-.01),("委托",0)])]
+        events.append(dict(coin="SOL",action="SHORT",at=stamp+10,plan=dict(signal_ts=stamp),reason="反转"))
+        b=ov.enrich_book(dict(events=events,coins={}),now)
+        self.assertEqual(b["today"]["fills"],1)
+        self.assertAlmostEqual(b["overview"]["realized_today"],.37)
+        self.assertEqual(b["trades"][0]["entry_reason"],"反转")
+
+    def test_alert_and_reservation(self):
+        row=dict(cash=400,tx=dict(signal_ts=12),status="警告 · 未确认交易所止损，请立即核对")
+        b=ov.enrich_book(dict(events=[],coins={"BTC":row}),1000)
+        self.assertEqual(b["overview"]["occupied"],1)
+        self.assertEqual(b["overview"]["positions"],0)
+        self.assertEqual(b["activity"]["entries"][0]["kind"],"alert")

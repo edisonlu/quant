@@ -269,12 +269,36 @@
     }
   }
   const money=x=>x==null||Number.isNaN(Number(x))?"—":(x>0?"+":"")+Number(x).toFixed(2)+" U";
+  const money0=x=>x==null||Number.isNaN(Number(x))?"—":Number(x).toFixed(2);
+  // 资金费与手续费常小于 0.01 U，两位小数会全部显示为 0.00
+  const moneyFine=x=>{
+    if(x==null||Number.isNaN(Number(x))) return "—";
+    const n=Number(x), digits=Math.abs(n)>=1?2:(Math.abs(n)>0?4:2);
+    return (n>0?"+":"")+n.toFixed(digits)+" U";
+  };
+  const usd=x=>x==null||Number.isNaN(Number(x))?"—":Number(x).toFixed(5);
   const tone=x=>x>0?"gain":x<0?"loss":"";
+  const signedPct=x=>x==null||Number.isNaN(Number(x))?"—":(x>0?"+":"")+Number(x).toFixed(2)+"%";
   const holdText=sec=>{
     if(sec==null||sec<0) return "—";
     const h=Math.floor(sec/3600), m=Math.floor((sec%3600)/60);
     return h?h+"小时"+m+"分钟":m+"分钟";
   };
+  const clock=x=>{
+    if(x==null) return "—";
+    const at=new Date(x*1000), now=new Date();
+    const hm=at.toLocaleTimeString("zh-CN",{hour12:false});
+    return at.toDateString()===now.toDateString()?hm:(at.getMonth()+1)+"/"+at.getDate()+" "+hm.slice(0,5);
+  };
+  const since=x=>{
+    if(x==null) return "";
+    const s=Math.max(0,Math.round(Date.now()/1000-x));
+    return s<90?"刚刚":s<3600?Math.round(s/60)+" 分钟前":s<86400?Math.round(s/3600)+" 小时前":Math.round(s/86400)+" 天前";
+  };
+  // Breakpoint drives a distinct mobile information architecture, not a squeezed desktop one.
+  const layoutMode=()=>window.innerWidth<768?"mobile":window.innerWidth<1180?"tablet":"wide";
+  let layoutNow=layoutMode();
+  let feedExpanded=false;
   let monitorFilter="all", openCoin=null, lastData=null;
   let traderPane=sessionStorage.getItem("ai_trader_pane")||"overview";
   let tradeFilter={coin:"", side:"", pnl:"", kind:""};
@@ -289,12 +313,21 @@
     if(/价差|成交额|受限|停用/.test(r.status||"")) return ["受限",7];
     return ["观察中",5];
   }
+  // Price source + age come from the reader (web/active_overview.price_view): a stale quote is
+  // never presented as the latest price.
   function displayPrice(r){
-    if(r.pos && r.price!=null) return {px:r.price, kind:"标记价"};
-    if(r.quote) return {px:r.quote.last||r.quote.ask||r.quote.bid, kind:"盘口价"};
-    if(r.price!=null) return {px:r.price, kind:"最近价"};
-    if(r.snapshot?.close!=null) return {px:r.snapshot.close, kind:"扫描收盘价"};
-    return {px:null, kind:"暂无价格"};
+    const view=r.price_view||{};
+    const q=r.quote||{};
+    if(view.source==="quote") return {px:r.pos?r.price:(q.px??q.last??q.ask??q.bid), kind:view.label||"盘口价", view};
+    if(view.source==="mark"&&r.price!=null) return {px:r.price, kind:view.label||"标记价", view};
+    if(r.price!=null) return {px:r.price, kind:view.label||"最近价", view};
+    if(r.snapshot?.close!=null) return {px:r.snapshot.close, kind:"扫描收盘价", view};
+    return {px:null, kind:view.label||"暂无价格", view};
+  }
+  function priceMeta(r){
+    const view=(r.price_view||{});
+    const stamp=view.at?clock(view.at):"";
+    return (view.source===null?view.note||"等待首份行情":[view.note,stamp].filter(Boolean).join(" · "));
   }
   function entryGap(r){
     const q=r.quote, p=r.plan;
@@ -318,100 +351,161 @@
     back?.classList.remove("show");
     if(kind!=="settings") openCoin=null;
   }
-  function metric(parent,label,value){
-    const box=add(parent,"div");
-    add(box,"span",label);
-    add(box,"b",value);
+  function fact(parent,label,value,cls=""){
+    const cell=add(parent,"div","","ai-fact");
+    add(cell,"dt",label);
+    add(cell,"dd",value,cls);
+    return cell;
   }
-  function priceBar(parent,p,price){
+  const distPct=(value,base)=>base==null||value==null||!base?"":((value/base-1)*100);
+  // Ticks and labels share one price order, so a short's stop/targets line up with their marks.
+  function priceRail(parent,p,price,reduced){
     const points=[
-      ["止损", p.stop],
-      ["入场", p.entry],
-      ["现价", price, "mark"],
-      [p.partial?"T1 已减半":"第一止盈", p.t1],
-      ["第二止盈", p.t2],
-    ].filter(x=>x[1]!=null);
+      {label:"止损", value:p.stop, cls:"stop"},
+      {label:"入场", value:p.entry, cls:"entry"},
+      {label:"现价", value:price, cls:"mark"},
+      {label:"第一止盈", value:p.t1, cls:"tp"},
+      {label:"第二止盈", value:p.t2, cls:"tp"},
+    ].filter(x=>x.value!=null);
     if(points.length<2) return;
-    const values=points.map(x=>x[1]);
-    const lo=Math.min(...values), hi=Math.max(...values), span=hi-lo||1;
-    const rail=add(parent,"div","","ai-rail");
-    const bar=add(rail,"div","","ai-bar");
+    const sorted=[...points].sort((a,b)=>a.value-b.value);
+    const lo=sorted[0].value, hi=sorted[sorted.length-1].value, span=hi-lo||1;
+    const root=add(parent,"section","","ai-rail");
+    add(root,"div","关键价位 · 蓝点为标记价","ai-rail-head");
+    const bar=add(root,"div","","ai-bar");
     if(p.entry!=null && price!=null){
-      const fill=add(bar,"b");
-      const a=((Math.min(p.entry,price)-lo)/span*100);
-      const b=((Math.max(p.entry,price)-lo)/span*100);
+      const fill=add(bar,"b","",(p.side===1)===((price>=p.entry))?"gain":"loss");
+      const a=(Math.min(p.entry,price)-lo)/span*100, b=(Math.max(p.entry,price)-lo)/span*100;
       fill.style.left=a+"%";
       fill.style.width=Math.max(0,b-a)+"%";
     }
-    for(const [,value,cls] of points){
-      const mark=add(bar,"i","",cls||"");
-      mark.style.left=((value-lo)/span*100)+"%";
-      mark.title=fmt(value);
+    const legend=add(root,"dl","","ai-levels");
+    for(const point of sorted){
+      const mark=add(bar,"i","",point.cls);
+      mark.style.left=((point.value-lo)/span*100)+"%";
+      mark.title=point.label+" "+fmt(point.value);
+      // Current price is already shown above. Keep four ordered, non-overlapping labels.
+      if(point.cls!=="mark"){
+        const label=fact(legend,point.label,fmt(point.value),point.cls);
+        label.style.setProperty("--level",mark.style.left);
+      }
     }
-    const legend=add(rail,"div","","ai-rail-legend");
-    for(const [label,value] of points) metric(legend, label, fmt(value));
   }
-  function renderKpis(data){
+  // One asset strip: dividers and whitespace instead of five separate grey cards.
+  function renderAssets(data){
     const box=$("aiKpis"), o=data.overview||{};
     box.replaceChildren();
-    const items=[
-      ["策略权益", (o.equity==null?"—":Number(o.equity).toFixed(2))+" U", "初始 "+(o.budget==null?"—":Number(o.budget).toFixed(2))+" U"],
-      ["累计净盈亏", money(o.cumulative), o.cumulative==null?"":((o.cumulative/o.budget)*100).toFixed(2)+"%"],
-      ["今日已实现", money(o.realized_today), "北京时间 · 今日平仓 "+(o.closed_today||0)+" 笔"],
-      ["持仓浮盈", money(o.floating), (o.positions||0)+" 个持仓"],
-      ["当前持仓", (o.positions||0)+" / "+(o.slots||3), "待入场 "+(o.pending||0)],
-    ];
-    for(const [label,value,sub] of items){
-      const card=add(box,"section");
-      add(card,"span",label);
-      add(card,"b",value, ["累计净盈亏","今日已实现","持仓浮盈"].includes(label)?tone(parseFloat(String(value))):"");
-      add(card,"small",sub);
+    const parts=o.realized_today_parts||{};
+    const used=o.occupied??o.positions??0;
+    const equity=(o.equity==null?"—":money0(o.equity))+" U";
+    if(layoutNow==="mobile"){
+      const main=add(box,"div","","ai-assets-main");
+      const hero=add(main,"div","","ai-asset-hero");
+      add(hero,"span","策略权益");
+      add(hero,"b",equity);
+      add(hero,"small","累计 "+signedPct(o.cumulative==null?null:o.cumulative/o.budget*100)+" · 初始 "+money0(o.budget)+" U");
+      const line=add(main,"div","","ai-asset-inline");
+      for(const [label,value,cls] of [
+        ["今日已实现", money(o.realized_today), tone(o.realized_today)],
+        ["持仓浮盈", money(o.floating), tone(o.floating)],
+        ["持仓", used+"/"+(o.slots||3), ""],
+      ]){
+        const cell=add(line,"div","","ai-asset-cell");
+        add(cell,"span",label);
+        add(cell,"b",value,cls);
+      }
+      add(main,"small","已平仓 "+(parts.n_closed||0)+" · 平仓成交 "+(parts.n_exits||0)+" · 资金费 "+(parts.n_funding||0)+" · 待入场 "+(o.pending||0),"ai-assets-note");
+    } else {
+      const items=[
+        ["策略权益", equity, "累计 "+signedPct(o.cumulative==null?null:o.cumulative/o.budget*100)+" · 初始 "+money0(o.budget)+" U", "", "hero"],
+        ["持仓浮盈", money(o.floating), (o.positions||0)+" 个持仓 · 待入场 "+(o.pending||0), tone(o.floating), ""],
+        ["今日已实现", money(o.realized_today), "已平仓 "+(parts.n_closed||0)+" · 平仓成交 "+(parts.n_exits||0)+" · 资金费 "+(parts.n_funding||0), tone(o.realized_today), ""],
+        ["累计净盈亏", money(o.cumulative), "含手续费与资金费", tone(o.cumulative), ""],
+        ["仓位占用", used+" / "+(o.slots||3), "待入场 "+(o.pending||0), "", ""],
+      ];
+      for(const [label,value,sub,cls,extra] of items){
+        const cell=add(box,"section","","ai-asset "+extra);
+        add(cell,"span",label);
+        add(cell,"b",value,cls);
+        add(cell,"small",sub);
+      }
     }
-    if(o.history_partial) add(box,"small","历史事件已达保留上限，今日盈亏只统计仍保留的平仓记录。","muted");
+    const notes=[];
+    if(o.realized_today_note) box.title=o.realized_today_note;
+
+    if(o.history_partial) notes.push("事件窗口已满，今日盈亏与费用只覆盖仍保留的记录。");
+    if(notes.length) add(box,"p",notes.join(" "),"ai-assets-note");
+  }
+  function protection(r){
+    const st=r.status||"";
+    if(/未确认交易所止损/.test(st)) return ["止损单未确认","loss"];
+    if(/未确认止盈/.test(st)) return ["止盈单未确认","warn"];
+    if(/已挂保护/.test(st)) return ["保护单已挂","ok"];
+    if(/待核对/.test(st)) return ["订单待核对","warn"];
+    if(/查询失败/.test(st)) return ["账户查询异常","loss"];
+    if(!st) return null;
+    if(/等待平仓对账|等待 OKX 确认|等待入场|持仓管理|等待下轮扫描/.test(st)) return null;
+    return [st,""];
   }
   function renderPositions(data){
     const root=$("aiPositions");
     root.replaceChildren();
     const rows=Object.entries(data.coins).filter(([,r])=>r.pos);
-    const posTitle=add(root,"h3","当前持仓");
-    add(posTitle,"small", rows.length+" / 3");
+    const title=add(root,"h3","当前持仓");
+    add(title,"small", rows.length+" 笔");
     if(!rows.length){
-      add(root,"div","当前没有 AI 持仓。待入场计划和币种监控见下方。","ai-empty");
+      add(root,"div",data.paused?"当前空仓，已暂停新开仓。":"当前空仓，暂无持仓盈亏。","ai-empty");
       return;
     }
-    const grid=add(root,"div","", "ai-pos-grid n"+rows.length);
+    rows.sort((a,b)=>Number(!!b[1].alert)-Number(!!a[1].alert));
+    const grid=add(root,"div","", "ai-pos-grid n"+Math.min(rows.length,3));
     for(const [coin,r] of rows){
-      const p=r.pos, t=r.trade||{}, pnl=r.trade_pnl||{};
+      const p=r.pos, t=r.trade||{}, pnl=r.trade_pnl||{}, cost=t.cost||{};
+      const side=p.side===1?"多":"空";
+      const reduced=t.reduced_pct ?? 0;
       const card=add(grid,"article","", "ai-pos "+(p.side===1?"long":"short"));
-      const top=add(card,"div","","ai-pos-top");
-      const id=add(top,"div","","ai-pos-id");
+      const head=add(card,"header","","ai-pos-head");
+      const id=add(head,"div","","ai-pos-id");
       add(id,"strong",coin+" / USDT");
-      add(id,"span", p.side===1?"多":"空", "ai-chip "+(p.side===1?"long":"short"));
+      add(id,"span", side, "ai-side "+(p.side===1?"long":"short"));
       add(id,"span", t.tier==="trial"?"轻仓":"标准仓", "ai-chip");
-      if(p.partial) add(id,"span","已止盈 50%","ai-chip");
-      add(id,"span", /已挂保护/.test(r.status)?"保护单正常":r.status, /已挂保护/.test(r.status)?"ai-chip ok":"ai-chip");
-      const pnlBox=add(top,"div","","ai-pos-pnl");
-      add(pnlBox,"span","本笔综合盈亏");
-      add(pnlBox,"b", money(pnl.combined), tone(pnl.combined));
-      add(pnlBox,"small", (pnl.pct==null?"—":((pnl.pct>0?"+":"")+pnl.pct.toFixed(2)+"%"))+" · 已实现 "+money(pnl.realized)+" · 未实现 "+money(pnl.floating));
+      if(reduced>0) add(id,"span","已减仓 "+Number(reduced.toFixed(1))+"%","ai-chip reduce");
+      const prot=protection(r);
+      if(prot) add(id,"span", prot[0], "ai-chip "+(prot[1]||""));
       const body=add(card,"div","","ai-pos-body");
-      if(t.opened_at) add(body,"div","已持仓 "+holdText(data.heartbeat-t.opened_at)+(r.setup?" · "+describe(r.setup):""),"muted");
-      const metrics=add(body,"div","","ai-metrics");
-      metric(metrics,"剩余持仓",fmt(p.qty)+" "+coin);
-      metric(metrics,"已实现",money(pnl.realized));
-      metric(metrics,"未实现",money(pnl.floating));
-      metric(metrics,"币种累计",money(r.coin_pnl));
-      priceBar(body,p,r.price);
-      const copy=add(body,"div","","ai-copy");
-      const reason=add(copy,"div");
-      add(reason,"span","开仓理由"+(t.entry_reason_at?" · "+date(t.entry_reason_at):""));
+      const summary=add(body,"section","","ai-pos-summary");
+      const main=add(summary,"div","","ai-pos-pnl");
+      add(main,"span","本笔盈亏","ai-label");
+      add(main,"b", money(pnl.combined), tone(pnl.combined));
+      add(main,"i", signedPct(pnl.pct), tone(pnl.pct));
+      const split=add(summary,"dl","","ai-pnl-split");
+      fact(split,"已实现",money(pnl.realized),tone(pnl.realized));
+      fact(split,"未实现",money(pnl.floating),tone(pnl.floating));
+      fact(split,"本笔费用",moneyFine(cost.total),tone(cost.total));
+      const facts=add(body,"dl","","ai-facts");
+      fact(facts,"开仓均价",fmt(p.entry));
+      fact(facts,"标记价",fmt(r.price));
+      fact(facts,"剩余数量",fmt(p.qty)+" "+coin,"neutral");
+      fact(facts,"持仓时长",t.opened_at?holdText(data.heartbeat-t.opened_at):"—");
+      fact(facts,"入场依据",r.setup?describe(r.setup).split(" · ")[0]:"—");
+      fact(facts,"持仓市值",r.price==null?"—":money0(p.qty*r.price)+" U");
+      priceRail(body,p,r.price,reduced>0);
+      const notes=add(body,"section","","ai-pos-notes");
+      const reason=add(notes,"div","","ai-note");
+      add(reason,"span","AI 开仓理由"+(t.entry_reason_at?" · 判断于 "+clock(t.entry_reason_at):""));
       add(reason,"p",t.entry_reason||"开仓理由未保留在当前事件窗口");
-      const risk=add(copy,"div");
-      add(risk,"span","风险提示");
-      add(risk,"p", t.entry_risk||r.risk||"暂无额外风险说明");
-      const foot=add(body,"div","","ai-pos-foot");
-      add(foot,"span","手续费 "+Number(r.fees??0).toFixed(2)+" U · 资金费 "+Number(r.funding??0).toFixed(2)+" U");
-      const more=add(foot,"button","查看详情","btn btn-sm");
+      const riskText=t.entry_risk||r.risk;
+      if(riskText){
+        const risk=add(notes,"div","","ai-note risk");
+        add(risk,"span","风险提示");
+        add(risk,"p",riskText);
+      }
+      const foot=add(body,"footer","","ai-pos-foot");
+      const fee=t.cost==null?"本笔费用未保留在当前事件窗口":
+        "本笔手续费 "+moneyFine(cost.fees||0)+" · 资金费 "+moneyFine(cost.funding||0)
+        +(cost.window_partial?"（事件窗口内）":"");
+      add(foot,"span",fee,"muted");
+      const more=add(foot,"button","查看详情","btn btn-sm ai-btn-ghost");
       more.type="button";
       more.onclick=()=>showCoin(coin,data);
     }
@@ -420,40 +514,62 @@
     const root=$("aiPending");
     root.replaceChildren();
     const rows=Object.entries(data.coins).filter(([,r])=>r.plan && !r.pos);
+    root.hidden=!rows.length;
+    if(!rows.length) return;
     const title=add(root,"h3","待入场计划");
-    add(title,"small", String(rows.length));
-    if(!rows.length){
-      add(root,"div","当前没有待入场计划。","ai-empty");
-      return;
-    }
+    add(title,"small", rows.length+" 个 · 计划期内每 30 秒复查报价");
     const list=add(root,"div","","ai-pending");
     for(const [coin,r] of rows){
-      const q=r.plan, quote=r.quote||{};
+      const q=r.plan, quote=r.quote||{}, view=r.price_view||{};
       const card=add(list,"article");
-      const head=add(card,"header");
+      const head=add(card,"header","","ai-plan-head");
       const id=add(head,"div","","ai-pos-id");
       add(id,"strong",coin+" / USDT");
-      add(id,"span", q.side===1?"多":"空", "ai-chip "+(q.side===1?"long":"short"));
+      add(id,"span", q.side===1?"多":"空", "ai-side "+(q.side===1?"long":"short"));
       add(id,"span", q.tier==="trial"?"轻仓":"标准仓", "ai-chip");
-      add(head,"span","剩余 "+holdText(q.expiry-data.heartbeat),"muted");
-      const metrics=add(card,"div","","ai-metrics");
-      metric(metrics,q.side===1?"当前卖一":"当前买一",fmt(q.side===1?quote.ask:quote.bid));
-      metric(metrics,"入场区间",fmt(q.low)+" – "+fmt(q.high));
+      add(head,"span","剩余 "+holdText(q.expiry-data.heartbeat),"ai-plan-eta");
+      const facts=add(card,"dl","","ai-facts");
+      fact(facts,q.side===1?"当前卖一":"当前买一",fmt(q.side===1?quote.ask:quote.bid));
+      fact(facts,"入场区间",fmt(q.low)+" – "+fmt(q.high));
       const gap=entryGap(r);
-      metric(metrics,"距离入场",gap==null?"—":(gap===0?"已在区间":gap.toFixed(2)+"%"));
-      metric(metrics,"报价检查","每 30 秒");
-      if(r.reason) add(card,"p",r.reason);
-      add(card,"div",r.status+(r.quote_at?" · 最近报价 "+date(r.quote_at):""),"muted");
-      const more=add(card,"button","查看计划详情","btn btn-sm");
+      fact(facts,"距离入场",gap==null?"—":(gap===0?"已在区间":gap.toFixed(2)+"%"),gap===0?"gain":"");
+      fact(facts,"报价复查",view.note?view.note+" · "+(since(r.quote_at)||""):"每 30 秒");
+      if(r.reason) add(card,"p",r.reason,"ai-plan-reason");
+      const foot=add(card,"footer","","ai-plan-foot");
+      add(foot,"span",(r.status||"等待入场")+(r.quote_at?" · 最近报价 "+clock(r.quote_at):""),"muted");
+      const more=add(foot,"button","查看计划详情","btn btn-sm ai-btn-ghost");
       more.type="button";
       more.onclick=()=>showCoin(coin,data);
     }
   }
+  // 最近判断优先取币种当前形态，其次取该币种最新一条 AI 决策/成交
+  function lastDecision(data,coin){
+    const fallback={approve:"AI 批准入场",wait:"AI 等待复测",skip:"AI 放弃信号",order:"提交委托",
+      fill:"开仓成交",close:"平仓成交",closed:"平仓结算",cancel:"撤单",reject:"下单被拒",
+      expire:"计划撤销",alert:"保护单告警",funding:"资金费结算"};
+    for(const entry of data.activity?.entries||[]){
+      if(entry.coin!==coin||!fallback[entry.kind]) continue;
+      return [entry.label||fallback[entry.kind],entry.setup].filter(Boolean).join(" · ");
+    }
+    return null;
+  }
+  function detailRow(tr,open){
+    tr.tabIndex=0;
+    tr.onclick=open;
+    tr.onkeydown=e=>{
+      if(e.key==="Enter"||e.key===" "){e.preventDefault();open();}
+    };
+  }
   function renderMonitor(data){
     const root=$("aiMonitor");
+    const compact=layoutNow==="wide"&&!Object.values(data.coins).some(r=>r.pos||r.plan);
+    const target=compact?document.querySelector("#aiPaneOverview .ai-col-main"):$("aiPaneOverview");
+    if(root.parentElement!==target) target.append(root);
     root.replaceChildren();
-    add(root,"h3","币种监控");
+    const title=add(root,"h3","币种监控");
+    add(title,"small","累计盈亏含持仓浮盈");
     const bar=add(root,"div","","ai-seg");
+    add(bar,"span","筛选","ai-seg-label");
     for(const [key,label] of [["all","全部"],["pos","持仓"],["plan","待入场"],["watch","观察中"],["block","受限"]]){
       const btn=add(bar,"button",label);
       btn.type="button";
@@ -463,62 +579,76 @@
     const wrap=add(root,"div","","ai-table-wrap");
     const table=add(wrap,"table","","ai-table");
     const head=table.createTHead().insertRow();
-    for(const [label,num] of [["币种"],["当前价格",1],["交易状态"],["最近判断"],["今日调用",1],["累计盈亏",1],["当前原因"]]){
+    for(const [label,num] of [["币种"],["价格 / 来源",1],["交易状态"],["最近判断"],["今日调用",1],["累计盈亏",1],["当前原因"]]){
       const th=add(head,"th",label);
       if(num) th.className="num";
     }
     const body=table.createTBody();
-    const rows=Object.entries(data.coins).map(([coin,r])=>({coin,r,state:coinState(coin,r,data)}))
+    const rows=Object.entries(data.coins).map(([coin,row])=>({coin,row,state:coinState(coin,row,data)}))
       .filter(x=>{
-        if(monitorFilter==="pos") return !!x.r.pos;
-        if(monitorFilter==="plan") return !!x.r.plan && !x.r.pos;
+        if(monitorFilter==="pos") return !!x.row.pos;
+        if(monitorFilter==="plan") return !!x.row.plan && !x.row.pos;
         if(monitorFilter==="watch") return x.state[1]>=4 && x.state[1]<=5;
         if(monitorFilter==="block") return x.state[1]>=6;
         return true;
       })
       .sort((a,b)=>a.state[1]-b.state[1] || a.coin.localeCompare(b.coin));
-    for(const {coin,r,state} of rows){
+    const cell=(tr,label,value,cls)=>{
+      const td=add(tr,"td",value,cls);
+      td.dataset.label=label;
+      return td;
+    };
+    for(const {coin,row,state} of rows){
       const tr=body.insertRow();
-      const px=displayPrice(r);
-      add(tr,"td",coin);
-      add(tr,"td",fmt(px.px),"num");
-      const st=add(tr,"td");
-      add(st,"span", state[0], "ai-chip"+(r.pos?(r.pos.side===1?" long":" short"):""));
-      add(tr,"td",r.setup?describe(r.setup):"—");
-      add(tr,"td", String(r.day===Math.floor(data.heartbeat/86400)?r.calls:0),"num");
-      add(tr,"td", money(r.coin_pnl), "num "+tone(r.coin_pnl));
-      add(tr,"td", r.status||"—");
-      tr.onclick=()=>showCoin(coin,data);
+      const px=displayPrice(row);
+      cell(tr,"币种",coin,"ai-cell-coin");
+      const pxCell=cell(tr,"价格",fmt(px.px),"num");
+      add(pxCell,"small",(px.view.source===null?px.kind:[px.view.label||px.kind,px.view.at?clock(px.view.at)+" 更新":""].filter(Boolean).join(" · ")),"ai-cell-sub");
+      const st=cell(tr,"状态","");
+      add(st,"span", state[0], "ai-chip"+(row.pos?(row.pos.side===1?" long":" short"):""));
+      cell(tr,"最近判断",row.setup?describe(row.setup):(lastDecision(data,coin)||"—"));
+      cell(tr,"今日调用",String(row.day===Math.floor(data.heartbeat/86400)?row.calls:0),"num");
+      cell(tr,"累计盈亏",money(row.coin_pnl),"num "+tone(row.coin_pnl));
+      cell(tr,"当前原因",row.status||"—","ai-cell-reason");
+      detailRow(tr,()=>showCoin(coin,data));
     }
+    if(!rows.length) add(root,"div","当前筛选下没有币种。","ai-empty");
   }
   function showCoin(coin,data=lastData){
     if(!data) return;
     openCoin=coin;
-    const r=data.coins[coin]||{};
+    const r=data.coins[coin]||{}, view=r.price_view||{}, px=displayPrice(r);
     $("aiCoinTitle").textContent=coin+" / USDT";
-    $("aiCoinSub").textContent=(r.status||"")+" · "+displayPrice(r).kind+(r.last?" · 扫描至 "+date(r.last):"");
+    $("aiCoinSub").textContent=[r.status,px.kind].filter(Boolean).join(" · ");
     const body=$("aiCoinBody");
     body.replaceChildren();
+    const line=add(body,"div","","ai-drawer-price");
+    add(line,"b",fmt(px.px));
+    add(line,"span",priceMeta(r),"muted");
+    if(r.alert) add(body,"div",r.alert.label+" · "+r.alert.detail,"ai-alert-note");
     if(r.setup) add(body,"div",describe(r.setup));
     if(r.snapshot) context(body,r.snapshot);
     if(r.trade?.entry_reason){
       add(body,"strong","开仓理由"+(r.trade.entry_reason_at?" · "+date(r.trade.entry_reason_at):""));
       add(body,"p",r.trade.entry_reason);
     }
-    if(r.reason){
-      add(body,"strong","当前说明");
+    if(r.trade?.cost){
+      add(body,"div","本笔手续费 "+moneyFine(r.trade.cost.fees)+" · 资金费 "+moneyFine(r.trade.cost.funding)+" · 合计 "+moneyFine(r.trade.cost.total)+(r.trade.cost.window_partial?"（事件窗口内）":""));
+    }
+    if(r.reason && !r.pos){
+      add(body,"strong","最近判断");
       add(body,"p",r.reason);
       if(r.risk) add(body,"div","风险 · "+r.risk,"muted");
     }
     if(r.plan) add(body,"div","计划 "+fmt(r.plan.low)+" – "+fmt(r.plan.high)+" · 到期 "+date(r.plan.expiry));
-    if(r.quote) add(body,"div","盘口 买 "+fmt(r.quote.bid)+" / 卖 "+fmt(r.quote.ask)+(r.quote.in_range?" · 已在区间":" · 未到区间"));
+    if(r.quote) add(body,"div","盘口 买 "+fmt(r.quote.bid)+" / 卖 "+fmt(r.quote.ask)+(r.quote.in_range?" · 已在区间":" · 未到区间")+(r.quote_at?" · 抓取于 "+clock(r.quote_at):""));
     if(r.fill_diag) add(body,"div","委托 "+fmt(r.fill_diag.submit)+" · 成交 "+fmt(r.fill_diag.avg)+" · 滑点 "+fmt(r.fill_diag.slippage));
     if(r.path) add(body,"div","上笔 MFE "+fmt(r.path.mfe_pct)+"% · MAE "+fmt(r.path.mae_pct)+"% · 价格收益 "+fmt(r.path.realized_pct)+"% · 净收益 "+fmt(r.path.net_pct)+"%");
-    add(body,"div","累计手续费 "+fmt(r.fees??0)+" U · 资金费 "+fmt(r.funding??0)+" U","muted");
-    const recent=(data.events||[]).filter(e=>e.coin===coin).slice(0,12);
+    add(body,"div","该币种累计手续费 "+fmt(r.fees??0)+" U · 资金费 "+fmt(r.funding??0)+" U · 累计盈亏 "+money(r.coin_pnl),"muted");
+    const recent=(data.activity?.entries||[]).filter(e=>e.coin===coin).slice(0,12);
     add(body,"strong","最近记录");
-    if(!recent.length) add(body,"div","暂无记录","muted");
-    for(const e of recent) add(body,"div",date(e.at)+" · "+e.action+" · "+(e.reason||""),"muted");
+    if(!recent.length) add(body,"div","事件窗口内暂无该币种记录","muted");
+    for(const e of recent) add(body,"div",clock(e.at)+" · "+(e.label||"")+" · "+(e.title||""),"muted");
     openDrawer("coin");
   }
   function showPane(name){
@@ -586,7 +716,7 @@
       add(tr,"td", holdText(t.hold_sec));
       add(tr,"td", money(t.pnl), "num "+tone(t.pnl));
       add(tr,"td", t.exit_reason||"待核实");
-      tr.onclick=()=>showTrade(t);
+      detailRow(tr,()=>showTrade(t));
     }
   }
   function showTrade(trade){
@@ -656,13 +786,89 @@
     else add(paths,"div","完整样本 "+p.n+" 笔 · MFE 中位 "+fmt(p.mfe_pct)+"% · MAE 中位 "+fmt(p.mae_pct)+"% · 捕获中位 "+(p.capture_pct==null?"—":fmt(p.capture_pct)+"%")+" · 价格收益中位 "+fmt(p.realized_pct)+"% · 净收益中位 "+fmt(p.net_pct)+"%");
     if(x.history_partial) add(paths,"div","事件窗口已满，执行统计只覆盖仍保留的记录。","muted");
   }
+  const CHIP_TONE={profit:"ok",loss:"loss",warn:"warn",info:"info",muted:""};
+  const MONEY_LABELS={"净盈亏":1,"结算":1};
+  function renderActivity(data){
+    const root=$("aiActivity");
+    const scroll=root.querySelector(".ai-feed")?.scrollTop||0;
+    root.replaceChildren();
+    const feed=data.activity||{}, rows=feed.entries||[];
+    const title=add(root,"h3","AI 动态");
+    add(title,"small","最近事件");
+    if(!rows.length){
+      add(root,"div","暂无决策记录。最近更新 "+clock(data.heartbeat)+"。","ai-empty");
+      return;
+    }
+    const list=add(root,"div","",feedExpanded?"ai-feed expanded":"ai-feed");
+    const denseCap=layoutNow==="mobile"?3:4;
+    const limit=feedExpanded?rows.length:Math.min(rows.length,denseCap);
+    for(const entry of rows.slice(0,limit)){
+      const item=add(list,"article","","ai-feed-item tone-"+(entry.tone||"info"));
+      add(item,"time",clock(entry.at),"ai-feed-time");
+      const main=add(item,"div","","ai-feed-main");
+      const top=add(main,"div","","ai-feed-top");
+      add(top,"span",entry.coin||"—","ai-feed-coin");
+      add(top,"span",entry.label||"", "ai-chip "+(CHIP_TONE[entry.tone]||""));
+      if(entry.side) add(top,"span",entry.side===1?"多":"空","ai-side "+(entry.side===1?"long":"short"));
+      if(entry.setup) add(top,"span",entry.setup,"ai-feed-setup");
+      if(entry.value!=null){
+        const text=MONEY_LABELS[entry.value_label]?moneyFine(entry.value):fmt(entry.value);
+        const cell=add(top,"b","","ai-feed-value "+(entry.tone==="profit"?"gain":entry.tone==="loss"?"loss":""));
+        add(cell,"span",entry.value_label||"","ai-feed-value-label");
+        add(cell,"i",text,"");
+      }
+      add(main,"div",entry.title||"","ai-feed-title");
+      if(entry.detail) add(main,"div",entry.detail,"ai-feed-detail");
+    }
+    list.scrollTop=scroll;
+    if(rows.length>limit||feedExpanded||rows.some(e=>(e.title||"").length>24)){
+      const more=add(root,"button", feedExpanded?"收起":"展开全部 "+rows.length+" 条","btn btn-sm ai-btn-ghost ai-feed-more");
+      more.type="button";
+      more.onclick=()=>{feedExpanded=!feedExpanded; renderActivity(data);};
+    }
+    const notes=[];
+    if(feed.history_partial) notes.push("事件窗口已满（保留 500 条），更早的决策不再显示。");
+
+    if(notes.length) add(root,"p",notes.join(" "),"ai-block-note");
+  }
+  function renderToday(data){
+    const root=$("aiToday");
+    root.replaceChildren();
+    const t=data.today||{}, o=data.overview||{};
+    const alerts=Object.values(data.coins||{}).filter(r=>r.alert).length;
+    const title=add(root,"h3","今日运行");
+    add(title,"small","北京时间 · 额度按 UTC 日");
+    const list=add(root,"dl","","ai-stat-list");
+    const row=(label,value,cls,sub)=>{
+      const cell=add(list,"div","","ai-stat");
+      add(cell,"dt",label);
+      add(cell,"dd",value,cls||"");
+      if(sub) add(cell,"small",sub,"ai-cell-sub");
+    };
+    if(alerts) row("异常币种",alerts+" 个","loss","保护单或对账需要人工确认");
+    row("审核调用",(t.calls||0)+" / "+(t.calls_limit||36),"", "批准 "+(t.approved||0)+" · 等待 "+(t.wait||0)+" · 放弃 "+(t.skip||0));
+    row("委托 / 成交",(t.orders||0)+" / "+(t.fills||0),"", "撤单 "+(t.cancels||0)+" · 拒单 "+(t.rejects||0)+" · 计划撤销 "+(t.expiries||0));
+    row("平仓成交明细 / 平仓笔数",(t.partials||0)+" / "+(t.closes||0),"", "资金费结算 "+(t.funding_n||0)+" 次");
+
+    row("今日手续费",moneyFine(t.fees||0),tone(t.fees), "含开仓与平仓双边费用");
+    const foot=add(root,"p","","ai-block-note");
+    add(foot,"span",o.realized_today_note||"统计按北京时间自然日计算。");
+    if(o.history_partial) add(foot,"span","窗口已满，更早的统计不可用","muted");
+  }
+  let lastUser=null;
   function render(data) {
+    if(lastUser!==state.currentUser){
+      openCoin=null;
+      feedExpanded=false;
+    }
+    lastUser=state.currentUser;
     lastData=data;
     renderPool(data);
     flows(data.flow);
     paused=data.paused;
     button.textContent=paused?"恢复新开仓":"暂停新开仓";
     button.disabled=false;
+    button.setAttribute("aria-pressed",String(paused));
     $("reviewScope").onclick=e=>{
       const active=e.target.closest("button[data-group]");
       if(!active) return;
@@ -676,18 +882,28 @@
       return;
     }
     const stale=Date.now()/1000-data.heartbeat>180;
-    const label=paused?"已暂停新开仓":data.mode!=="ready"?"模型未启用或不可用":"OKX 模拟盘 · 自动扫描";
+    const label=paused?"已暂停新开仓":data.mode!=="ready"?"模型未启用或不可用":"自动扫描";
     const age=Math.max(0, Math.round(Date.now()/1000-data.heartbeat));
     status.textContent=(stale?"后台更新延迟 · ":"")+label+" · "+data.provider+" · "+age+" 秒前更新";
     showPane(traderPane);
-    renderKpis(data);
+    renderAssets(data);
     renderPositions(data);
     renderPending(data);
+    renderActivity(data);
+    renderToday(data);
     renderMonitor(data);
     renderRecords(data);
     renderAnalysis(data);
     if(openCoin) showCoin(openCoin,data);
   }
+  // Phone and desktop use different information architectures, so a breakpoint change re-renders.
+  addEventListener("resize",()=>{
+    const mode=layoutMode();
+    if(mode===layoutNow) return;
+    layoutNow=mode;
+    feedExpanded=false;
+    if(lastData&&!document.hidden && lastUser===state.currentUser) render(lastData);
+  });
   async function load(change=false) {
     const user=state.currentUser;
     if(user?.role!=="admin" || !user.is_legacy_owner || busy) return;
@@ -703,6 +919,7 @@
   button.onclick=()=>load(true);
   $("activeRefresh").onclick=()=>load();
   $("refreshD5").addEventListener("click",()=>load());
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"){closeDrawer("coin");closeDrawer("settings");}});
   $("activeSettings")?.addEventListener("click",()=>openDrawer("settings"));
   $("aiSettingsClose")?.addEventListener("click",()=>closeDrawer("settings"));
   $("aiSettingsBackdrop")?.addEventListener("click",()=>closeDrawer("settings"));
