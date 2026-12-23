@@ -56,7 +56,7 @@ class DemoTests(TestCase):
                 patch.object(d.st,"signed_demo",side_effect=TimeoutError) as post:
             with self.assertRaises(TimeoutError):
                 d.send(self.book,"BTC",self.api,self.tx)
-            saved=json.loads(self.path.read_text())
+            saved=json.loads(self.path.read_text(encoding="utf8"))
             with self.assertRaises(HTTPException):
                 g.ensure_free(True,["BTC"])
             g.ensure_free(True,["ETH"])
@@ -93,8 +93,10 @@ class DemoTests(TestCase):
         d.reconcile(self.book,"BTC",api)
         self.assertIsNotNone(self.row["tx"])
         self.tx["flat"]-=61000
-        d.reconcile(self.book,"BTC",api)
+        with patch.object(d,"hold_extremes",return_value=(101.0, 99.0)):
+            d.reconcile(self.book,"BTC",api)
         self.assertIsNone(self.row["tx"])
+        self.assertAlmostEqual(self.book["events"][0]["mfe_pct"], 1.0)
         self.assertAlmostEqual(self.row["cash"],402.92)
         self.assertAlmostEqual(self.row["fees"],-.02)
         self.assertAlmostEqual(self.row["funding"],-.06)
@@ -149,11 +151,64 @@ class DemoTests(TestCase):
                 api.positions.return_value=[]
                 api.pending.return_value=[]
                 api.check.return_value=self.ins
-                api.get.return_value=[dict(askPx=price,ts=time.time()*1000)]
+                api.get.return_value=[dict(askPx=price,bidPx=price,last=price,ts=time.time()*1000)]
                 d.process(self.book,"BTC",end,("deepseek","ready"),dict(paused=False),trace)
                 self.assertEqual(trace["approval"][0],"LONG")
                 self.assertEqual(send.call_count,int(price=="100"))
                 if send.called:
                     self.assertTrue(send.call_args.args[-1]["immediate"])
+                    self.assertTrue(send.call_args.args[-1]["quote"]["in_range"])
                 else:
                     self.assertIsNotNone(self.row["plan"])
+                    self.assertIn("等待复查", self.row["status"])
+
+    def test_pending_plan_rechecks_quote_before_next_bar(self):
+        end=int(time.time())-10
+        self.plan.update(signal_ts=end-900,valid=end-900,ref=100)
+        self.row.update(last=end,plan=self.plan,quote_at=0)
+        with patch.object(d,"owner_credentials",return_value=self.raw),patch.object(d,"allowed"), \
+                patch.object(d,"Demo") as cls,patch.object(d,"send") as send:
+            api=cls.return_value
+            api.get.return_value=[dict(askPx="100",bidPx="99.9",last="100",ts=time.time()*1000)]
+            api.check.return_value=self.ins
+            d.process(self.book,"BTC",end,("deepseek","ready",["env","m"]),
+                      dict(paused=False,version=1))
+            send.assert_called_once()
+            self.assertFalse(send.call_args.args[-1]["immediate"])
+            api.get.assert_called()
+
+    def test_quote_interval_skips_repeat_check(self):
+        end=int(time.time())-10
+        self.plan.update(signal_ts=end-900,valid=end-900,ref=100)
+        self.row.update(last=end,plan=self.plan,quote_at=time.time())
+        with patch.object(d,"owner_credentials",return_value=self.raw),patch.object(d,"allowed"), \
+                patch.object(d,"Demo") as cls,patch.object(d,"send") as send:
+            api=cls.return_value
+            d.process(self.book,"BTC",end,("deepseek","ready",["env","m"]),
+                      dict(paused=False,version=1))
+            api.get.assert_not_called()
+            send.assert_not_called()
+
+    def test_cancel_records_source(self):
+        api=Mock(inst=self.api.inst,fingerprint="key")
+        self.row.update(tx=self.tx,plan=None)
+        self.tx.update(key="key",balance=400,seen={})
+        b=self.tx["body"]
+        api.get.return_value=[dict(clOrdId=b["clOrdId"],instId=api.inst,ordId="",state="canceled",
+                                   accFillSz="0",cancelSource="13")]
+        api.pending.return_value=False
+        api.positions.return_value=[]
+        d.reconcile(self.book,"BTC",api)
+        self.assertIsNone(self.row["tx"])
+        event=self.book["events"][0]
+        self.assertEqual(event["action"],"撤单")
+        self.assertIn("13", event["reason"])
+        self.assertEqual(event["cancel_source"],"13")
+
+    def test_path_stats_short(self):
+        stats=d.path_stats(-1, 100, 97, 101, 96)
+        self.assertAlmostEqual(stats["mfe_pct"], 4)
+        self.assertAlmostEqual(stats["mae_pct"], 1)
+        self.assertAlmostEqual(stats["realized_pct"], 3)
+        self.assertAlmostEqual(stats["giveback_pct"], 1)
+        self.assertAlmostEqual(stats["capture_pct"], 75)

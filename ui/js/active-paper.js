@@ -311,10 +311,13 @@
       if(p) {
         add(box,"div","入场 "+fmt(p.entry)+" · 余量 "+fmt(p.qty));
         add(box,"div","止损 "+fmt(p.stop)+" · "+(p.partial?"已减半":"T1 "+fmt(p.t1))+" · T2 "+fmt(p.t2));
+        if(r.fill_diag) add(box,"div","委托 "+fmt(r.fill_diag.submit)+" · 成交 "+fmt(r.fill_diag.avg)+" · 滑点 "+fmt(r.fill_diag.slippage),"muted");
       } else if(q) {
         add(box,"div",paused||q.version!==data.version?"等待撤销":(q.side===1?"做多 ":"做空 ")+fmt(q.low)+" – "+fmt(q.high));
         add(box,"div",(q.entry==="LEVEL"?"关键位附近":"收盘价附近")+" · 止损距离 "+fmt(q.distance)+" · 到期 "+date(q.expiry));
+        if(r.quote) add(box,"div","最近报价 买 "+fmt(r.quote.bid)+" / 卖 "+fmt(r.quote.ask)+(r.quote.in_range?" · 已在区间":" · 未到区间"),"muted");
       }
+      if(r.path) add(box,"div","上笔 MFE "+fmt(r.path.mfe_pct)+"% · MAE "+fmt(r.path.mae_pct)+"% · 回吐 "+fmt(r.path.giveback_pct)+"%","muted");
       if(r.reason && (p||q||r.watch||r.asked===r.last)) {
         add(box,"p",r.reason);
         add(box,"div","风险 · "+r.risk,"muted");
@@ -334,9 +337,12 @@
         context(detail,e.snapshot);
       }
       if(e.plan) add(line,"small",(e.plan.tier==="trial"?"轻仓 · ":"")+e.model+" · "+fmt(e.plan.low)+" – "+fmt(e.plan.high));
+      if(e.px) add(line,"small","委托价 "+fmt(Number(e.px))+(e.bid!=null?" · 买 "+fmt(e.bid)+" / 卖 "+fmt(e.ask):"")+(e.spread_bps!=null?" · 价差 "+fmt(e.spread_bps)+" bp":""));
+      if(e.cancel_source) add(line,"small","撤单来源 "+e.cancel_source+(e.fill_sz!=null?" · 成交量 "+e.fill_sz:""));
       if(e.entry) add(line,"small","入场 "+fmt(e.entry)+" · 数量 "+fmt(e.qty));
       if(e.price) add(line,"small","退出 "+fmt(e.price)+" · 净盈亏 "+e.pnl.toFixed(3)+" U");
       if(e.delta!=null) add(line,"small",(e.fill&&Number(e.contracts)?e.contracts+" 张 @ "+e.fill+" · ":"")+fmt(e.delta)+" U");
+      if(e.mfe_pct!=null) add(line,"small","MFE "+fmt(e.mfe_pct)+"% · MAE "+fmt(e.mae_pct)+"% · 捕获 "+(e.capture_pct==null?"—":fmt(e.capture_pct)+"%")+" · 回吐 "+fmt(e.giveback_pct)+"%"+(e.slippage!=null?" · 开仓滑点 "+fmt(e.slippage):""));
     }
   }
   async function load(change=false) {
