@@ -59,7 +59,7 @@
   <link rel="stylesheet" href="/static/css/d5-review.css?v=1">
   <link rel="stylesheet" href="/static/css/settings-layout.css?v=1">
   <link rel="stylesheet" href="/static/css/market-review.css?v=1">
-  <link rel="stylesheet" href="/static/css/active-paper.css?v=6">
+  <link rel="stylesheet" href="/static/css/active-paper.css?v=7">
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -558,41 +558,31 @@
         <!-- Role 1: AI Independent Trader -->
         <div class="sub-pane" id="ai-pane-trader">
           <div class="panel" id="activePaper" hidden>
-            <div class="panel-header">
-              <span class="panel-title">AI 独立交易员 V2 · OKX 模拟盘</span>
-              <div><button class="btn btn-sm" id="activeRefresh">刷新</button>
-              <button class="btn btn-sm" id="activeSwitch" disabled>暂停新开仓</button></div>
-            </div>
-            <div id="activeStatus" role="status"></div>
-            <div id="poolMetrics" style="margin:10px 0;font-weight:600"></div>
-            <details id="activePoolPanel" style="margin:12px 0">
-              <summary>管理 AI 交易币种</summary>
-              <div id="poolOptions" style="display:flex;flex-wrap:wrap;gap:12px;margin:14px 0"></div>
-              <button class="btn btn-sm" id="poolSave" type="button" disabled>保存币种池</button>
-              <span id="poolNote" role="status" class="muted"></span>
-              <p class="muted">取消勾选将停止新入场，已有持仓继续管理。每轮要求模拟合约 24h 估算成交额至少 1,000 万 U，买卖价差不超过 0.10%。</p>
-            </details>
-            <section id="tradeFunnel">
-              <div class="flowBar">
-                <strong>交易漏斗与错失机会</strong>
-                <div class="flowTabs">
-                  <select id="funnelCoin" aria-label="漏斗币种"><option value="">全部币种</option></select>
-                  <select id="funnelDays" aria-label="漏斗周期">
-                    <option value="1">近 24 小时</option><option value="7">近 7 天</option><option value="30">近 30 天</option>
-                  </select>
-                </div>
+            <div class="ai-head">
+              <div>
+                <span class="panel-title">AI 独立交易员 V2 · OKX 模拟盘</span>
+                <div id="activeStatus" role="status"></div>
               </div>
-              <div id="funnelBody">正在读取扫描记录…</div>
+              <div class="ai-head-actions">
+                <button class="btn btn-sm" id="activeSettings" type="button">交易设置</button>
+                <button class="btn btn-sm" id="activeRefresh">刷新</button>
+                <button class="btn btn-sm" id="activeSwitch" disabled>暂停新开仓</button>
+              </div>
+            </div>
+            <div id="aiKpis" class="ai-kpis"></div>
+            <section id="aiPositions" class="ai-block"></section>
+            <section id="aiPending" class="ai-block"></section>
+            <section id="aiMonitor" class="ai-block"></section>
+            <div id="poolMetrics" hidden></div>
+            <div id="activeCards" hidden></div>
+            <section id="tradeFunnel" hidden>
+              <select id="funnelCoin" aria-label="漏斗币种"><option value="">全部币种</option></select>
+              <select id="funnelDays" aria-label="漏斗周期">
+                <option value="1">近 24 小时</option><option value="7">近 7 天</option><option value="30">近 30 天</option>
+              </select>
+              <div id="funnelBody"></div>
             </section>
-            <div id="activeCards"></div>
-            <details><summary>信号与成交历史</summary><div id="activeLog"></div></details>
-            <details><summary>模拟规则与费用</summary>
-              扫描 15 分钟放量突破、趋势回调和扫高低点反转。支撑与阻力取此前 20 根低点与高点，量比为本根成交量除以前 20 根均量。扫高低点仅为价格形态推断。<br>
-              4 小时反向也提交 AI 评估，结合 1 小时趋势、日线及持仓量判断反转。WAIT 最多等待 2 小时，触及关键位并收回后只复审一次。每币每 15 分钟最多一次，每 UTC 日单币最多 12 次，全部币种合计最多 36 次，可能计费。沿用系统 AI 模型及启用开关。<br>
-              空仓时普通策略和 AI 均可扫描。同币种一方持仓，另一方暂停入场。下单和对账期间临时锁定，防止同时成交。<br>
-              批准后立即检查报价，区间内限价全成或撤。报价超出范围则每 30 秒复查一次，计划最长有效 4 小时。15 分钟收盘仍只用于信号与失效判断。账户、仓位和挂单检查完成后会再取一次最新盘口，确认区间和价差后立即提交 FOK。逐仓，按委托价设置 1.5 倍小时 ATR 止损，1.5R / 3R 各止盈一半。标准仓计划风险 0.5%、名义上限 1 倍，轻仓分别为 0.25% 和 0.5 倍，跳空可能超出。成交后记录委托价、盘口、滑点、撤单代码、原因和耗时；平仓后按实际开平成交时间统计 MFE、MAE、价格收益、净收益与盈利回吐，行情不完整的样本不计入效率汇总。<br>
-              AI 共用 1,200 U 初始预算，最多同时 3 仓（含在途订单），单仓预算上限 400 U。按 OKX 模拟成交、手续费及已结算资金费记账。暂停仅阻止新入场，已提交订单及保护单继续执行。
-            </details>
+            <div id="activeLog" hidden></div>
           </div>
           <div class="panel" id="activePaperHint" style="display:none;">
             <div class="muted" style="font-size:13px;">AI 独立交易员账户仅对主管理员可见；其他租户可使用「AI 策略审核」和「复盘诊断」。</div>
@@ -1732,7 +1722,42 @@
   <script src="/static/js/motion.js?v=1"></script>
   <script src="/static/js/core.js?v=39"></script>
   <script src="/static/js/market-review.js?v=2"></script>
-  <script src="/static/js/active-paper.js?v=13"></script>
+  <div class="drawer-backdrop" id="aiCoinBackdrop"></div>
+  <aside class="drawer-panel" id="aiCoinDrawer" aria-label="币种详情">
+    <div class="drawer-header">
+      <div>
+        <div style="font-size:15px; font-weight:700;" id="aiCoinTitle">币种详情</div>
+        <div class="muted" style="font-size:12px; margin-top:2px;" id="aiCoinSub">-</div>
+      </div>
+      <button class="btn btn-sm" id="aiCoinClose" type="button">关闭</button>
+    </div>
+    <div class="drawer-body" id="aiCoinBody"></div>
+  </aside>
+  <div class="drawer-backdrop" id="aiSettingsBackdrop"></div>
+  <aside class="drawer-panel" id="aiSettingsDrawer" aria-label="AI 交易设置">
+    <div class="drawer-header">
+      <div style="font-size:15px; font-weight:700;">交易设置</div>
+      <button class="btn btn-sm" id="aiSettingsClose" type="button">关闭</button>
+    </div>
+    <div class="drawer-body">
+      <div id="activePoolPanel">
+        <strong>管理 AI 交易币种</strong>
+        <div id="poolOptions" style="display:flex;flex-wrap:wrap;gap:12px;margin:14px 0"></div>
+        <button class="btn btn-sm" id="poolSave" type="button" disabled>保存币种池</button>
+        <span id="poolNote" role="status" class="muted"></span>
+        <p class="muted">取消勾选将停止新入场，已有持仓继续管理。每轮要求模拟合约 24h 估算成交额至少 1,000 万 U，买卖价差不超过 0.10%。</p>
+      </div>
+      <details open>
+        <summary>模拟规则与费用</summary>
+        扫描 15 分钟放量突破、趋势回调和扫高低点反转。支撑与阻力取此前 20 根低点与高点，量比为本根成交量除以前 20 根均量。扫高低点仅为价格形态推断。<br>
+        4 小时反向也提交 AI 评估，结合 1 小时趋势、日线及持仓量判断反转。WAIT 最多等待 2 小时，触及关键位并收回后只复审一次。每币每 15 分钟最多一次，每 UTC 日单币最多 12 次，全部币种合计最多 36 次，可能计费。沿用系统 AI 模型及启用开关。<br>
+        空仓时普通策略和 AI 均可扫描。同币种一方持仓，另一方暂停入场。下单和对账期间临时锁定，防止同时成交。<br>
+        批准后立即检查报价，区间内限价全成或撤。报价超出范围则每 30 秒复查一次，计划最长有效 4 小时。15 分钟收盘仍只用于信号与失效判断。账户、仓位和挂单检查完成后会再取一次最新盘口，确认区间和价差后立即提交 FOK。逐仓，按委托价设置 1.5 倍小时 ATR 止损，1.5R / 3R 各止盈一半。标准仓计划风险 0.5%、名义上限 1 倍，轻仓分别为 0.25% 和 0.5 倍，跳空可能超出。成交后记录委托价、盘口、滑点、撤单代码、原因和耗时；平仓后按实际开平成交时间统计 MFE、MAE、价格收益、净收益与盈利回吐，行情不完整的样本不计入效率汇总。<br>
+        AI 共用 1,200 U 初始预算，最多同时 3 仓（含在途订单），单仓预算上限 400 U。按 OKX 模拟成交、手续费及已结算资金费记账。暂停仅阻止新入场，已提交订单及保护单继续执行。今日盈亏按北京时间零点统计已平仓净收益；审核次数仍按 UTC 日计数。
+      </details>
+    </div>
+  </aside>
+  <script src="/static/js/active-paper.js?v=14"></script>
   <script src="/static/js/settings.js?v=9"></script>
   <script src="/static/js/review-settings.js?v=5"></script>
   <script src="/static/js/desk.js?v=30"></script>

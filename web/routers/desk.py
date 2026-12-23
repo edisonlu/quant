@@ -38,6 +38,7 @@ from scripts import active_paper, review_models, review_store, coin_pool
 from scripts.demo_gate import DEMO
 import sqlite3
 from scripts import review_view, flow_view, trade_funnel
+from web import active_overview
 from scripts import market_review
 from fastapi import Request
 from starlette.concurrency import run_in_threadpool
@@ -851,8 +852,7 @@ def active_snapshot(_admin: UserRecord = Depends(st.require_admin)):
         raise HTTPException(403,"仅初始管理员可访问模拟账户")
     try:
         book = json.loads(DEMO.read_text(encoding="utf8")) if DEMO.exists() else {}
-        for row in book.get("coins",{}).values():
-            row["reserved"] = bool(row.pop("tx",None))
+        active_overview.enrich_book(book)
         book["universe"] = coin_pool.COINS
         book["selected"] = coin_pool.enabled()
         book["review"] = review_view.snapshot()
