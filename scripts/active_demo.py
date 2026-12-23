@@ -2,8 +2,10 @@
 import hashlib
 import json
 import math
+import queue
 import secrets
 import sqlite3
+import threading
 import time
 from contextlib import closing
 from decimal import Decimal as D, ROUND_DOWN, ROUND_HALF_UP
@@ -19,6 +21,22 @@ from web import state as st
 ALGO = ("conditional","oco","trigger","move_order_stop","iceberg","twap")
 QUOTE_INTERVAL = 30
 EXEC_LOG_LIMIT = 300
+BAR_MS = {"1m": 60_000, "5m": 300_000}
+CANCEL_REASONS = {
+    "0": "系统撤单",
+    "1": "用户撤单",
+    "2": "只减仓预挂单因保证金不足撤销",
+    "3": "风控撤单",
+    "13": "FOK 无法全额成交",
+    "14": "IOC 未全额成交，剩余已撤",
+    "15": "委托价格超出限制",
+    "31": "Post-only 会吃单，已撤",
+    "32": "自成交保护撤单",
+}
+_PATH_JOBS = queue.Queue()
+_PATH_RESULTS = queue.Queue()
+_PATH_THREAD = None
+_PATH_LOCK = threading.Lock()
 
 
 class Blocked(Exception):
@@ -136,19 +154,38 @@ def excursion(side, entry, high, low):
                 high=high, low=low)
 
 
-def path_stats(side, entry, exit_px, high, low):
+def path_stats(side, entry, exit_px, high, low, *, complete=True, net_pct=None):
     stats = excursion(side, entry, high, low)
     realized = ((exit_px-entry) if side==1 else (entry-exit_px))/entry*100
     mfe = stats["mfe_pct"]
+    capture = None if mfe<=0 else round(realized/mfe*100, 2)
+    giveback = round(mfe-realized, 4)
+    if realized-mfe > 1e-9 or (capture is not None and capture>100) or giveback<0:
+        complete = False
+        capture = None
+        giveback = None
     stats.update(exit=exit_px, realized_pct=round(realized, 4),
-                 capture_pct=None if mfe<=0 else round(realized/mfe*100, 2),
-                 giveback_pct=round(mfe-realized, 4))
+                 net_pct=None if net_pct is None else round(net_pct, 4),
+                 capture_pct=capture if complete else None,
+                 giveback_pct=giveback if complete else None,
+                 path_complete=bool(complete))
     return stats
+
+
+def seed_extremes(entry, prices=(), mark_high=None, mark_low=None):
+    vals = [float(entry)]
+    vals.extend(float(x) for x in prices if x not in (None, "") and float(x)>0)
+    if mark_high is not None:
+        vals.append(float(mark_high))
+    if mark_low is not None:
+        vals.append(float(mark_low))
+    return max(vals), min(vals)
 
 
 def demo_bars(inst, bar, start_ms, end_ms):
     rows, cursor = [], None
     headers = {"x-simulated-trading":"1"}
+    step = BAR_MS[bar]
     recent = requests.get("https://www.okx.com/api/v5/market/candles",
                           params=dict(instId=inst, bar=bar, limit=300), headers=headers, timeout=6)
     recent.raise_for_status()
@@ -175,7 +212,7 @@ def demo_bars(inst, bar, start_ms, end_ms):
     seen, out = set(), []
     for item in rows:
         ts = int(item[0])
-        if ts in seen or not (start_ms <= ts <= end_ms):
+        if ts in seen or ts+step<=start_ms or ts>=end_ms:
             continue
         high, low = float(item[2]), float(item[3])
         if 0 < low <= high < math.inf:
@@ -184,20 +221,174 @@ def demo_bars(inst, bar, start_ms, end_ms):
     return out
 
 
-def hold_extremes(inst, start_ms, end_ms, entry, mark_high=None, mark_low=None):
-    high = max(x for x in (entry, mark_high) if x is not None)
-    low = min(x for x in (entry, mark_low) if x is not None)
+def demo_trades(inst, start_ms, end_ms):
+    headers = {"x-simulated-trading":"1"}
+    cursor, out = str(end_ms+1), []
+    for _ in range(20):
+        response = requests.get("https://www.okx.com/api/v5/market/history-trades",
+                                params=dict(instId=inst, type="2", after=cursor, limit=100),
+                                headers=headers, timeout=6)
+        response.raise_for_status()
+        data = response.json().get("data") or []
+        if not data:
+            break
+        for item in data:
+            ts, px = int(item["ts"]), float(item["px"])
+            if start_ms <= ts <= end_ms and px>0:
+                out.append(px)
+        oldest = min(int(x["ts"]) for x in data)
+        if oldest < start_ms or len(data)<100:
+            break
+        cursor = str(oldest)
+    return out
+
+
+def hold_extremes(inst, start_ms, end_ms, entry, mark_high=None, mark_low=None, fills=()):
+    high, low = seed_extremes(entry, fills, mark_high, mark_low)
+    complete = True
     span = max(0, end_ms-start_ms)
     bar = "1m" if span <= 6*3600*1000 else "5m"
+    step = BAR_MS[bar]
     try:
         bars = demo_bars(inst, bar, start_ms, end_ms)
         if not bars and bar=="1m":
-            bars = demo_bars(inst, "5m", start_ms, end_ms)
-        for _, h, l in bars:
-            high, low = max(high, h), min(low, l)
+            bar, step = "5m", BAR_MS["5m"]
+            bars = demo_bars(inst, bar, start_ms, end_ms)
+        covered = False
+        for ts, h, l in bars:
+            if ts+step<=start_ms or ts>=end_ms:
+                continue
+            if ts>=start_ms and ts+step<=end_ms:
+                high, low = max(high, h), min(low, l)
+                covered = True
+            else:
+                left, right = max(start_ms, ts), min(end_ms, ts+step-1)
+                if left<=right:
+                    trades = demo_trades(inst, left, right)
+                    if trades:
+                        high, low = max(high, max(trades)), min(low, min(trades))
+                        covered = True
+                    else:
+                        complete = False
+        if span>0 and not covered:
+            trades = demo_trades(inst, start_ms, end_ms)
+            if trades:
+                high, low = max(high, max(trades)), min(low, min(trades))
+            else:
+                complete = False
     except (requests.RequestException, ValueError, TypeError, KeyError, IndexError):
-        pass
-    return high, low
+        complete = False
+    return high, low, complete
+
+
+def cancel_view(order, tx):
+    code = str(order.get("cancelSource") or "")
+    text = (order.get("cancelSourceReason") or "").strip() or CANCEL_REASONS.get(code, "")
+    submitted = int(tx.get("submitted") or order.get("cTime") or 0)
+    ended = int(order.get("uTime") or time.time()*1000)
+    quote = tx.get("quote") or {}
+    return dict(cancel_source=code or None, cancel_reason=text or None,
+                cancel_ms=None if not submitted else max(0, ended-submitted),
+                px=tx["body"].get("px"), bid=quote.get("bid"), ask=quote.get("ask"),
+                fill_sz=order.get("accFillSz"))
+
+
+def path_job_from_event(event):
+    if event.get("action")!="已平仓" or not event.get("path_pending"):
+        return None
+    return dict(coin=event["coin"], signal_ts=event.get("signal_ts"), inst=event.get("inst"),
+                side=event.get("side"), entry=event.get("entry_px") or event.get("entry"),
+                exit=event.get("exit"), start_ms=event.get("open_fill_ms"),
+                end_ms=event.get("close_fill_ms"), fills=event.get("fill_pxs") or [],
+                mark_high=event.get("mark_high"), mark_low=event.get("mark_low"),
+                net_pct=event.get("net_pct"), qty=event.get("qty"))
+
+
+def compute_path(job):
+    high, low, complete = hold_extremes(job["inst"], job["start_ms"], job["end_ms"], job["entry"],
+                                        job.get("mark_high"), job.get("mark_low"), job.get("fills") or [])
+    stats = path_stats(job["side"], job["entry"], job["exit"], high, low,
+                       complete=complete, net_pct=job.get("net_pct"))
+    stats.update(path_pending=False, path_complete=stats["path_complete"])
+    return dict(job, stats=stats)
+
+
+def apply_path(book, result):
+    stats = result["stats"]
+    coin, signal_ts = result["coin"], result.get("signal_ts")
+    for event in book.get("events") or []:
+        if (event.get("coin")==coin and event.get("action")=="已平仓"
+                and event.get("signal_ts")==signal_ts and event.get("path_pending")):
+            event.update(mfe_pct=stats["mfe_pct"], mae_pct=stats["mae_pct"],
+                         capture_pct=stats["capture_pct"], giveback_pct=stats["giveback_pct"],
+                         realized_pct=stats["realized_pct"], net_pct=stats.get("net_pct"),
+                         path_high=stats["high"], path_low=stats["low"],
+                         path_complete=stats["path_complete"], path_pending=False)
+            break
+    row = book["coins"].get(coin)
+    if row and (row.get("path") or {}).get("signal_ts")==signal_ts:
+        row["path"] = dict(stats, signal_ts=signal_ts)
+
+
+def _path_worker():
+    while True:
+        job = _PATH_JOBS.get()
+        try:
+            _PATH_RESULTS.put(compute_path(job))
+        except Exception:
+            job = dict(job)
+            stats = path_stats(job["side"], job["entry"], job["exit"],
+                               *seed_extremes(job["entry"], job.get("fills") or [],
+                                              job.get("mark_high"), job.get("mark_low")),
+                               complete=False, net_pct=job.get("net_pct"))
+            stats.update(path_pending=False, path_complete=False)
+            _PATH_RESULTS.put(dict(job, stats=stats))
+
+
+def ensure_path_thread():
+    global _PATH_THREAD
+    with _PATH_LOCK:
+        if _PATH_THREAD is None or not _PATH_THREAD.is_alive():
+            _PATH_THREAD = threading.Thread(target=_path_worker, name="ai-path", daemon=True)
+            _PATH_THREAD.start()
+
+
+def schedule_path(job):
+    _PATH_JOBS.put(job)
+
+
+def drain_paths(book):
+    changed = False
+    while True:
+        try:
+            apply_path(book, _PATH_RESULTS.get_nowait())
+            changed = True
+        except queue.Empty:
+            return changed
+
+
+def resume_paths(book):
+    for event in book.get("events") or []:
+        job = path_job_from_event(event)
+        if job and job.get("inst") and job.get("start_ms") and job.get("end_ms"):
+            schedule_path(job)
+
+
+def path_summary(events):
+    rows = [e for e in events or [] if e.get("action")=="已平仓" and e.get("path_complete")
+            and e.get("mfe_pct") is not None]
+    if not rows:
+        return dict(n=0)
+    captures = [e["capture_pct"] for e in rows if e.get("capture_pct") is not None]
+    def median(xs):
+        ys = sorted(xs)
+        mid = len(ys)//2
+        return ys[mid] if len(ys)%2 else (ys[mid-1]+ys[mid])/2
+    return dict(n=len(rows), mfe_pct=median([e["mfe_pct"] for e in rows]),
+                mae_pct=median([e["mae_pct"] for e in rows]),
+                capture_pct=None if not captures else median(captures),
+                realized_pct=median([e["realized_pct"] for e in rows if e.get("realized_pct") is not None] or [0]),
+                net_pct=median([e["net_pct"] for e in rows if e.get("net_pct") is not None] or [0]))
 
 
 def build(ins,plan,cash,quote):
@@ -291,6 +482,14 @@ def account(book,coin,bills):
             qty = D(b["sz"])*(1 if opening else -1)
             fee = D(b["fee"])
             label = ("开多" if tx["side"]==1 else "开空") if opening else "平仓成交"
+            px = float(b.get("px") or 0)
+            if px>0:
+                tx.setdefault("fill_pxs", []).append(px)
+            ts = int(b["ts"])
+            if opening:
+                tx["open_fill_ms"] = min(tx.get("open_fill_ms") or ts, ts)
+            else:
+                tx["close_fill_ms"] = max(tx.get("close_fill_ms") or 0, ts)
         pnl = D(b["pnl"])
         if not all(x.is_finite() for x in (pnl,fee,qty)):
             raise Blocked("账单数值异常")
@@ -316,23 +515,26 @@ def reconcile(book,coin,api):
         if order["state"]=="canceled" and not D(order["accFillSz"]):
             if api.positions() or api.pending():
                 raise Blocked("撤单后仍有订单或仓位")
-            source = order.get("cancelSource") or order.get("cancelSourceReason") or ""
-            reason = "OKX 未全额成交" + (f" · 撤单来源 {source}" if source != "" else "")
+            info = cancel_view(order, tx)
+            bits = ["OKX 未全额成交"]
+            if info["cancel_source"]:
+                bits.append("撤单代码 "+info["cancel_source"])
+            if info["cancel_reason"]:
+                bits.append(info["cancel_reason"])
+            reason = " · ".join(bits)
             row.update(tx=None,status="未成交 · 已撤单")
-            ai.event(book,coin,int(time.time()),"撤单",reason,signal_ts=tx.get("signal_ts"),
-                     px=body.get("px"),fill_sz=order.get("accFillSz"),cancel_source=source or None)
+            ai.event(book,coin,int(time.time()),"撤单",reason,signal_ts=tx.get("signal_ts"), **info)
             log_exec(book, dict(at=int(time.time()), coin=coin, action="撤单",
-                                signal_ts=tx.get("signal_ts"), px=body.get("px"),
-                                fill_sz=order.get("accFillSz"), cancel_source=source or None,
-                                state=order.get("state")))
+                                signal_ts=tx.get("signal_ts"), state=order.get("state"), **info))
             return
         if order["state"]!="filled" or D(order["accFillSz"])!=D(body["sz"]):
             raise Blocked("委托尚未确认")
         avg = float(order["avgPx"])
         submit = float(body["px"])
+        fill_ms = int(order.get("fillTime") or order.get("uTime") or order["cTime"])
         tx.update(ordId=order["ordId"],start=int(order["cTime"]),entry=avg,
                   avg_px=avg,submit_px=submit,slippage=round((avg-submit)*tx["side"], 8),
-                  mark_high=avg,mark_low=avg)
+                  mark_high=avg,mark_low=avg,open_fill_ms=fill_ms,fill_pxs=[avg])
         row["fill_diag"] = dict(submit=submit, avg=avg, slippage=tx["slippage"],
                                 bid=(tx.get("quote") or {}).get("bid"),
                                 ask=(tx.get("quote") or {}).get("ask"))
@@ -377,26 +579,42 @@ def reconcile(book,coin,api):
         raise Blocked("等待完整成交账单")
     if now-tx.setdefault("flat",now)<60000 or api.pending() or api.positions():
         return
-    high, low = hold_extremes(body["instId"], tx["start"], now, tx["entry"],
-                              tx.get("mark_high"), tx.get("mark_low"))
+    fills = [float(x) for x in (tx.get("fill_pxs") or []) if x]
+    start_ms = int(tx.get("open_fill_ms") or tx["start"])
+    end_ms = int(tx.get("close_fill_ms") or now)
+    if end_ms < start_ms:
+        end_ms = start_ms
     exit_px = float(row.get("price") or tx["entry"])
     closes = [e for e in book.get("events") or []
               if e.get("coin")==coin and e.get("action")=="平仓成交" and e.get("signal_ts")==tx.get("signal_ts")
               and e.get("fill")]
+    qty = float(abs(D(body["sz"]))*D(tx["ct"]))
     if closes:
-        qty = sum(float(e.get("contracts") or 0) for e in closes)
-        if qty:
-            exit_px = sum(float(e["fill"])*float(e.get("contracts") or 0) for e in closes)/qty
-    stats = path_stats(tx["side"], tx["entry"], exit_px, high, low)
+        filled = sum(float(e.get("contracts") or 0) for e in closes)
+        if filled:
+            exit_px = sum(float(e["fill"])*float(e.get("contracts") or 0) for e in closes)/filled
+            fills.extend(float(e["fill"]) for e in closes)
+    high, low = seed_extremes(tx["entry"], fills+[exit_px], tx.get("mark_high"), tx.get("mark_low"))
+    notional = tx["entry"]*qty
+    net = row["cash"]-tx["balance"]
+    net_pct = None if notional<=0 else net/notional*100
+    stats = path_stats(tx["side"], tx["entry"], exit_px, high, low, complete=False, net_pct=net_pct)
+    stats.update(path_pending=True)
+    job = dict(coin=coin, signal_ts=tx.get("signal_ts"), inst=body["instId"], side=tx["side"],
+               entry=tx["entry"], exit=exit_px, start_ms=start_ms, end_ms=end_ms, fills=fills,
+               mark_high=tx.get("mark_high"), mark_low=tx.get("mark_low"), net_pct=net_pct, qty=qty)
     ai.event(book,coin,now//1000,"已平仓","本轮净盈亏（含手续费、已结资金费）",
-             signal_ts=tx.get("signal_ts"),delta=row["cash"]-tx["balance"],
+             signal_ts=tx.get("signal_ts"),delta=net,inst=body["instId"],side=tx["side"],
+             entry_px=tx["entry"],qty=qty,open_fill_ms=start_ms,close_fill_ms=end_ms,
+             fill_pxs=fills,mark_high=tx.get("mark_high"),mark_low=tx.get("mark_low"),
              mfe_pct=stats["mfe_pct"],mae_pct=stats["mae_pct"],capture_pct=stats["capture_pct"],
              giveback_pct=stats["giveback_pct"],realized_pct=stats["realized_pct"],
-             path_high=stats["high"],path_low=stats["low"],exit=stats["exit"],
-             slippage=tx.get("slippage"))
+             net_pct=stats.get("net_pct"),path_high=stats["high"],path_low=stats["low"],
+             exit=stats["exit"],slippage=tx.get("slippage"),path_complete=False,path_pending=True)
     log_exec(book, dict(at=now//1000, coin=coin, action="已平仓", signal_ts=tx.get("signal_ts"),
-                        delta=row["cash"]-tx["balance"], **stats, slippage=tx.get("slippage")))
-    row.update(tx=None,status="已平仓 · 对账完成",path=stats)
+                        delta=net, **stats, slippage=tx.get("slippage")))
+    row.update(tx=None,status="已平仓 · 对账完成",path=dict(stats, signal_ts=tx.get("signal_ts")))
+    schedule_path(job)
 
 
 def process(book,coin,end,config,switch,trace=None):
@@ -475,6 +693,16 @@ def try_entry(book,coin,api,plan,*,immediate):
         row["status"]="报价未到入场区间 · 等待复查"
         return
     ins = api.check()
+    quote, = api.get("market/ticker",instId=api.inst)
+    view = quote_view(quote, plan)
+    row.update(quote=view, quote_at=time.time())
+    if book.get("pool_version") and not pool.ready(quote):
+        raise Blocked(pool.liquidity_issue(quote))
+    if api.positions() or api.pending():
+        raise Blocked("OKX 已有挂单或仓位")
+    if not view["in_range"]:
+        row["status"]="报价未到入场区间 · 等待复查"
+        return
     budget=min(row["cash"],pool.capacity(book))
     if budget<=0:
         raise Blocked("共享仓位或预算已满")
@@ -497,7 +725,7 @@ def expand(book):
 def scan_order(book,end):
     offset=(end//ai.STEP)%len(pool.COINS)
     coins=pool.COINS[offset:]+pool.COINS[:offset]
-    return sorted(coins,key=lambda c:not pool.reserved(book["coins"][c]))
+    return sorted(coins,key=lambda c:(not pool.reserved(book["coins"][c]), not book["coins"][c].get("plan")))
 
 
 def run():
@@ -517,7 +745,11 @@ def run():
         observer=signal_review.Observer()
         funnel=trade_funnel.Recorder()
         funnel.resume(book,(int(time.time())-10)//ai.STEP*ai.STEP)
+        ensure_path_thread()
+        resume_paths(book)
         while True:
+            if drain_paths(book):
+                ai.write(DEMO,book)
             end = (int(time.time())-10)//ai.STEP*ai.STEP
             config,switch = review_store.runtime(),ai.control()
             book.update(mode=config[1],provider=config[0],policy="V2",daily_limit=12)
@@ -550,7 +782,10 @@ def run():
                     funnel.capture(coin,end,trace,row,blocked if blocked==row["status"] else None,book["events"],before)
                 if fresh and not switch["paused"] and config[1]=="ready":
                     observer.capture(coin,end,trace,row,blocked,config[2][1])
+                if drain_paths(book):
+                    ai.write(DEMO,book)
             book["heartbeat"]=int(time.time())
+            book["path_summary"]=path_summary(book.get("events"))
             ai.write(DEMO,book)
             time.sleep(15)
 
