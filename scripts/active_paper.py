@@ -135,7 +135,7 @@ def tick(book, coin, end, config, switch, save_path=BOOK, trace=None, *, demo_v2
             settle(book,coin,t,bar,allow)
         row["status"] = "HOLD · 持仓管理" if row["pos"] else "等待入场" if row["plan"] else "等待下轮扫描"
         return
-    if not enabled or row["cash"]<=0:
+    if not enabled or (book.get("policy")!="V3" and row["cash"]<=0):
         row.update(last=end,status="暂停入场" if not enabled else "余额不足")
         return
     frames = market_review.market(coin,datetime.fromtimestamp(end,timezone.utc))

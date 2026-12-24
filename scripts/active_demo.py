@@ -13,7 +13,7 @@ from urllib.parse import urlencode
 
 import requests
 
-from scripts import coin_pool as pool
+from scripts import coin_pool as pool, demo_v3 as v3
 from scripts import active_paper as ai, review_store, signal_review, trade_funnel
 from scripts.demo_gate import DEMO, gate
 from web import state as st
@@ -62,7 +62,7 @@ def occupancy():
         # Only legacy processes without the order interlock need to be drained.
         if st.is_pid_alive(item["pid"]) and not item.get("ai_guard"):
             used.update(pods[pid].coins)
-    for coin in pool.COINS:
+    for coin in pool.universe():
         if any(ai.ROOT.glob(f"ordinary-{coin}-*.pending")):
             used.add(coin)
     for r in st.read_all_pod_ledgers(st.ROOT_DIR/"state").values():
@@ -456,6 +456,11 @@ def send(book,coin,api,tx):
                 or time.time()>=plan["expiry"] or mode!="ready" or provider!=plan["provider"]
                 or spec[1]!=plan["model"] or abs(time.time()-tx["quoted"])>8):
             raise Blocked("下单前校验未通过")
+        if tx.get("v3"):
+            if tx["cfg"]!=v3.config() or api.positions() or api.pending():
+                raise Blocked("配置或持仓有变化，请等待重查")
+            if abs(time.time()-tx["quoted"])>7 or time.time()>=plan["expiry"]:
+                raise Blocked("报价过期")
         tx.update(signal_ts=plan.get("signal_ts"),key=api.fingerprint,submitted=int(time.time()*1000),seen={},balance=row["cash"])
         row.update(tx=tx,plan=None,status="等待 OKX 确认")
         quote = tx.get("quote") or {}
@@ -467,7 +472,15 @@ def send(book,coin,api,tx):
                             signal_ts=plan.get("signal_ts"), immediate=tx.get("immediate"),
                             px=tx["body"]["px"], bid=quote.get("bid"), ask=quote.get("ask"),
                             spread_bps=quote.get("spread_bps"), sz=tx["body"]["sz"]))
+        if tx.get("v3") and D(tx["previous_lever"])!=tx["leverage"]:
+            tx["setting_leverage"]=True
         ai.write(DEMO,book)
+        if tx.get("setting_leverage"):
+            v3.lever(api,tx["leverage"])
+            if abs(time.time()-tx["quoted"])>8 or time.time()>=plan["expiry"]:
+                raise Blocked("报价已过期，等待恢复杠杆")
+            del tx["setting_leverage"]
+            ai.write(DEMO,book)
     # Never resend a timed-out POST. Resolve the durable client ID by GET.
     response = st.signed_demo(api.raw,"POST","/api/v5/trade/order",tx["body"])
     result, = response["data"]
@@ -475,6 +488,10 @@ def send(book,coin,api,tx):
         tx["ordId"]=result["ordId"]
     elif result["sCode"] in ("51000","51008","51020","51076","51083","51089","51091","51092","51093","51121"):
         ai.event(book,coin,int(time.time()),"拒单","OKX "+result["sCode"],signal_ts=tx.get("signal_ts"))
+        if tx.get("v3"):
+            tx["setting_leverage"]=True
+            ai.write(DEMO,book)
+            v3.restore(api,tx)
         row.update(tx=None,status="OKX 拒单 "+result["sCode"])
     else:
         raise Blocked("订单待核对 · "+result["sCode"])
@@ -529,6 +546,12 @@ def reconcile(book,coin,api):
     if tx["key"]!=api.fingerprint:
         raise Blocked("账户变化，需核对原委托")
     body = tx["body"]
+    if tx.get("setting_leverage"):
+        if api.positions() or api.pending():
+            raise Blocked("请核对委托状态")
+        v3.restore(api,tx)
+        row.update(tx=None,status="未提交或已拒单 · 已恢复杠杆")
+        return
     if "start" not in tx:
         order, = api.get("trade/order",instId=api.inst,clOrdId=body["clOrdId"])
         if order["clOrdId"]!=body["clOrdId"] or order["instId"]!=api.inst:
@@ -536,6 +559,7 @@ def reconcile(book,coin,api):
         if order["state"]=="canceled" and not D(order["accFillSz"]):
             if api.positions() or api.pending():
                 raise Blocked("撤单后仍有订单或仓位")
+            v3.restore(api,tx)
             info = cancel_view(order, tx)
             bits = ["OKX 未全额成交"]
             if info["cancel_source"]:
@@ -556,6 +580,8 @@ def reconcile(book,coin,api):
         tx.update(ordId=order["ordId"],start=int(order["cTime"]),entry=avg,
                   avg_px=avg,submit_px=submit,slippage=round((avg-submit)*tx["side"], 8),
                   mark_high=avg,mark_low=avg,open_fill_ms=fill_ms,fill_pxs=[avg])
+        if tx.get("v3"):
+            v3.track(book,coin,tx,row)
         row["fill_diag"] = dict(submit=submit, avg=avg, slippage=tx["slippage"],
                                 bid=(tx.get("quote") or {}).get("bid"),
                                 ask=(tx.get("quote") or {}).get("ask"))
@@ -579,7 +605,7 @@ def reconcile(book,coin,api):
         if not any(a.get("slTriggerPx") and float(a["slTriggerPx"])==tx["stop"]
                    and a.get("side")!=body["side"] for a in legs):
             row["status"]="警告 · 未确认交易所止损，请立即核对"
-        elif not any(a.get("tpTriggerPx") for a in legs):
+        elif not tx.get("v3") and not any(a.get("tpTriggerPx") for a in legs):
             row["status"]="警告 · 未确认止盈，请核对"
         else:
             row["status"]="OKX 持仓 · 已挂保护"
@@ -595,11 +621,14 @@ def reconcile(book,coin,api):
     if positions:
         if net!=abs(D(p["pos"])):
             raise Blocked("持仓与账单数量待核对")
+        if tx.get("v3"):
+            v3.manage(api,book,row,p,legs)
         return
     if net or sum(D(x) for x in tx["seen"].values() if D(x)>0)!=D(body["sz"]):
         raise Blocked("等待完整成交账单")
     if now-tx.setdefault("flat",now)<60000 or api.pending() or api.positions():
         return
+    v3.restore(api,tx)
     fills = [float(x) for x in (tx.get("fill_pxs") or []) if x]
     start_ms = int(tx.get("open_fill_ms") or tx["start"])
     end_ms = int(tx.get("close_fill_ms") or now)
@@ -618,6 +647,8 @@ def reconcile(book,coin,api):
     high, low = seed_extremes(tx["entry"], fills+[exit_px], tx.get("mark_high"), tx.get("mark_low"))
     notional = tx["entry"]*qty
     net = row["cash"]-tx["balance"]
+    if tx.get("v3"):
+        v3.finish(book,tx,row,net,end_ms)
     net_pct = None if notional<=0 else net/notional*100
     stats = path_stats(tx["side"], tx["entry"], exit_px, high, low, complete=False, net_pct=net_pct)
     stats.update(path_pending=True)
@@ -724,10 +755,18 @@ def try_entry(book,coin,api,plan,*,immediate):
     if not view["in_range"]:
         row["status"]="报价未到入场区间 · 等待复查"
         return
-    budget=min(row["cash"],pool.capacity(book))
+    budget=pool.capacity(book) if book.get("policy")=="V3" else min(row["cash"],pool.capacity(book))
     if budget<=0:
         raise Blocked("共享仓位或预算已满")
-    tx = build(ins,plan,budget,quote)
+    if book.get("policy")=="V3":
+        params=v3.inputs(api,book,ins)
+        quote, = api.get("market/ticker",instId=api.inst)
+        view = quote_view(quote,plan)
+        if not pool.ready(quote) or not view["in_range"]:
+            raise Blocked("报价或流动性变化")
+        tx = v3.build(ins,plan,row["snapshot"],quote,params)
+    else:
+        tx = build(ins,plan,budget,quote)
     if tx:
         tx.update(tier=plan.get("tier","standard"), immediate=immediate,
                   quoted=int(quote["ts"])/1000, quote=view)
@@ -737,15 +776,16 @@ def try_entry(book,coin,api,plan,*,immediate):
 
 
 def expand(book):
-    for coin, defaults in ai.initial(pool.COINS)["coins"].items():
+    for coin, defaults in ai.initial(pool.universe())["coins"].items():
         if coin not in book["coins"]:
             book["coins"][coin]=dict(defaults,funding=0.,fees=0.,tx=None)
     book.update(pool_version=1,shared_limit=pool.DAILY,slots=pool.SLOTS,slot_budget=pool.SLOT)
 
 
 def scan_order(book,end):
-    offset=(end//ai.STEP)%len(pool.COINS)
-    coins=pool.COINS[offset:]+pool.COINS[:offset]
+    coins=list(book["coins"])
+    offset=(end//ai.STEP)%len(coins)
+    coins=coins[offset:]+coins[:offset]
     return sorted(coins,key=lambda c:(not pool.reserved(book["coins"][c]), not book["coins"][c].get("plan")))
 
 
@@ -773,8 +813,17 @@ def run():
                 ai.write(DEMO,book)
             end = (int(time.time())-10)//ai.STEP*ai.STEP
             config,switch = review_store.runtime(),ai.control()
-            book.update(mode=config[1],provider=config[0],policy="V2",daily_limit=12)
-            selected=pool.enabled()
+            book.update(mode=config[1],provider=config[0],policy="V3",daily_limit=12)
+            try:
+                expand(book)
+                selected=pool.enabled()
+                if time.time()-(book.get("funds") or {}).get("at",0)>45:
+                    book["funds"]=v3.funds(Demo(owner_credentials(),"BTC"),book)
+            except Exception as exc:
+                selected=[]
+                book["funds"]={}
+                print("V3 refresh",type(exc).__name__)
+            book.update(slots=len(selected),slot_budget=None)
             book["pool_enabled"]=selected
             for coin in scan_order(book,end):
                 row = book["coins"][coin]
@@ -790,7 +839,7 @@ def run():
                 fresh=row["last"]<end or bool(blocked)
                 try:
                     process(book,coin,end,config,switch,trace)
-                except Blocked as exc:
+                except (Blocked,v3.RiskError) as exc:
                     row["status"]=str(exc)
                     blocked=str(exc)
                 except Exception as exc:
@@ -806,6 +855,15 @@ def run():
                 if drain_paths(book):
                     ai.write(DEMO,book)
             book["heartbeat"]=int(time.time())
+            try:
+                v3.observe(book,Demo)
+            except Exception as exc:
+                print("shadow",type(exc).__name__)
+            if book.get("funds"):
+                try:
+                    book["funds"]["used"]=v3.reserves(book)[0]
+                except v3.RiskError:
+                    book["funds"]={}
             book["path_summary"]=path_summary(book.get("events"))
             ai.write(DEMO,book)
             time.sleep(15)

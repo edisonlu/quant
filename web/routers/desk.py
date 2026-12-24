@@ -853,7 +853,10 @@ def active_snapshot(_admin: UserRecord = Depends(st.require_admin)):
     try:
         book = json.loads(DEMO.read_text(encoding="utf8")) if DEMO.exists() else {}
         active_overview.enrich_book(book)
-        book["universe"] = coin_pool.COINS
+        from scripts import demo_v3
+        book["compare"]=demo_v3.summary(book.pop("shadow",[]))
+        book["risk_config"]=demo_v3.config()
+        book["universe"] = coin_pool.universe()
         book["selected"] = coin_pool.enabled()
         book["review"] = review_view.snapshot()
         try:
@@ -869,12 +872,27 @@ def active_snapshot(_admin: UserRecord = Depends(st.require_admin)):
 def active_funnel(days: int = 1, coin: str = "", _admin: UserRecord = Depends(st.require_admin)):
     if not _admin.is_legacy_owner:
         raise HTTPException(403, "仅初始管理员可访问模拟账户")
-    if days not in (1, 7, 30) or (coin and coin not in coin_pool.COINS):
+    if days not in (1, 7, 30) or (coin and coin not in coin_pool.universe()):
         raise HTTPException(400, "请选择有效币种和统计周期")
     try:
         return trade_funnel.snapshot(days,coin)
     except sqlite3.Error:
         raise HTTPException(503, "交易漏斗暂时不可用") from None
+
+
+@router.put("/api/admin/active-paper/risk")
+def active_risk(payload: dict, _admin: UserRecord = Depends(st.require_admin)):
+    from scripts import demo_v3
+    if not _admin.is_legacy_owner:
+        raise HTTPException(403,"仅初始管理员可修改模拟风险预算")
+    try:
+        cfg=demo_v3.validate(payload)
+    except demo_v3.RiskError as exc:
+        raise HTTPException(400,str(exc)) from None
+    with st.gate():
+        demo_v3.CONFIG.parent.mkdir(parents=True,exist_ok=True)
+        active_paper.write(demo_v3.CONFIG,cfg)
+    return cfg
 
 
 class ActivePool(BaseModel):
@@ -891,7 +909,7 @@ def active_pool(payload: ActivePool, _admin: UserRecord = Depends(st.require_adm
         raise HTTPException(400,str(exc)) from None
     with st.gate():
         coin_pool.CONFIG.parent.mkdir(parents=True,exist_ok=True)
-        active_paper.write(coin_pool.CONFIG,selected)
+        active_paper.write(coin_pool.CONFIG,dict(excluded=[c for c in coin_pool.universe() if c not in selected]))
     return {"selected":selected}
 
 

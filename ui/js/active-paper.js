@@ -154,6 +154,30 @@
     }
     for(const x of r.recent) add(detail,"div",date(x.at)+" · "+x.coin+(x.side>0?" 多 ":" 空 ")+x.source+" · "+x.tags.join(" / "),"muted");
   }
+  const riskForm=$("riskForm");
+  let riskDirty=false;
+  if(riskForm){
+    riskForm.oninput=()=>{riskDirty=true;riskForm.querySelector("button").disabled=false;$("riskNote").textContent="待保存";};
+    riskForm.onsubmit=async e=>{
+      e.preventDefault();
+      const cfg=Object.fromEntries([...new FormData(riskForm)].map(([k,v])=>[k,Number(v)]));
+      const save=riskForm.querySelector("button");
+      save.disabled=true;
+      try {
+        await apiFetch("/api/admin/active-paper/risk",{method:"PUT",body:JSON.stringify(cfg)});
+        riskDirty=false;$("riskNote").textContent="已保存，仅新仓使用";load();
+      } catch(err){save.disabled=false;$("riskNote").textContent=err.message;}
+    };
+  }
+  function riskView(data){
+    if(!riskForm || !data.risk_config) return;
+    if(!riskDirty) for(const [k,v] of Object.entries(data.risk_config)) riskForm.elements.namedItem(k).value=v;
+    const f=data.funds||{}, c=data.compare||{};
+    $("riskLive").textContent=f.at?"USDT 权益 "+money0(f.equity)+" · AI 预算 "+money0(f.budget)+" U · 已预留风险 "+money0(f.used)+" / "+money0(f.limit)+" U · "+clock(f.at)+" 更新":"等待模拟账户同步";
+    $("riskCompare").textContent="已配对 "+(c.n||0)+" 笔 · 等待 "+(c.pending||0)+" · 路径不明排除 "+(c.invalid||0)+(c.n?
+      "。净额 / 平仓回撤（U） V2 "+money(c.v2)+" / "+money0(c.v2_dd)+"，V3 "+money(c.v3)+" / "+money0(c.v3_dd)+"。V3 含资金费实收 "+money(c.actual)+" U。V2 止损后 12h 回到入场 "+c.stop.join("/")+"，止盈后达到 4R "+c.tp.join("/")+"。":"。")+
+      "同数量对照，V2 按模拟盘分钟线估算，双边手续费及一次滑点。比较口径不含资金费。";
+  }
   let poolDirty=false, poolUser=null;
   function renderPool(data){
     const box=$("poolOptions"), save=$("poolSave");
@@ -163,6 +187,7 @@
       poolDirty=false;
       $("poolNote").textContent="";
     }
+    riskView(data);
     if(!poolDirty){
       box.replaceChildren();
       for(const coin of data.universe){
@@ -179,9 +204,8 @@
     const all=Object.values(data.coins||{});
     const used=all.filter(r=>r.reserved||r.pos).length;
     const calls=all.reduce((n,r)=>n+(r.day===Math.floor(data.heartbeat/86400)?r.calls:0),0);
-    const pnl=all.reduce((n,r)=>n+r.cash-400+(r.pos?r.pos.side*r.pos.qty*(r.price-r.pos.entry):0),0);
-    $("poolMetrics").textContent="已选 "+data.selected.length+" 币 · AI 占用 "+used+"/3 仓 · 共享权益 "+
-      (1200+pnl).toFixed(2)+" U · 今日审核 "+calls+"/36";
+
+    $("poolMetrics").textContent="已选 "+data.selected.length+" 币 · AI 占用 "+used+" 仓 · 今日审核 "+calls+"/36";
   }
   if($("poolSave")) $("poolSave").onclick=async()=>{
     const coins=Array.from($("poolOptions").querySelectorAll("input:checked"),c=>c.value);
@@ -401,14 +425,14 @@
     if(layoutNow==="mobile"){
       const main=add(box,"div","","ai-assets-main");
       const hero=add(main,"div","","ai-asset-hero");
-      add(hero,"span","策略权益");
+      add(hero,"span",o.dynamic?"AI 分配权益":"策略权益");
       add(hero,"b",equity);
-      add(hero,"small","累计 "+signedPct(o.cumulative==null?null:o.cumulative/o.budget*100)+" · 初始 "+money0(o.budget)+" U");
+      add(hero,"small",o.dynamic?"累计净盈亏 "+money(o.cumulative)+" U":"初始 "+money0(o.budget)+" U");
       const line=add(main,"div","","ai-asset-inline");
       for(const [label,value,cls] of [
         ["今日已实现", money(o.realized_today), tone(o.realized_today)],
         ["持仓浮盈", money(o.floating), tone(o.floating)],
-        ["持仓", used+"/"+(o.slots||3), ""],
+        ["持仓", o.dynamic?used+" 仓":used+"/"+(o.slots||3), ""],
       ]){
         const cell=add(line,"div","","ai-asset-cell");
         add(cell,"span",label);
@@ -417,11 +441,11 @@
       add(main,"small","已平仓 "+(parts.n_closed||0)+" · 平仓成交 "+(parts.n_exits||0)+" · 资金费 "+(parts.n_funding||0)+" · 待入场 "+(o.pending||0),"ai-assets-note");
     } else {
       const items=[
-        ["策略权益", equity, "累计 "+signedPct(o.cumulative==null?null:o.cumulative/o.budget*100)+" · 初始 "+money0(o.budget)+" U", "", "hero"],
+        [o.dynamic?"AI 分配权益":"策略权益", equity, o.dynamic?"累计净盈亏 "+money(o.cumulative)+" U":"初始 "+money0(o.budget)+" U", "", "hero"],
         ["持仓浮盈", money(o.floating), (o.positions||0)+" 个持仓 · 待入场 "+(o.pending||0), tone(o.floating), ""],
         ["今日已实现", money(o.realized_today), "已平仓 "+(parts.n_closed||0)+" · 平仓成交 "+(parts.n_exits||0)+" · 资金费 "+(parts.n_funding||0), tone(o.realized_today), ""],
         ["累计净盈亏", money(o.cumulative), "含手续费与资金费", tone(o.cumulative), ""],
-        ["仓位占用", used+" / "+(o.slots||3), "待入场 "+(o.pending||0), "", ""],
+        ["仓位占用", o.dynamic?used+" 仓":used+" / "+(o.slots||3), "待入场 "+(o.pending||0), "", ""],
       ];
       for(const [label,value,sub,cls,extra] of items){
         const cell=add(box,"section","","ai-asset "+extra);
@@ -668,6 +692,7 @@
       add(line,"b",fmt(px.px));
       add(line,"span",priceMeta(r),"muted");
     }
+    if(r.trade?.leverage) add(body,"p","V3 · 逐仓 "+r.trade.leverage+"× · 初始计划风险 "+money0(r.trade.risk)+" U · "+["等待第一档","已减第一档","趋势跟踪"][r.trade.stage]);
     if(r.alert) add(body,"div",r.alert.label+" · "+r.alert.detail,"ai-alert-note");
     if(r.setup) add(body,"div",describe(r.setup));
     if(r.snapshot) context(body,r.snapshot);

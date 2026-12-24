@@ -34,6 +34,7 @@ def public_trade(tx, row):
     opened_at = None if opened is None else int(opened) // 1000
     return dict(
         opened_at=opened_at,
+        leverage=tx.get("leverage"),stage=tx.get("stage"),risk=tx.get("risk"),
         tier=tx.get("tier") or "standard",
         balance=_num(tx.get("balance")),
         side=tx.get("side"),
@@ -439,8 +440,9 @@ def overview(book, now=None):
     oldest = min((event.get("at") or now) for event in events) if events else None
     history_partial = len(events) >= 500
     return dict(
-        budget=BUDGET,
-        equity=BUDGET + cumulative,
+        dynamic=book.get("policy")=="V3",
+        budget=(book.get("funds") or {}).get("budget") if book.get("policy")=="V3" else BUDGET,
+        equity=(book.get("funds") or {}).get("budget") if book.get("policy")=="V3" else BUDGET + cumulative,
         cumulative=cumulative,
         realized_today=realized_today,
         closed_today=closed_today,

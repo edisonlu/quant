@@ -560,7 +560,7 @@
           <div class="panel" id="activePaper" hidden>
             <div class="ai-head">
               <div class="ai-head-main">
-                <span class="panel-title">AI 独立交易员 V2 · OKX 模拟盘</span>
+                <span class="panel-title">AI 独立交易员 V3 · OKX 模拟盘</span>
                 <div id="activeStatus" role="status"></div>
               </div>
               <div class="ai-head-actions">
@@ -1769,24 +1769,40 @@
       <button class="btn btn-sm" id="aiSettingsClose" type="button">关闭</button>
     </div>
     <div class="drawer-body">
+      <section style="margin-bottom:20px">
+        <strong>V3 · 模拟盘资金管理</strong>
+        <p id="riskLive" class="muted" aria-live="polite"></p>
+        <form id="riskForm">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:12px;margin:12px 0">
+            <label>AI 分配比例 %<input required name="allocation" type="number" min="0.01" max="100" step="0.01" style="width:100%"></label>
+            <label>最大逐仓杠杆 ×<input required name="leverage" type="number" min="1" max="20" step="1" style="width:100%"></label>
+            <label>单笔风险 %<input required name="risk" type="number" min="0.01" max="2" step="0.01" style="width:100%"></label>
+            <label>总风险上限 %<input required name="total" type="number" min="0.01" max="10" step="0.01" style="width:100%"></label>
+          </div>
+          <button class="btn btn-primary btn-sm" disabled>保存新仓参数</button> <span id="riskNote" role="status"></span>
+        </form>
+        <p class="muted">风险比例按 AI 分配权益计算。轻仓减半，已开仓和在途订单预留整笔风险至对账完成。已有仓位沿用开仓规则。</p>
+        <strong>同笔入场 · V2 与 V3 退出对照</strong>
+        <p id="riskCompare" class="muted"></p>
+      </section>
       <div id="activePoolPanel">
         <strong>管理 AI 交易币种</strong>
         <div id="poolOptions" style="display:flex;flex-wrap:wrap;gap:12px;margin:14px 0"></div>
         <button class="btn btn-sm" id="poolSave" type="button" disabled>保存币种池</button>
         <span id="poolNote" role="status" class="muted"></span>
-        <p class="muted">取消勾选将停止新入场，已有持仓继续管理。每轮要求模拟合约 24h 估算成交额至少 1,000 万 U，买卖价差不超过 0.10%。</p>
+        <p class="muted">默认跟随系统新增启用币种。取消勾选将停止新入场，已有持仓继续管理。每轮要求模拟合约 24h 估算成交额至少 1,000 万 U，买卖价差不超过 0.10%。</p>
       </div>
       <details open>
         <summary>模拟规则与费用</summary>
         扫描 15 分钟放量突破、趋势回调和扫高低点反转。支撑与阻力取此前 20 根低点与高点，量比为本根成交量除以前 20 根均量。扫高低点仅为价格形态推断。<br>
         4 小时反向也提交 AI 评估，结合 1 小时趋势、日线及持仓量判断反转。WAIT 最多等待 2 小时，触及关键位并收回后只复审一次。每币每 15 分钟最多一次，每 UTC 日单币最多 12 次，全部币种合计最多 36 次，可能计费。沿用系统 AI 模型及启用开关。<br>
         空仓时普通策略和 AI 均可扫描。同币种一方持仓，另一方暂停入场。下单和对账期间临时锁定，防止同时成交。<br>
-        批准后立即检查报价，区间内限价全成或撤。报价超出范围则每 30 秒复查一次，计划最长有效 4 小时。15 分钟收盘仍只用于信号与失效判断。账户、仓位和挂单检查完成后会再取一次最新盘口，确认区间和价差后立即提交 FOK。逐仓，按委托价设置 1.5 倍小时 ATR 止损，1.5R / 3R 各止盈一半。标准仓计划风险 0.5%、名义上限 1 倍，轻仓分别为 0.25% 和 0.5 倍，跳空可能超出。成交后记录委托价、盘口、滑点、撤单代码、原因和耗时；平仓后按实际开平成交时间统计 MFE、MAE、价格收益、净收益与盈利回吐，行情不完整的样本不计入效率汇总。<br>
-        AI 共用 1,200 U 初始预算，最多同时 3 仓（含在途订单），单仓预算上限 400 U。按 OKX 模拟成交、手续费及已结算资金费记账。暂停仅阻止新入场，已提交订单及保护单继续执行。今日盈亏按北京时间平仓时刻归属，含已平仓净收益、未平仓部分止盈与今日已结资金费；跨日持仓的整笔费用与资金费计入平仓当日，未平仓浮盈不计入。审核次数仍按 UTC 日计数。
+        批准后立即检查报价，区间内限价全成或撤。报价超出范围则每 30 秒复查一次，计划最长有效 4 小时。15 分钟收盘仍只用于信号与失效判断。账户、仓位和挂单检查完成后会再取一次最新盘口，确认区间和价差后立即提交 FOK。逐仓，交易所止损取 1.5 倍小时 ATR 与结构外 0.2 ATR 中较远者。服务按标记价在 1.5R、3R 各减约 30%，第一档后止损移至入场附近，第二档后余仓按 2 倍小时 ATR 跟踪。服务中断会延迟减仓、移损。跳空、滑点可能超出计划风险。成交后记录委托价、盘口、滑点、撤单代码、原因和耗时；平仓后按实际开平成交时间统计 MFE、MAE、价格收益、净收益与盈利回吐，行情不完整的样本不计入效率汇总。<br>
+        AI 预算跟随 USDT 权益，不设固定仓数。按 OKX 模拟成交、手续费及已结算资金费记账。暂停仅阻止新入场，已提交订单及保护单继续执行。今日盈亏按北京时间平仓时刻归属，含已平仓净收益、未平仓部分止盈与今日已结资金费；跨日持仓的整笔费用与资金费计入平仓当日，未平仓浮盈不计入。审核次数仍按 UTC 日计数。
       </details>
     </div>
   </aside>
-  <script src="/static/js/active-paper.js?v=19"></script>
+  <script src="/static/js/active-paper.js?v=20"></script>
   <script src="/static/js/settings.js?v=9"></script>
   <script src="/static/js/review-settings.js?v=5"></script>
   <script src="/static/js/desk.js?v=30"></script>
