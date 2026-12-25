@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from datetime import datetime
 from datetime import timedelta
 from datetime import timezone
@@ -751,12 +752,37 @@ def api_check_positions(user: UserRecord = Depends(st.current_user)) -> dict[str
         raise HTTPException(502, "未能读取 OKX 持仓，请稍后重新核对") from exc
     cfg = load_pods_config(ws.pods_path, create_if_missing=False)
     ledger = read_all_pod_ledgers(ws.state_dir)
+    ai, totals, notice = {}, None, None
+    owner = user.is_legacy_owner and getattr(user,"role",None)=="admin"
+    if owner:
+        from web.reconciliation import ai_snapshot
+        try:
+            key = st.users_db.get_raw_credentials(user.id)["api_key"]
+            if not key:
+                raise ValueError("missing key")
+            ai, totals = ai_snapshot(json.loads(DEMO.read_text(encoding="utf8")),
+                                     hashlib.sha256(key.encode()).hexdigest(),int(time.time()))
+        except (OSError,ValueError,KeyError,TypeError,AttributeError,ArithmeticError):
+            notice = "AI 账本缺失、过期或账户不匹配，来源待核实"
     try:
-        rows = compare_positions(cfg, ledger, result)
+        rows = compare_positions(cfg, ledger, result, ai)
     except ValueError as exc:
         raise HTTPException(502, str(exc)) from exc
+    indexes = {r["instrument"]:r for r in rows}
+    for remote in result["data"]:
+        line = indexes.get(remote["instId"])
+        if line and line["okx"] and float(remote["pos"]):
+            line.setdefault("positions",[]).append({key:remote.get(key) for key in
+                ("pos","lever","avgPx","markPx","upl","mgnMode","posSide")})
+    for inst,item in ai.items():
+        indexes[inst]["ai"] = {k:v for k,v in item.items() if k not in ("qty","issue")}
+    for line in rows:
+        if notice and "仅交易所有仓" in line["issues"]:
+            line["issues"].remove("仅交易所有仓")
+            line["issues"].append("来源待核实")
     count = sum(bool(row["issues"]) for row in rows)
-    return {"status": "attention" if count else "matched", "issue_count": count,
+    return {"status": "attention" if count else ("unknown" if notice else "matched"), "issue_count": count,
+            "ai_summary":totals,"message":notice,"owner":owner,
             "checked_at": datetime.now(timezone.utc).isoformat(), "rows": rows}
 
 
@@ -1044,7 +1070,7 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
             bar_eval = latest_bar_eval.get(l_key)
             rule_st = l_state.get("rule_state") if isinstance(l_state.get("rule_state"), dict) else {}
             sl_px: float | None = None
-            for cand_sl in (rule_st.get("stop_price"), rule_st.get("sl_price"), (bar_eval or {}).get("sl")):
+            for cand_sl in (rule_st.get("_stop_price"), rule_st.get("stop_price"), rule_st.get("sl_price"), (bar_eval or {}).get("sl")):
                 if cand_sl is not None:
                     try:
                         v_sl = float(cand_sl)
@@ -1148,6 +1174,9 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
             "total_equity_usdt": round(total_equity, 2),
             "total_pnl_usdt": round(total_equity - total_initial, 2),
             "today_pnl_usdt": today_pnl,
+            "regular_today": round(today_realized, 6) if active_pod_ids else 0,
+            "balance_cached_log": bool(okx_usdt and not okx_bal),
+            "account_upl": okx_bal["upl"] if okx_bal else None,
             "max_drawdown_pct": max_dd_pct,
             "total_return_pct": round(((total_equity / total_initial - 1.0) * 100.0), 2) if total_initial > 0 else 0.0,
             "total_unrealized_usdt": round(total_unrealized, 2),

@@ -4385,3 +4385,23 @@ body {
   .lifecycle-grid { grid-template-columns: 1fr; }
   .hero-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.account-filters{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+.account-filters [aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:white}
+#deskRegularSummary{margin:4px 0 12px;font-size:12px}
+#accountHoldings{font-variant-numeric:tabular-nums;font-size:13px}
+#accountHoldings details{border-top:1px solid var(--border)}
+#accountHoldings summary{display:grid;grid-template-columns:1.15fr 1fr .8fr 1.45fr 1.45fr auto;align-items:center;gap:12px;cursor:pointer;padding:12px 6px;overflow-wrap:anywhere;list-style:none}
+#accountHoldings summary::-webkit-details-marker{display:none}
+#accountHoldings small{display:block;color:var(--ink-muted);font-size:11px;line-height:1.8}
+#accountHoldings em{font-style:normal;margin-left:4px}
+#accountHoldings summary>span{font-size:12px}
+#accountHoldings summary>span:after{content:" ▾"}
+#accountHoldings [open] summary>span:after{content:" ▴"}
+#accountHoldings details[open],#accountHoldings summary:hover{background:var(--bg-elevated)}
+#accountHoldings .hold-note{padding:0 10px 14px;line-height:1.8;overflow-wrap:anywhere}
+@media(max-width:900px){
+ #accountHoldings summary{grid-template-columns:1fr 1fr .8fr;gap:8px 6px;font-size:12px}
+ #accountHoldings summary>span,#accountHoldings summary>div:nth-child(3){text-align:right}
+ .account-filters .btn{padding:6px 8px}
+}

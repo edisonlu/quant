@@ -95,6 +95,9 @@ let positionCheck = { busy: false, next: 0 };
 function resetPositionCheck() {
   // A late response from a previous session must never reach the next tenant.
   positionCheck = { busy: false, next: 0 };
+  $("accountFilters").replaceChildren();
+  $("accountHoldings").replaceChildren();
+  $("deskAiNet").textContent=$("deskKpiTodayPnl").textContent="—";
   $("positionCheckRows").replaceChildren();
   $("positionCheckDetails").hidden = true;
   $("positionCheckDetails").open = false;
@@ -103,6 +106,71 @@ function resetPositionCheck() {
   $("btnPositionCheck").disabled = false;
   $("btnPositionCheck").textContent = "立即核对";
 }
+
+function deskSource(row){
+  if(row.local.length!==1 || !Number(row.local[0].qty) || row.okx.length!==1) return "unknown";
+  return row.local[0].source==="ai"?"ai":"regular";
+}
+
+function deskNet(id,v){
+  const node=$(id);
+  node.className="kpi-val tabular "+(v==null?"":clsSigned(v));
+  node.textContent=v==null?"—":fmtNum(v,2,true)+" U";
+}
+
+function deskTotals(){
+  const ov=positionCheck.summary, snap=positionCheck.data;
+  if(!ov) return;
+  const owner=positionCheck.owner, ai=snap?.ai_summary;
+  $("deskAiMetric").hidden=!owner;
+  deskNet("deskAiNet",owner?ai?.cumulative:null);
+  deskNet("deskKpiTodayPnl",ov.regular_today==null || (owner && ai?.today==null)
+    ?null:ov.regular_today+(owner?ai.today:0));
+}
+
+function accountHoldings(data){
+  const root=$("accountHoldings"), filters=$("accountFilters");
+  const rows=(data.rows||[]).filter(r=>r.positions?.length);
+  const labels={all:"全部持仓",regular:"普通策略",ai:"AI 交易员",unknown:"待核实"};
+  const keys=Object.keys(labels).filter(k=>k==="all"||k==="regular"||k==="ai"&&data.owner||rows.some(r=>deskSource(r)===k));
+  if(!keys.includes(positionCheck.scope)) positionCheck.scope="all";
+  const scope=positionCheck.scope;
+  const select=k=>rows.filter(r=>k==="all"||deskSource(r)===k);
+  filters.innerHTML=rows.length?keys.map(k=>`<button type="button" class="btn btn-sm" aria-pressed="${k===scope}" data-source="${k}">${labels[k]} · ${select(k).reduce((n,r)=>n+r.positions.length,0)}</button>`).join(""):"";
+  const price=x=>x==null||x===""||!Number.isFinite(Number(x))?"—":Number(x).toLocaleString("zh-CN",{maximumFractionDigits:10});
+  const cell=(title,val,cls="")=>`<div><small>${title}</small><b class="${cls}">${escHtml(String(val))}</b></div>`;
+  const expand=positionCheck.expanded||new Set();
+  root.innerHTML=select(scope).flatMap(r=>r.positions.map((p,i)=>{
+    const source=deskSource(r), ai=source==="ai"?r.ai:null, coin=r.instrument.split("-")[0];
+    const pod=source==="regular"?positionCheck.pods?.find(x=>x.pod_id===r.local[0].pod_id&&x.coin===coin):null;
+    const side=p.posSide==="short"||Number(p.pos)<0?"空":"多";
+    const stage=ai?(ai.stage===2?"趋势跟踪":ai.stage===1?"已部分止盈":"等待第一档"):"";
+    const target=ai?(ai.stage===2?"跟踪":price(ai.stage===1?ai.t2:ai.t1)):price(pod?.tp1_price);
+    const key=r.instrument+"-"+i;
+    const mode=({isolated:"逐仓",cross:"全仓"})[p.mgnMode]||"未知";
+    const detail=ai?[ai.version,stage,ai.status,"T1 "+price(ai.t1)+" · T2 "+price(ai.t2),ai.reason||"暂无开仓理由",ai.risk]:
+      [pod?.name,pod?.latest_eval?.detail||pod?.latest_eval?.summary,source==="unknown"?"请检查持仓来源和对账明细":"普通策略控制见下方执行台"];
+    return `<details data-contract="${escHtml(key)}" ${expand.has(key)?"open":""}>
+      <summary><div><b>${escHtml(coin)} <em class="${side==="多"?"pos":"neg"}">${side}</em></b><small>${labels[source]} · ${mode} ${price(p.lever)}×</small></div>
+      ${cell("浮动盈亏 U",p.upl==null||p.upl===""?"—":fmtNum(Number(p.upl),3,true),clsSigned(Number(p.upl)))}
+      ${cell("持仓张数",price(Math.abs(Number(p.pos))))}
+      ${cell("均价 / 标记价",price(p.avgPx)+" / "+price(p.markPx))}
+      ${cell("止损 / 下一止盈",price(ai?.stop??pod?.sl_price)+" / "+target)}
+      <span class="${r.issues.length?"warn-txt":"muted"}">${r.issues.length?"需复核":"详情"}</span></summary>
+      <div class="hold-note">${[...r.issues,...detail].filter(Boolean).map(x=>escHtml(String(x))).join(" · ")}</div></details>`;
+  })).join("")||`<div class="muted">${data.status==="unknown"||data.status==="unconfigured"?"暂无已核实持仓数据":"当前无持仓"}</div>`;
+}
+
+$("accountFilters").addEventListener("click",e=>{
+  const b=e.target.closest("[data-source]");
+  if(b && positionCheck.data){positionCheck.scope=b.dataset.source;accountHoldings(positionCheck.data);}
+});
+$("accountHoldings").addEventListener("toggle",e=>{
+  const key=e.target.dataset.contract;
+  if(!key || !e.target.isConnected) return;
+  const expanded=positionCheck.expanded??=new Set();
+  if(e.target.open) expanded.add(key);else expanded.delete(key);
+},true);
 
 function positionCheckText(item) {
   const mode = { cross: "全仓", isolated: "逐仓" }[item.mode] || "模式未知";
@@ -116,18 +184,24 @@ function renderPositionCheck(data) {
   const details = $("positionCheckDetails");
   const rows = data.rows || [];
   const at = data.checked_at ? new Date(data.checked_at).toLocaleTimeString("zh-CN", { hour12: false }) : "";
+  positionCheck.data=data;
+  deskTotals();
+  accountHoldings(data);
+  const held=rows.filter(r=>r.okx.length);
+  const ai=held.filter(r=>deskSource(r)==="ai").length;
   const messages = {
-    matched: rows.length ? `${rows.length} 个合约持仓一致 · ${at}` : `未发现持仓 · ${at}`,
+    matched: held.length ? `持仓一致 · 共 ${held.length} 仓 · 普通策略 ${held.length-ai}${data.owner?" · AI "+ai:""} · ${at}` : `未发现持仓 · ${at}`,
     attention: `${data.issue_count} 个合约需复核 · ${at}`,
     unconfigured: "请先配置 OKX 模拟盘密钥",
     unknown: "未核实 · " + (data.message || "查询失败"),
   };
   const prevStatus = positionCheck.previous;
   status.dataset.status = data.status;
-  status.textContent = messages[data.status] || "未核实";
+  status.textContent = (messages[data.status] || "未核实")+(data.status==="attention"&&data.message?" · "+data.message:"");
   if (window.QLMotion && prevStatus && prevStatus !== data.status) QLMotion.pulseElement(status);
   details.hidden = !rows.length;
   if (data.status === "attention" && prevStatus !== "attention") details.open = true;
+  if (prevStatus==="attention" && data.status!=="attention") details.open=false;
   positionCheck.previous = data.status;
   $("positionCheckRows").innerHTML = rows.map((row) => {
     const local = row.local.map(positionCheckText).join(" / ") || "空仓";
@@ -181,7 +255,7 @@ function renderDeskScopeSelect(pods, ov) {
     state.deskSelectedPodId = "";
   }
   const opts = [
-    `<option value="">全部运行策略 (${sum.running_pods || 0}/${list.length})</option>`,
+    `<option value="">普通策略 (${sum.running_pods || 0}/${list.length})</option>`,
   ];
   list.forEach((p) => {
     const ret = Number(p.return_pct || 0);
@@ -199,86 +273,24 @@ function renderDeskHeroSection(ov) {
   if (!ov) return;
   const sum = ov.summary || {};
 
-  const scopeTitle = "策略总权益";
-  const netPnl = Number(sum.total_pnl_usdt || 0);
-  const retPct = Number(sum.total_return_pct || 0);
-  const eqNow = Number(sum.total_equity_usdt || 0);
-  const initCap = Number(sum.total_initial_usdt || 0);
-  const budgetCap = sum.total_budget_usdt !== undefined ? Number(sum.total_budget_usdt) : initCap;
-  const unrealized = Number(sum.total_unrealized_usdt || 0);
-  const posText = `${sum.active_positions || 0} 持仓 / ${sum.running_pods || 0} 运行`;
-
-  const scopeEl = $("deskHeroScopeLabel");
-  if (scopeEl) scopeEl.textContent = scopeTitle;
-
-  const pnlEl = $("deskKpiPnl");
-  if (pnlEl) {
-    pnlEl.className = `hero-pnl-delta tabular ${clsSigned(netPnl)}`;
-    if (window.QLMotion) {
-      QLMotion.tweenNumber(pnlEl, netPnl, (v) => `${fmtNum(v, 2, true)} U`);
-    } else {
-      pnlEl.textContent = `${fmtNum(netPnl, 2, true)} U`;
-    }
+  positionCheck.summary=sum;
+  positionCheck.pods=ov.pods||[];
+  positionCheck.owner=state.currentUser?.is_legacy_owner && state.currentUser.role==="admin";
+  deskTotals();
+  deskNet("deskKpiPnl",sum.total_pnl_usdt);
+  deskNet("deskKpiUnrealized",sum.account_upl);
+  $("deskKpiPos").textContent=`${sum.active_positions||0} 持仓 / ${sum.running_pods||0} 运行`;
+  $("deskRegularSummary").textContent=`策略权益 ${fmtNum(sum.total_equity_usdt)} U · 已分配 ${fmtNum(sum.total_initial_usdt)} / ${fmtNum(sum.total_budget_usdt)} U · 收益率 ${fmtNum(sum.total_return_pct,2,true)}% · 最大回撤 ${fmtNum(sum.max_drawdown_pct)}%`;
+  if(positionCheck.data && !positionCheck.renderedPods){
+    accountHoldings(positionCheck.data);
   }
-
-  const retEl = $("deskKpiRetPill");
-  if (retEl) {
-    retEl.className = `hero-pnl-pill tabular ${clsSigned(retPct)}`;
-    retEl.textContent = `${fmtNum(retPct, 2, true)}%`;
-  }
-
-  const eqEl = $("deskKpiEquity");
-  if (eqEl) {
-    if (window.QLMotion) {
-      QLMotion.tweenNumber(eqEl, eqNow, (v) => `${fmtNum(v)} U`);
-    } else {
-      eqEl.textContent = `${fmtNum(eqNow)} U`;
-    }
-  }
-
-  const initEl = $("deskKpiInitial");
-  if (initEl) {
-    initEl.textContent = `${fmtNum(initCap)} / ${fmtNum(budgetCap)} U`;
-  }
-
-  const meterFill = $("deskBudgetMeterFill");
-  if (meterFill) {
-    const pct = budgetCap > 0 ? Math.max(0, Math.min(100, (initCap / budgetCap) * 100)) : 0;
-    meterFill.style.width = `${pct.toFixed(1)}%`;
-  }
-
-  const uplEl = $("deskKpiUnrealized");
-  if (uplEl) {
-    uplEl.className = `kpi-val tabular ${clsSigned(unrealized)}`;
-    if (window.QLMotion) {
-      QLMotion.tweenNumber(uplEl, unrealized, (v) => `${fmtNum(v, 2, true)} U`);
-    } else {
-      uplEl.textContent = `${fmtNum(unrealized, 2, true)} U`;
-    }
-  }
-
-  const posEl = $("deskKpiPos");
-  if (posEl) posEl.textContent = posText;
-
-  const todayEl = $("deskKpiTodayPnl");
-  if (todayEl) {
-    const todayVal = Number(sum.today_pnl_usdt || 0);
-    todayEl.className = `kpi-val tabular ${clsSigned(todayVal)}`;
-    todayEl.textContent = `${fmtNum(todayVal, 2, true)} U`;
-  }
-
-  const ddEl = $("deskKpiMaxDd");
-  if (ddEl) {
-    const ddVal = Number(sum.max_drawdown_pct || 0);
-    ddEl.className = `kpi-val tabular ${ddVal < -0.01 ? "neg" : ""}`;
-    ddEl.textContent = `${fmtNum(ddVal, 2)}%`;
-  }
-
+  positionCheck.renderedPods=true;
   const okxEq = sum.okx_usdt_equity !== null && sum.okx_usdt_equity !== undefined
     ? sum.okx_usdt_equity
     : sum.okx_usdt_free;
   const okxEqEl = $("deskKpiOkxUsdt");
   if (okxEqEl) {
+    okxEqEl.title=sum.balance_cached_log?"读取余额失败，显示最近日志快照":"";
     if (okxEq !== null && okxEq !== undefined) {
       if (window.QLMotion) {
         QLMotion.tweenNumber(okxEqEl, okxEq, (v) => `${fmtNum(v)} U`);
@@ -292,7 +304,7 @@ function renderDeskHeroSection(ov) {
   const okxSubEl = $("deskKpiOkxSub");
   if (okxSubEl) {
     if (sum.okx_usdt_free !== null && sum.okx_usdt_free !== undefined && sum.okx_usdt_frozen !== null && sum.okx_usdt_frozen !== undefined) {
-      okxSubEl.textContent = `可用 ${fmtNum(sum.okx_usdt_free)} · 冻结 ${fmtNum(sum.okx_usdt_frozen)} U`;
+      okxSubEl.textContent = (sum.balance_cached_log?"日志快照 · ":"")+`可用 ${fmtNum(sum.okx_usdt_free)} · 冻结 ${fmtNum(sum.okx_usdt_frozen)} U`;
       const ordFrozen = Number(sum.okx_usdt_ord_frozen || 0);
       const accUpl = Number(sum.okx_usdt_upl || 0);
       okxSubEl.title = `挂单冻结 ${fmtNum(ordFrozen)} U · 持仓浮盈 ${fmtNum(accUpl, 2, true)} U（各策略按分配本金下单）`;
@@ -2019,12 +2031,12 @@ if ($("btnCloseAllDemo")) {
           title: "一键全平并停止",
           badge: "市价全平 + 全部停止",
           badgeTone: "danger",
-          message: "确认向 OKX 市价平掉所有未平持仓并停止全部运行中的币种策略？",
-          detail: "系统将逐个撤销未成交网格挂单、市价平仓结算账本，并停止所有正在运行的交易进程。",
+          message: "确认市价平掉普通策略持仓并停止普通策略？",
+          detail: "系统将逐个撤销未成交网格挂单、市价平仓结算账本，并停止普通策略进程。AI 交易员独立运行，不受此操作控制。",
           confirmText: "确认全平并停止",
           tone: "danger",
         })
-      : window.confirm("确认向 OKX 市价平掉所有未平持仓并停止全部运行中的策略？");
+      : window.confirm("确认平掉普通策略持仓并停止普通策略？不控制 AI 交易员。");
     if (!ok) return;
     const btn = $("btnCloseAllDemo");
     btn.disabled = true;

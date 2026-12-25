@@ -54,7 +54,7 @@
     html:not(.app-hydrated)[data-boot-view="settings"] #view-settings { display: block !important; }
   </style>
   <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=33" />
+  <link rel="stylesheet" href="/static/css/app.css?v=34" />
   <link rel="stylesheet" href="/static/css/replay.css?v=1" />
   <link rel="stylesheet" href="/static/css/d5-review.css?v=1">
   <link rel="stylesheet" href="/static/css/settings-layout.css?v=1">
@@ -205,8 +205,7 @@
         <div class="desk-hero">
           <div class="desk-hero-bar-head">
             <div class="hero-head-left">
-              <span class="kpi-label" id="deskHeroScopeLabel" style="margin:0;">策略总权益</span>
-              <span class="hero-pnl-pill tabular" id="deskKpiRetPill">--</span>
+              <span class="kpi-label" style="margin:0;">OKX 模拟盘 · USDT 权益</span>
               <span class="desk-live-chip" title="交易台实时行情与账户同步">
                 <span class="desk-live-dot"></span>
                 <span class="muted tabular" id="deskLastSync">每 3 秒同步</span>
@@ -218,51 +217,26 @@
                 <b id="deskCountdown">--:--:--</b>
               </div>
               <div class="btn-row desk-cmd-actions" style="margin-top:0;">
-                <button class="btn btn-sm" id="btnCheckDemo">连通性预检</button>
+                <span class="muted">普通策略</span><button class="btn btn-sm" id="btnCheckDemo">连通性预检</button>
                 <button class="btn btn-profit btn-sm" id="btnStartDemo">全部启动</button>
                 <button class="btn btn-danger btn-sm" id="btnStopDemo" disabled>全部停止</button>
-                <button class="btn btn-danger btn-sm" id="btnCloseAllDemo" disabled title="市价平掉所有未平持仓并停止全部运行中的币种策略">全平并停止</button>
+                <button class="btn btn-danger btn-sm" id="btnCloseAllDemo" disabled title="仅平掉普通策略持仓并停止普通策略，不控制 AI 交易员">全平并停止</button>
               </div>
             </div>
           </div>
 
           <div class="desk-hero-summary">
             <div class="hero-primary-col">
-              <div class="hero-equity-row">
-                <span class="hero-equity-val tabular" id="deskKpiEquity">--</span>
-                <span class="hero-pnl-delta tabular" id="deskKpiPnl">--</span>
-              </div>
-              <div class="hero-meter-track" title="已分配本金占总仓位上限比例">
-                <div class="hero-meter-fill" id="deskBudgetMeterFill" style="width:0%;"></div>
-              </div>
+              <div class="hero-equity-val tabular" id="deskKpiOkxUsdt">—</div>
+              <div class="muted tabular" id="deskKpiOkxSub">可用 — · 冻结 —</div>
             </div>
-
             <div class="hero-kpi-grid">
-              <div class="hero-kpi-item">
-                <div class="kpi-label">今日盈亏</div>
-                <div class="kpi-val tabular" id="deskKpiTodayPnl">--</div>
+              <div class="hero-kpi-item" title="北京时间当日普通策略与 AI 账本的已实现净额，含手续费和资金费">
+                <div class="kpi-label">今日已实现</div><div class="kpi-val tabular" id="deskKpiTodayPnl">—</div>
               </div>
-              <div class="hero-kpi-item">
-                <div class="kpi-label">当前浮盈</div>
-                <div class="kpi-val tabular" id="deskKpiUnrealized">--</div>
-              </div>
-              <div class="hero-kpi-item">
-                <div class="kpi-label">最大回撤</div>
-                <div class="kpi-val tabular" id="deskKpiMaxDd">--</div>
-              </div>
-              <div class="hero-kpi-item">
-                <div class="kpi-label">OKX 账户总权益</div>
-                <div class="kpi-val tabular" id="deskKpiOkxUsdt">--</div>
-                <div class="muted hero-kpi-sub tabular" id="deskKpiOkxSub">可用 -- · 冻结 --</div>
-              </div>
-              <div class="hero-kpi-item desk-kpi-secondary">
-                <div class="kpi-label">持仓 / 运行</div>
-                <div class="kpi-val tabular" id="deskKpiPos">0 / 0</div>
-              </div>
-              <div class="hero-kpi-item desk-kpi-secondary">
-                <div class="kpi-label">已分配本金</div>
-                <div class="kpi-val tabular" id="deskKpiInitial">--</div>
-              </div>
+              <div class="hero-kpi-item"><div class="kpi-label">账户浮盈</div><div class="kpi-val tabular" id="deskKpiUnrealized">—</div></div>
+              <div class="hero-kpi-item" title="已启用或运行中的普通策略，含浮盈"><div class="kpi-label">普通策略累计</div><div class="kpi-val tabular" id="deskKpiPnl">—</div></div>
+              <div class="hero-kpi-item" id="deskAiMetric" title="AI 交易员累计净盈亏，含浮盈"><div class="kpi-label">AI 交易员累计</div><div class="kpi-val tabular" id="deskAiNet">—</div></div>
             </div>
           </div>
           <p class="muted tabular d5-paper-bar" id="d5Paper" hidden></p>
@@ -305,7 +279,7 @@
         <!-- Band 2: Full-Width Positions & Execution Panel -->
         <div class="panel">
           <div class="panel-header">
-            <span class="panel-title">实时持仓与执行台</span>
+            <span class="panel-title">账户持仓 · USDT 永续</span>
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
               <button class="btn btn-sm warn-pill-btn" id="btnDeskWarns" type="button" style="display:none;">⚠ 0 条提示</button>
             </div>
@@ -322,6 +296,12 @@
               <div id="positionCheckRows"></div>
             </details>
           </div>
+          <div id="accountFilters" class="account-filters" role="group" aria-label="按持仓来源筛选"></div>
+          <div id="accountHoldings" aria-label="账户当前持仓">正在核对持仓…</div>
+        </div>
+        <div class="panel">
+          <div class="panel-header"><span class="panel-title">普通策略执行台</span><span class="muted" id="deskKpiPos"></span></div>
+          <div id="deskRegularSummary" class="muted tabular"></div>
           <div class="table-wrap" id="deskPositionsTableWrap">
             <table>
               <thead>
@@ -1809,7 +1789,7 @@
   <script src="/static/js/active-paper.js?v=21"></script>
   <script src="/static/js/settings.js?v=9"></script>
   <script src="/static/js/review-settings.js?v=5"></script>
-  <script src="/static/js/desk.js?v=30"></script>
+  <script src="/static/js/desk.js?v=31"></script>
   <script src="/static/js/d5-review.js?v=3"></script>
   <script src="/static/js/backtest.js?v=5"></script>
   <script src="/static/js/pods.js?v=22"></script>

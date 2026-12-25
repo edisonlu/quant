@@ -8,7 +8,7 @@ from unittest.mock import patch
 from fastapi import HTTPException
 
 from pods_store import PodConfig, PodPortfolioConfig, PodStateStore, pod_state_file, save_pods_config
-from web.reconciliation import compare_positions
+from web.reconciliation import ai_snapshot, compare_positions
 from web.routers import desk
 
 
@@ -67,6 +67,36 @@ class PositionTests(unittest.TestCase):
                          dict(code="0", data=[position("")])]:
             with self.assertRaises(ValueError):
                 compare_positions(self.cfg, {}, response)
+
+
+class AIPositionTests(unittest.TestCase):
+    def setUp(self):
+        self.tx=dict(key="match",side=-1,ct="0.1",seen={"open":"94","reduce":"-47"},
+                     body=dict(instId=INST,tdMode="isolated",posSide="net",side="sell",sz="94"))
+        self.row=dict(tx=self.tx,pos=dict(side=-1,qty=4.7,entry=100,partial=True),
+                      status="OKX 持仓 · 已挂保护",cash=401,price=100)
+        self.book=dict(heartbeat=1000,coins=dict(BTC=self.row),events=[])
+        self.cfg=PodPortfolioConfig(pods=[PodConfig("p","BTC",margin_mode="isolated")])
+
+    def check(self,qty=-47,local=None):
+        ai,_=ai_snapshot(self.book,"match",1010)
+        return compare_positions(self.cfg,local or {},dict(code="0",data=[position(qty,mode="isolated")]),ai)[0]
+
+    def test_remaining_contracts_and_conflicts(self):
+        self.assertEqual(self.check()["local"][0]["qty"],"-47")
+        self.assertFalse(self.check()["issues"])
+        self.assertIn("方向相反",self.check(47)["issues"])
+        self.assertIn("张数不一致",self.check(-94)["issues"])
+        self.assertIn("仅本地有仓",self.check(0)["issues"])
+        self.assertIn("多个本地仓位持有同一合约",self.check(local={"p":ledger_row(1)})["issues"])
+
+    def test_stale_wrong_key_and_bill_mismatch(self):
+        for key,now in [("other",1010),("match",1500)]:
+            with self.assertRaises(ValueError):ai_snapshot(self.book,key,now)
+        self.tx["seen"].pop("reduce")
+        self.assertTrue(self.check()["issues"])
+        self.row["pos"]=None
+        self.assertTrue(self.check(0)["issues"])
 
 
 class TenantTests(unittest.TestCase):
