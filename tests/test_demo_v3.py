@@ -56,6 +56,43 @@ class V3(unittest.TestCase):
         legs=[dict(sz=p["pos"],side="sell",algoClOrdId=t["body"]["clOrdId"]+"S",slTriggerPx="88200",algoId="1")]
         return api,dict(tx=t,pos={}),p,legs
 
+    def result(self,api,o,state,quantity):
+        return dict(instId=api.inst,clOrdId=o["cid"],state=state,accFillSz=str(quantity),reduceOnly="true")
+
+    @patch.object(v.ai,"write")
+    @patch.object(v,"post")
+    def test_limits_and_partial_cancel(self,post,write):
+        api,row,p,legs=self.position()
+        t=row["tx"]
+        v.manage(api,{},row,p,legs)
+        self.assertEqual([x.args[-1]["ordType"] for x in post.call_args_list],["limit","limit"])
+        a,b=t["targets"]
+        part=D(t["part"])
+        p["pos"]=str(D(p["pos"])-1)
+        api.get.side_effect=[[self.result(api,a,"partially_filled",1)],[self.result(api,b,"live",0)]]
+        v.manage(api,{},row,p,legs)
+        self.assertEqual(post.call_count,2)
+        api.get.side_effect=[[self.result(api,a,"canceled",1)],[self.result(api,b,"live",0)]]
+        v.manage(api,{},row,p,legs)
+        self.assertEqual(D(post.call_args.args[-1]["sz"]),part-1)
+        self.assertEqual(post.call_count,3)
+
+    @patch.object(v.ai,"write")
+    @patch.object(v,"post")
+    def test_rejection_and_close(self,post,write):
+        api,row,p,legs=self.position()
+        t=row["tx"]
+        post.side_effect=v.Rejected("51008")
+        with self.assertRaises(v.Rejected):v.close_rest(api,{},t,D("3"))
+        o=t["closer"]
+        self.assertNotIn("cid",o)
+        post.side_effect=None
+        o["retry_at"]=0
+        v.close_rest(api,{},t,D("3"))
+        api.get.return_value=[self.result(api,o,"canceled","2")]
+        v.close_rest(api,{},t,D("1"))
+        self.assertEqual(post.call_args.args[-1]["sz"],"1")
+
     @patch.object(v.ai,"write")
     @patch.object(v,"post")
     def test_timeout(self,post,write):
@@ -64,19 +101,22 @@ class V3(unittest.TestCase):
         with self.assertRaises(TimeoutError): v.manage(api,{},row,p,legs)
         self.assertTrue(post.call_args.args[-1]["reduceOnly"])
         write.assert_called_once()
-        api.get.return_value=[dict(state="live")]
-        with self.assertRaises(v.RiskError):v.manage(api,{},row,p,legs)
-        post.assert_called_once()
+        a,b=row["tx"]["targets"]
+        api.get.return_value=[self.result(api,a,"live",0)]
+        post.side_effect=None
+        v.manage(api,{},row,p,legs)
+        self.assertEqual(post.call_count,2)
+        self.assertNotEqual(a["cid"],b["cid"])
 
     @patch.object(v,"post")
     def test_breakeven_and_trail(self,post):
         api,row,p,legs=self.position()
         t=row["tx"]
-        t["exit_id"]="test"
-        api.get.return_value=[dict(state="filled",accFillSz=t["part"])]
+        t["targets"]=[dict(done=t["part"]),{}]
         p["pos"]=str(D(p["pos"])-D(t["part"]))
         v.manage(api,{},row,p,legs)
         self.assertEqual(float(post.call_args.args[-1]["newSlTriggerPx"]),90000)
+        t["targets"][1]["done"]=t["part"]
         t.update(stage=2,atr_at=v.time.time(),atr="1000")
         p.update(pos=str(D(p["pos"])-D(t["part"])),markPx="97000")
         v.manage(api,{},row,p,legs)

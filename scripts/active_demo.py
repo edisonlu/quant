@@ -486,6 +486,9 @@ def send(book,coin,api,tx):
     result, = response["data"]
     if result["sCode"]=="0" and result["ordId"]:
         tx["ordId"]=result["ordId"]
+        if tx.get("v3"):
+            ai.write(DEMO,book)
+            reconcile(book,coin,api)
     elif result["sCode"] in ("51000","51008","51020","51076","51083","51089","51091","51092","51093","51121"):
         ai.event(book,coin,int(time.time()),"拒单","OKX "+result["sCode"],signal_ts=tx.get("signal_ts"))
         if tx.get("v3"):
@@ -626,6 +629,8 @@ def reconcile(book,coin,api):
         return
     if net or sum(D(x) for x in tx["seen"].values() if D(x)>0)!=D(body["sz"]):
         raise Blocked("等待完整成交账单")
+    if tx.get("v3"):
+        v3.cancel_exits(api,tx)
     if now-tx.setdefault("flat",now)<60000 or api.pending() or api.positions():
         return
     v3.restore(api,tx)

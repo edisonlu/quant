@@ -128,9 +128,17 @@ def build(ins,plan,snapshot,quote,inputs):
                 leverage=leverage,previous_lever=old,risk=float(sz*ct*unit),margin=float(margin))
 
 
+class Rejected(RiskError):
+    pass
+
+
 def post(api,path,body):
     from web import state
     result = state.signed_demo(api.raw,"POST","/api/v5/"+path,body)
+    detail=(result.get("data") or [{}])[0]
+    if isinstance(detail,dict) and detail.get("sCode") in {
+            "51000","51008","51020","51121","51131","51148","51169","51201","51202"}:
+        raise Rejected("警告 · OKX 拒单 "+detail["sCode"])
     if result.get("code")!="0" or not result.get("data") or result["data"][0].get("sCode","0")!="0":
         raise RiskError("OKX 未确认操作 · "+str(result.get("code")))
     return result["data"][0]
@@ -145,6 +153,68 @@ def lever(api,value):
 def restore(api,t):
     if t.get("v3") and D(t["previous_lever"])!=t["leverage"]:
         lever(api,t["previous_lever"])
+
+
+def submit_exit(api,book,t,order,amount,px=None):
+    """Intent is durable before POST. Never duplicate an unresolved instruction."""
+    if order.get("attempts",0)>=4:
+        raise RiskError("警告 · 减仓多次失败，请核对")
+    if time.time()<order.get("retry_at",0):
+        raise RiskError("警告 · 减仓待重试")
+    order.update(cid="QEX"+secrets.token_hex(11),amount=str(amount),
+                 attempts=order.get("attempts",0)+1)
+    ai.write(DEMO,book)
+    body=dict(instId=api.inst,tdMode="isolated",posSide="net",reduceOnly=True,
+              side="sell" if t["side"]==1 else "buy",ordType="limit" if px else "market",
+              sz=format(amount,"f"),clOrdId=order["cid"])
+    if px:
+        body["px"]=format(D(str(px)),"f")
+    try:
+        post(api,"trade/order",body)
+    except Rejected:
+        order.pop("cid")
+        order["retry_at"]=time.time()+30
+        ai.write(DEMO,book)
+        raise
+
+
+def sync_exit(api,order):
+    """Return cumulative fills across replacements, including live partial fills."""
+    done=D(order.get("done","0"))
+    if not order.get("cid"):
+        return done
+    result,=api.get("trade/order",instId=api.inst,clOrdId=order["cid"])
+    if (result["clOrdId"]!=order["cid"] or result["instId"]!=api.inst
+            or str(result["reduceOnly"]).lower()!="true"):
+        raise RiskError("警告 · 减仓订单标识不符")
+    filled=D(result["accFillSz"])
+    if not 0<=filled<=D(order["amount"]):
+        raise RiskError("警告 · 减仓成交数量异常")
+    if result["state"] in ("canceled","mmp_canceled","filled"):
+        order["done"]=str(done+filled)
+        order.pop("cid")
+        if filled:
+            order["attempts"]=0
+    elif result["state"] not in ("live","partially_filled"):
+        raise RiskError("警告 · 减仓状态未知")
+    return done+filled
+
+
+def cancel_exits(api,t):
+    ids={o["cid"] for o in t.get("targets",[]) if o.get("cid")}
+    if not ids:
+        return
+    for order in api.get("trade/orders-pending",instId=api.inst):
+        if order.get("clOrdId") in ids and str(order.get("reduceOnly")).lower()=="true":
+            post(api,"trade/cancel-order",dict(instId=api.inst,clOrdId=order["clOrdId"]))
+
+
+def close_rest(api,book,t,left):
+    closer=t.setdefault("closer",dict(start=str(left)))
+    amount=sync_exit(api,closer)
+    if D(closer["start"])-amount!=left or closer.get("cid"):
+        raise RiskError("警告 · 趋势退出等待成交核对")
+    submit_exit(api,book,t,closer,left)
 
 
 def manage(api,book,row,p,legs):
@@ -164,19 +234,33 @@ def manage(api,book,row,p,legs):
     liq = p.get("liqPx")
     if liq and D(liq)>0 and s*(current-D(liq))<=0:
         raise RiskError("警告 · 强平价格已越过止损")
-    if t.get("closing_id"):
-        raise RiskError("警告 · 趋势退出待对账")
-    if t.get("exit_id"):
-        order, = api.get("trade/order",instId=api.inst,clOrdId=t["exit_id"])
-        if (order["state"]!="filled" or D(order["accFillSz"])!=part
-                or left!=size-(t["stage"]+1)*part):
-            raise RiskError("警告 · 分批减仓等待对账")
-        t["stage"]+=1
-        del t["exit_id"]
-    stage = t["stage"]
-    if left!=size-stage*part:
-        raise RiskError("警告 · 减仓数量不匹配")
+    targets=t.setdefault("targets",[{},{}])
+    fills=[sync_exit(api,o) for o in targets]
+    if max(fills)>part or size-sum(fills)-D(t.get("closer",{}).get("start","0"))<0:
+        raise RiskError("警告 · 分批止盈数量异常")
+    if t.get("exiting") and "closer" not in t:
+        if left!=size-sum(fills):
+            raise RiskError("警告 · 退出数量待核对")
+        if any(o.get("cid") for o in targets):
+            cancel_exits(api,t)
+            row["status"]="等待止盈撤单确认"
+            return
+        close_rest(api,book,t,left)
+        row["status"]="趋势退出待对账"
+        return
+    if "closer" in t:
+        close_rest(api,book,t,left)
+        row["status"]="趋势退出待对账"
+        return
+    if left!=size-sum(fills):
+        raise RiskError("警告 · 减仓与仓位等待核对")
+    stage=t["stage"]=sum(q==part for q in fills)
     row["status"]="OKX 持仓 · 已挂保护"
+    if not stage:
+        for i,o in enumerate(targets):
+            if not o.get("cid"):
+                submit_exit(api,book,t,o,part-fills[i],t["t1" if not i else "t2"])
+                row["status"]="交易所止损已挂 · 止盈待确认"
     if stage:
         tick = D(t["tick"])
         candidate = D(str(t["entry"]))
@@ -193,10 +277,13 @@ def manage(api,book,row,p,legs):
         candidate = (candidate/tick).to_integral_value(rounding=ROUND_HALF_UP)*tick
         if s*(mark-candidate)<=0:
             # Price already retraced through the new stop between worker polls.
-            t["closing_id"]="QEX"+secrets.token_hex(11)
+            t["exiting"]=True
             ai.write(DEMO,book)
-            post(api,"trade/order",dict(instId=api.inst,tdMode="isolated",posSide="net",reduceOnly=True,
-                 side="sell" if s==1 else "buy",ordType="market",sz=format(left,"f"),clOrdId=t["closing_id"]))
+            cancel_exits(api,t)
+            if any(o.get("cid") for o in targets):
+                row["status"]="等待止盈撤单确认"
+                return
+            close_rest(api,book,t,left)
             row["status"]="OKX 持仓 · 趋势退出待核对"
             return
         if s*(candidate-current)>=tick:
@@ -204,12 +291,12 @@ def manage(api,book,row,p,legs):
                  newSlTriggerPx=format(candidate,"f"),newSlOrdPx="-1",newSlTriggerPxType="mark"))
             row["status"]="OKX 持仓 · 等待止损更新确认"
             return
-    if stage<2 and s*(mark-D(str(t["t1" if not stage else "t2"])))>=0:
-        t["exit_id"]="QEX"+secrets.token_hex(11)
-        ai.write(DEMO,book)
-        post(api,"trade/order",dict(instId=api.inst,tdMode="isolated",posSide="net",reduceOnly=True,
-             side="sell" if s==1 else "buy",ordType="market",sz=format(part,"f"),clOrdId=t["exit_id"]))
-        row["status"]="OKX 持仓 · 分批减仓待核对"
+        if stage==1:
+            for i,o in enumerate(targets):
+                if fills[i]<part and not o.get("cid"):
+                    submit_exit(api,book,t,o,part-fills[i],t["t1" if not i else "t2"])
+                    row["status"]="交易所止损已挂 · 止盈待确认"
+
 
 def track(book,coin,t,row):
     book.setdefault("shadow",[]).append(dict(coin=coin,signal=t["signal_ts"],entry=t["entry"],
