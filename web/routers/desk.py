@@ -760,8 +760,14 @@ def api_check_positions(user: UserRecord = Depends(st.current_user)) -> dict[str
             key = st.users_db.get_raw_credentials(user.id)["api_key"]
             if not key:
                 raise ValueError("missing key")
-            ai, totals = ai_snapshot(json.loads(DEMO.read_text(encoding="utf8")),
+            book = json.loads(DEMO.read_text(encoding="utf8"))
+            ai, totals = ai_snapshot(book,
                                      hashlib.sha256(key.encode()).hexdigest(),int(time.time()))
+            try:
+                from web.desk_history import archive
+                totals["points"] = archive(st.ROOT_DIR / "state/ai_history.sqlite3", book)
+            except Exception:
+                totals["points"] = None
         except (OSError,ValueError,KeyError,TypeError,AttributeError,ArithmeticError):
             notice = "AI 账本缺失、过期或账户不匹配，来源待核实"
     try:
@@ -773,7 +779,7 @@ def api_check_positions(user: UserRecord = Depends(st.current_user)) -> dict[str
         line = indexes.get(remote["instId"])
         if line and line["okx"] and float(remote["pos"]):
             line.setdefault("positions",[]).append({key:remote.get(key) for key in
-                ("pos","lever","avgPx","markPx","upl","mgnMode","posSide")})
+                ("pos","lever","avgPx","markPx","upl","margin","mgnMode","posSide")})
     for inst,item in ai.items():
         indexes[inst]["ai"] = {k:v for k,v in item.items() if k not in ("qty","issue")}
     for line in rows:
@@ -1087,7 +1093,23 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
                     tp1_px = float(m_tp1.group(1).replace(",", ""))
                 except ValueError:
                     tp1_px = None
+            targets = []
+            if v_qty and entry_px and rule_st.get("tiers"):
+                rec = st.strategies_db.get_by_id(p.strategy_id)
+                if rec and rec.user_id == user.id:
+                    mode = rec.definition.get("tp_mode", "rr")
+                    flags = rule_st.get("_tp_hit_flags") or []
+                    unit = {"rr": float(rule_st.get("_init_risk_dist") or 0),
+                            "price_pct": float(entry_px) / 100,
+                            "roi_pct": float(entry_px) / 100 / max(1., float(p.leverage or 1))}.get(mode)
+                    if unit and unit > 0:
+                        for i, tier in enumerate(rule_st["tiers"]):
+                            distance = float(tier["target"]) * unit
+                            targets.append(dict(price=float(entry_px) + (distance if v_qty > 0 else -distance),
+                                                hit=i < len(flags) and bool(flags[i])))
             row_item = {
+                "targets": targets,
+                "fees_total": fees,
                 "pod_id": p.pod_id,
                 "name": p.name,
                 "enabled": p.enabled,
@@ -1140,6 +1162,7 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
         pod_ids=active_pod_ids or None,
         initial_capital_usdt=total_initial,
         live_equity_usdt=total_equity,
+        max_points=10000,
     )
     pod_curves: dict[str, Any] = {}
     for row in pod_rows:
@@ -1151,7 +1174,7 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
                 pod_ids=[pid],
                 initial_capital_usdt=float(row.get("initial_usdt") or 0.0),
                 live_equity_usdt=float(row.get("equity_usdt") or 0.0),
-                max_points=60,
+                max_points=10000,
             )
     today_realized = hub.compute_today_realized_pnl(fills_db, active_pod_ids or None)
     today_pnl = round(today_realized + total_unrealized, 2)

@@ -57,3 +57,10 @@ test("old response cannot overwrite new tenant", async () => {
   assert.equal(elements.positionCheckStatus.dataset.status, "unconfigured");
   assert.equal(elements.positionCheckRows.innerHTML, "");
 });
+
+test("desk timeline merges repeated seconds and carries prior balances into range", () => {
+  const { context } = setup();
+  const result = context.deskTimeline([{at:1,pnl:3},{at:1,pnl:4},{at:6,pnl:8}],
+    [{at:3,pnl:-1},{at:6,pnl:2}], 8, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), [[2000,4,0],[3000,4,-1],[6000,8,2]]);
+});

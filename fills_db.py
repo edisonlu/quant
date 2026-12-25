@@ -482,6 +482,7 @@ class FillsDB:
             lbl = ts_bj[5:16] if len(ts_bj) >= 16 else ts_bj
             points.append({
                 "ts": lbl,
+                "at": int(dt.timestamp()) if (dt := _parse_utc_dt(str(r["ts_utc"]))) else None,
                 "pnl": round(cum_pnl, 2),
                 "eq": round(init_cap + cum_pnl, 2),
             })

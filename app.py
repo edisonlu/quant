@@ -26,6 +26,8 @@ from web.routers import strategies
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    from web.desk_history import history_loop
+    history_task = asyncio.create_task(history_loop(st.ROOT_DIR))
     shadow_task = asyncio.create_task(platform.shadow_loop())
     funding_task: asyncio.Task | None = None
     if os.getenv("QUANT_LAB_DISABLE_FUNDING_SYNC", "").strip().lower() not in ("1", "true", "yes"):
@@ -33,8 +35,9 @@ async def lifespan(_app: FastAPI):
     try:
         yield
     finally:
+        history_task.cancel()
         shadow_task.cancel()
-        await asyncio.gather(shadow_task, return_exceptions=True)
+        await asyncio.gather(shadow_task, history_task, return_exceptions=True)
         if funding_task is not None:
             funding_task.cancel()
             try:

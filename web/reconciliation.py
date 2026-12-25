@@ -54,6 +54,7 @@ def ai_snapshot(book, fingerprint, now):
             if any(k in status for k in ("警告","待核对","未确认","待对账","锁定","失败","待确认")):
                 issue = status
         positions[inst] = dict(qty=qty*side, issue=issue, status=status,
+            costs=active_overview.trade_costs(book.get("events", []), coin, t.get("signal_ts"), len(book.get("events", [])) >= 500),
             stop=(pos or {}).get("stop"), t1=(pos or {}).get("t1"), t2=(pos or {}).get("t2"),
             stage=t.get("stage",int(bool((pos or {}).get("partial")))),
             version="V3" if t.get("v3") else "V2", reason=note.get("reason"),risk=note.get("risk"))

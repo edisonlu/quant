@@ -4398,7 +4398,7 @@ body {
 #deskRegularSummary{margin:4px 0 12px;font-size:12px}
 #accountHoldings{font-variant-numeric:tabular-nums;font-size:13px}
 #accountHoldings details{border-top:1px solid var(--border)}
-#accountHoldings summary{display:grid;grid-template-columns:1.15fr 1fr .8fr 1.45fr 1.45fr auto;align-items:center;gap:12px;cursor:pointer;padding:12px 6px;overflow-wrap:anywhere;list-style:none}
+#accountHoldings summary{display:grid;grid-template-columns:1.3fr 1.2fr repeat(5,1fr) auto;align-items:center;gap:12px;cursor:pointer;padding:12px 6px;overflow-wrap:anywhere;list-style:none}
 #accountHoldings summary::-webkit-details-marker{display:none}
 #accountHoldings small{display:block;color:var(--ink-muted);font-size:11px;line-height:1.8}
 #accountHoldings em{font-style:normal;margin-left:4px}
@@ -4407,8 +4407,21 @@ body {
 #accountHoldings [open] summary>span:after{content:" ▴"}
 #accountHoldings details[open],#accountHoldings summary:hover{background:var(--bg-elevated)}
 #accountHoldings .hold-note{padding:0 10px 14px;line-height:1.8;overflow-wrap:anywhere}
-@media(max-width:900px){
- #accountHoldings summary{grid-template-columns:1fr 1fr .8fr;gap:8px 6px;font-size:12px}
- #accountHoldings summary>span,#accountHoldings summary>div:nth-child(3){text-align:right}
+#accountHoldings em{display:inline-block;padding:2px 6px;border-radius:4px;background:color-mix(in srgb,currentColor 12%,transparent);white-space:nowrap}
+#accountHoldings summary>div:nth-child(-n+2) b{font-size:16px}
+#accountHoldings summary>div:nth-child(5) small:first-child{color:var(--neg,#e05656)}
+#deskCurveWidget .hero-curve-chart{height:220px}
+#deskCurveNote{font-size:11px;line-height:1.6}
+@media(max-width:1150px){
+ #accountHoldings summary{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 6px;font-size:12px}
+ #accountHoldings summary>span{text-align:right}
  .account-filters .btn{padding:6px 8px}
+}
+@media(max-width:650px){
+ #accountHoldings summary{grid-template-columns:repeat(6,minmax(0,1fr));padding:12px 0}
+ #accountHoldings summary>div{grid-column:span 3}
+ #accountHoldings summary>div:nth-child(n+5){grid-column:span 2}
+ #accountHoldings summary>span{grid-column:1/-1}
+ #accountHoldings summary>div:nth-child(even):nth-child(-n+4){text-align:right}
+ #accountHoldings small{font-size:10px}
 }

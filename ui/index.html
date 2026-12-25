@@ -54,7 +54,7 @@
     html:not(.app-hydrated)[data-boot-view="settings"] #view-settings { display: block !important; }
   </style>
   <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=35" />
+  <link rel="stylesheet" href="/static/css/app.css?v=36" />
   <link rel="stylesheet" href="/static/css/replay.css?v=1" />
   <link rel="stylesheet" href="/static/css/d5-review.css?v=1">
   <link rel="stylesheet" href="/static/css/settings-layout.css?v=1">
@@ -254,6 +254,10 @@
                   <span class="muted tabular desk-curve-scope-meta" id="deskCurveScopeMeta"></span>
                 </div>
                 <div class="desk-curve-toolbar-right">
+                  <select id="deskRange" class="filter-select" aria-label="曲线时间范围">
+                    <option value="0">全部时间</option><option value="1">今天</option>
+                    <option value="7">近 7 天</option><option value="30">近 30 天</option>
+                  </select>
                   <span class="muted tabular hero-curve-peak" id="deskCurvePeak"></span>
                   <div class="curve-mode-seg" id="deskCurveModeSeg" role="group" aria-label="曲线指标切换">
                     <button type="button" class="curve-mode-btn active" data-curve-mode="pnl">净盈亏</button>
@@ -262,6 +266,7 @@
                 </div>
               </div>
               <div id="deskHeroChart" class="hero-curve-chart"></div>
+              <small class="muted" id="deskCurveNote"></small>
             </div>
           </div>
 
@@ -1793,7 +1798,7 @@
   <script src="/static/js/active-paper.js?v=21"></script>
   <script src="/static/js/settings.js?v=9"></script>
   <script src="/static/js/review-settings.js?v=5"></script>
-  <script src="/static/js/desk.js?v=32"></script>
+  <script src="/static/js/desk.js?v=33"></script>
   <script src="/static/js/d5-review.js?v=3"></script>
   <script src="/static/js/backtest.js?v=5"></script>
   <script src="/static/js/pods.js?v=22"></script>

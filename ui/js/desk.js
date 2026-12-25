@@ -138,25 +138,38 @@ function accountHoldings(data){
   const select=k=>rows.filter(r=>k==="all"||deskSource(r)===k);
   filters.innerHTML=rows.length?keys.map(k=>`<button type="button" class="btn btn-sm" aria-pressed="${k===scope}" data-source="${k}">${labels[k]} · ${select(k).reduce((n,r)=>n+r.positions.length,0)}</button>`).join(""):"";
   const price=x=>x==null||x===""||!Number.isFinite(Number(x))?"—":Number(x).toLocaleString("zh-CN",{maximumFractionDigits:10});
-  const cell=(title,val,cls="")=>`<div><small>${title}</small><b class="${cls}">${escHtml(String(val))}</b></div>`;
+  const cell=(title,val,cls="",hint="")=>`<div><small>${title}</small><b class="${cls}">${escHtml(String(val))}</b><small>${escHtml(hint)}</small></div>`;
   const expand=positionCheck.expanded||new Set();
   root.innerHTML=select(scope).flatMap(r=>r.positions.map((p,i)=>{
     const source=deskSource(r), ai=source==="ai"?r.ai:null, coin=r.instrument.split("-")[0];
     const pod=source==="regular"?positionCheck.pods?.find(x=>x.pod_id===r.local[0].pod_id&&x.coin===coin):null;
     const side=p.posSide==="short"||Number(p.pos)<0?"空":"多";
     const stage=ai?(ai.stage===2?"趋势跟踪":ai.stage===1?"已部分止盈":"等待第一档"):"";
-    const target=ai?(ai.stage===2?"跟踪":price(ai.stage===1?ai.t2:ai.t1)):price(pod?.tp1_price);
     const key=r.instrument+"-"+i;
     const mode=({isolated:"逐仓",cross:"全仓"})[p.mgnMode]||"未知";
-    const detail=ai?[ai.version,stage,ai.status,"T1 "+price(ai.t1)+" · T2 "+price(ai.t2),ai.reason||"暂无开仓理由",ai.risk]:
-      [pod?.name,pod?.latest_eval?.detail||pod?.latest_eval?.summary,source==="unknown"?"请检查持仓来源和对账明细":"普通策略控制见下方执行台"];
+    const mark=Number(p.markPx), entry=Number(p.avgPx);
+    const move=entry>0&&mark>0?(mark/entry-1)*(side==="多"?100:-100):null;
+    const targets=ai?[ai.t1,ai.t2].map((price,i)=>({price,hit:ai.stage>i})):pod?.targets||[];
+    const level=(name,x,done=false)=>{
+      const hint=done?"✓ 已完成":mark>0&&x>0?"距标记 "+fmtNum((x/mark-1)*100,2,true)+"%":"";
+      return cell(name,x>0?price(x):"—",done?"pos":"",hint);
+    };
+    const costs=ai?.costs;
+    const detail=["持仓 "+price(Math.abs(Number(p.pos)))+" 张",p.margin?"保证金 "+price(p.margin)+" U":"",
+      costs?"手续费 "+price(costs.fees)+" U · 资金费 "+price(costs.funding)+" U"+(costs.window_partial?"（近期记录）":""):"",
+      pod?.fees_total!=null?"策略累计手续费 "+price(pod.fees_total)+" U":"",
+      ...targets.slice(2).map((t,i)=>"T"+(i+3)+" "+price(t.price)+(t.hit?" ✓":"")),
+      ...(ai?[ai.version,stage,ai.status,ai.reason||"暂无开仓理由",ai.risk]:
+      [pod?.name,pod?.latest_eval?.detail||pod?.latest_eval?.summary,source==="unknown"?"请检查持仓来源和对账明细":"普通策略控制见下方执行台"])];
     return `<details data-contract="${escHtml(key)}" ${expand.has(key)?"open":""}>
-      <summary><div><b>${escHtml(coin)} <em class="${side==="多"?"pos":"neg"}">${side}</em></b><small>${labels[source]} · ${mode} ${price(p.lever)}×</small></div>
-      ${cell("浮动盈亏 U",p.upl==null||p.upl===""?"—":fmtNum(Number(p.upl),3,true),clsSigned(Number(p.upl)))}
-      ${cell("持仓张数",price(Math.abs(Number(p.pos))))}
-      ${cell("均价 / 标记价",price(p.avgPx)+" / "+price(p.markPx))}
-      ${cell("止损 / 下一止盈",price(ai?.stop??pod?.sl_price)+" / "+target)}
-      <span class="${r.issues.length?"warn-txt":"muted"}">${r.issues.length?escHtml(r.issues[0]):"详情"}</span></summary>
+      <summary><div><b>${escHtml(coin)} <em class="${side==="多"?"pos":"neg"}">做${side}</em></b><small>${labels[source]} · ${mode} ${price(p.lever)}×</small></div>
+      ${cell("浮动盈亏 U",p.upl==null||p.upl===""?"—":fmtNum(Number(p.upl),3,true),clsSigned(Number(p.upl)),move==null?"":"方向涨跌 "+fmtNum(move,2,true)+"%")}
+      ${cell("开仓均价",price(p.avgPx))}
+      ${cell("标记价",price(p.markPx))}
+      ${level(ai?.stage===2?"跟踪止损":"止损",ai?.stop??pod?.sl_price)}
+      ${level("止盈 T1",targets[0]?.price??pod?.tp1_price,targets[0]?.hit)}
+      ${level("止盈 T2",targets[1]?.price,targets[1]?.hit)}
+      <span class="${r.issues.length?"warn-txt":"muted"}">${r.issues.length?"需复核":"详情"}</span></summary>
       <div class="hold-note">${[...r.issues,...detail].filter(Boolean).map(x=>escHtml(String(x))).join(" · ")}</div></details>`;
   })).join("")||`<div class="muted">${data.status==="unknown"||data.status==="unconfigured"?"暂无已核实持仓数据":"当前无持仓"}</div>`;
 }
@@ -186,6 +199,7 @@ function renderPositionCheck(data) {
   positionCheck.data=data;
   deskTotals();
   accountHoldings(data);
+  if(typeof state!=="undefined" && state.lastOverview) renderDeskCurvePane(state.lastOverview);
   const held=rows.filter(r=>r.okx.length);
   const ai=held.filter(r=>deskSource(r)==="ai").length;
   const messages = {
@@ -260,11 +274,13 @@ function renderDeskScopeSelect(pods, ov) {
   if (!sel) return;
   const sum = (ov && ov.summary) || {};
   const list = pods || [];
-  if (state.deskSelectedPodId && !list.some((p) => p.pod_id === state.deskSelectedPodId)) {
+  const owner=state.currentUser?.is_legacy_owner && state.currentUser.role==="admin";
+  if (state.deskSelectedPodId && !(owner && ["@regular","@ai"].includes(state.deskSelectedPodId)) && !list.some((p) => p.pod_id === state.deskSelectedPodId)) {
     state.deskSelectedPodId = "";
   }
   const opts = [
-    `<option value="">普通策略 (${sum.running_pods || 0}/${list.length})</option>`,
+    ...(owner?['<option value="">全部交易</option>','<option value="@ai">AI 交易员</option>']:[]),
+    `<option value="${owner?"@regular":""}">普通策略 (${sum.running_pods || 0}/${list.length})</option>`,
   ];
   list.forEach((p) => {
     const ret = Number(p.return_pct || 0);
@@ -353,42 +369,62 @@ function renderMarketRegimes(regimes) {
   }).join("");
 }
 
+function deskTimeline(regular,ai,now,start) {
+  const events=new Map();
+  [regular,ai].forEach((points,i)=>{
+    for(const p of points||[]){
+      if(!(p.at>0)||p.at>now) continue;
+      if(!events.has(p.at)) events.set(p.at,[]);
+      events.get(p.at)[i]=Number(p.pnl);
+    }
+  });
+  const times=[...events.keys()].sort((a,b)=>a-b);
+  const from=start??((times[0]??now)-1);
+  let a=0,b=0;
+  const rows=[[from*1000,0,0]];
+  for(const t of times){
+    const pair=events.get(t);
+    a=pair[0]??a;
+    b=pair[1]??b;
+    if(t<=from) rows[0]=[from*1000,a,b];
+    else if(t<now) rows.push([t*1000,a,b]);
+  }
+  return rows;
+}
+
 function renderDeskCurvePane(ov) {
-  if (!ov) return;
-  const sum = ov.summary || {};
-  const allPods = ov.pods || [];
-  const selectedPid = state.deskSelectedPodId || "";
-  const selPod = selectedPid ? allPods.find((p) => p.pod_id === selectedPid) : null;
-
-  let netPnl = Number(sum.total_pnl_usdt || 0);
-  let retPct = Number(sum.total_return_pct || 0);
-  let eqNow = Number(sum.total_equity_usdt || 0);
-  let curve = ov.portfolio_curve;
-
-  if (selPod) {
-    const initCap = Number(selPod.initial_usdt || 0);
-    eqNow = Number(selPod.equity_usdt || 0);
-    netPnl = eqNow - initCap;
-    retPct = Number(selPod.return_pct || 0);
-    curve = (ov.pod_curves && ov.pod_curves[selPod.pod_id]) || ov.portfolio_curve;
+  if(!ov) return;
+  const id=state.deskSelectedPodId||"";
+  const pod=ov.pods?.find(p=>p.pod_id===id);
+  const combined=positionCheck.owner&&!id, onlyAI=id==="@ai";
+  const ai=positionCheck.owner?positionCheck.data?.ai_summary:null;
+  const curve=pod?ov.pod_curves?.[id]:ov.portfolio_curve;
+  const eqAllowed=!combined&&!onlyAI;
+  $("deskCurveModeSeg").style.display=eqAllowed?"":"none";
+  const eq=eqAllowed&&state.deskCurveMode==="eq";
+  const base=eq?Number(curve?.initial_usdt||0):0;
+  const live=Number(pod?pod.equity_usdt-pod.initial_usdt:ov.summary.total_pnl_usdt);
+  const aiLive=Number(ai?.cumulative??0);
+  const net=onlyAI?aiLive:combined?live+aiLive:live;
+  const missing=(combined||onlyAI)&&!Array.isArray(ai?.points);
+  const now=Math.floor(Date.now()/1000), days=Number($("deskRange").value);
+  const start=days===1?Math.floor((now+28800)/86400)*86400-28800:days?now-days*86400:null;
+  const rows=deskTimeline(onlyAI?[]:curve?.points,combined||onlyAI?ai?.points:[],now,start);
+  rows.push([now*1000,live,aiLive]);
+  const lines=[];
+  function add(name,color,value){
+    lines.push({name,color,data:rows.map(([t,a,b])=>[t,value(a,b)])});
   }
-
-  const metaEl = $("deskCurveScopeMeta");
-  if (metaEl) {
-    const pnlCls = clsSigned(netPnl);
-    metaEl.innerHTML = `权益 <b style="color:var(--ink-primary);">${fmtNum(eqNow)} U</b> · 净盈亏 <span class="${pnlCls}" style="font-weight:600;">${fmtNum(netPnl, 2, true)} U (${fmtNum(retPct, 2, true)}%)</span>`;
-  }
-
-  const peakEl = $("deskCurvePeak");
-  if (peakEl) {
-    const pk = Number((curve && curve.peak_pnl_usdt) || 0);
-    peakEl.textContent = `峰值 ${fmtNum(pk, 2, true)} U`;
-  }
-
-  const chartEl = $("deskHeroChart");
-  if (chartEl && chartEl.offsetParent !== null && chartEl.clientWidth > 0) {
-    renderDeskHeroCurve(curve);
-  }
+  if(combined&&!missing) add("合计","#377bff",(a,b)=>a+b);
+  if(!onlyAI&&curve) add(pod?pod.coin+" 策略":"普通策略","#0ba780",a=>a+base);
+  if((combined||onlyAI)&&!missing) add("AI 交易员","#9963ee",(_,b)=>b);
+  $("deskCurveScopeMeta").innerHTML=(combined||onlyAI)&&!ai?"AI 数据待同步":
+    (eqAllowed?"权益 "+fmtNum(live+Number(pod?.initial_usdt??ov.summary.total_initial_usdt))+" U · ":"")+
+    '累计净盈亏 <b class="'+clsSigned(net)+'">'+fmtNum(net,2,true)+" U</b>";
+  $("deskCurvePeak").textContent=lines.length&&!missing?"区间峰值 "+fmtNum(Math.max(...lines[0].data.map(p=>p[1])),2,!eq)+" U":"";
+  $("deskCurveNote").textContent=(missing?"AI 历史待核对，暂不绘制 AI 和合计曲线。 ":"")+
+    (lines.length?"历史按已实现净额累计，当前点含浮盈亏。时间筛选保留期初累计值。":"暂无可用曲线。");
+  if($("deskHeroChart").clientWidth) renderDeskHeroCurve(lines,days);
 }
 
 async function refreshDeskOverview() {
@@ -738,102 +774,25 @@ function _renderSlTpBar(p) {
   `;
 }
 
-function renderDeskHeroCurve(curve) {
-  const chartEl = $("deskHeroChart");
-  if (!chartEl || typeof ensureChart !== "function") return;
-  const pts = (curve && Array.isArray(curve.points) && curve.points.length)
-    ? curve.points
-    : [{ ts: "起始", pnl: 0, eq: Number((curve && curve.initial_usdt) || 0) }];
-  const mode = state.deskCurveMode === "eq" ? "eq" : "pnl";
-  const values = pts.map((p) => Number(mode === "eq" ? p.eq : p.pnl));
-  const dates = pts.map((p) => p.ts);
-  const initUsdt = Number((curve && curve.initial_usdt) || 0);
-  const baseline = mode === "eq" ? initUsdt : 0;
-  const latestVal = values.length ? values[values.length - 1] : baseline;
-  const isUp = latestVal >= baseline - 1e-6;
-  const isLight = document.documentElement.dataset.theme === "light";
-  const strokeColor = isUp
-    ? (isLight ? "#059669" : "#10b981")
-    : (isLight ? "#dc2626" : "#ef4444");
-  const areaTop = isUp ? "rgba(16, 185, 129, 0.18)" : "rgba(239, 68, 68, 0.18)";
-  const areaBot = isUp ? "rgba(16, 185, 129, 0.01)" : "rgba(239, 68, 68, 0.01)";
-
-  const peakEl = $("deskCurvePeak");
-  if (peakEl) {
-    const pk = Number((curve && curve.peak_pnl_usdt) || 0);
-    peakEl.textContent = `峰值 ${fmtNum(pk, 2, true)} U`;
-  }
-
-  const ct = typeof getChartTheme === "function"
-    ? getChartTheme()
-    : { tooltipBg: "#171A20", tooltipBorder: "#353C4A", tooltipText: "#ECEFF4", axisLabel: "#8A94A6", axisLine: "#262B35", splitLine: "#1E232D" };
-  const chart = ensureChart("deskHero", "deskHeroChart");
-  if (!chart) return;
+function renderDeskHeroCurve(lines,days) {
+  const chart=ensureChart("deskHero","deskHeroChart");
+  if(!chart) return;
+  const ct=getChartTheme();
+  const selected=lines.length>1?chart.getOption()?.legend?.[0]?.selected||{}:{};
+  const stamp=t=>new Date(t+28800000).toISOString().slice(0,19).replace("T"," ");
   chart.setOption({
-    backgroundColor: "transparent",
-    animationDuration: 260,
-    grid: { top: 12, right: 12, bottom: 20, left: 48 },
-    tooltip: {
-      trigger: "axis",
-      confine: true,
-      axisPointer: { type: "line", lineStyle: { color: strokeColor, width: 1, type: "dashed", opacity: 0.65 } },
-      backgroundColor: ct.tooltipBg,
-      borderColor: ct.tooltipBorder,
-      textStyle: { color: ct.tooltipText, fontSize: 11.5 },
-      formatter: (params) => {
-        const item = Array.isArray(params) ? params[0] : params;
-        const p = pts[item.dataIndex];
-        if (!p) return "";
-        const pnlColor = p.pnl >= 0 ? "#10b981" : "#ef4444";
-        return `<div style="font-variant-numeric:tabular-nums;">`
-          + `<div style="opacity:0.75;margin-bottom:3px;">${escHtml(p.ts)}</div>`
-          + `<div>净盈亏：<b style="color:${pnlColor}">${fmtNum(p.pnl, 2, true)} U</b></div>`
-          + `<div>策略权益：<b>${fmtNum(p.eq, 2)} U</b></div>`
-          + `</div>`;
-      },
-    },
-    xAxis: {
-      type: "category",
-      boundaryGap: false,
-      data: dates,
-      axisLine: { lineStyle: { color: ct.axisLine } },
-      axisLabel: { color: ct.axisLabel, fontSize: 10, hideOverlap: true },
-      axisTick: { show: false },
-    },
-    yAxis: {
-      type: "value",
-      scale: true,
-      splitNumber: 3,
-      axisLabel: {
-        color: ct.axisLabel,
-        fontSize: 10,
-        formatter: (v) => (mode === "eq" ? `${Number(v).toFixed(0)}` : `${v >= 0 ? "+" : ""}${Number(v).toFixed(0)}`),
-      },
-      splitLine: { lineStyle: { color: ct.splitLine, type: "dashed" } },
-    },
-    series: [{
-      type: "line",
-      data: values,
-      smooth: 0.25,
-      showSymbol: pts.length <= 2,
-      symbolSize: 5,
-      lineStyle: { width: 2, color: strokeColor },
-      itemStyle: { color: strokeColor },
-      areaStyle: {
-        color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-          { offset: 0, color: areaTop },
-          { offset: 1, color: areaBot },
-        ]),
-      },
-      markLine: {
-        silent: true,
-        symbol: "none",
-        lineStyle: { color: ct.axisLabel, type: "dashed", width: 1, opacity: 0.45 },
-        label: { show: false },
-        data: [{ yAxis: baseline }],
-      },
-    }],
-  }, false);
+    animation:false,
+    legend:{show:lines.length>1,selected,top:0,textStyle:{color:ct.axisLabel}},
+    grid:{top:lines.length>1?40:15,left:10,right:18,bottom:8,containLabel:true},
+    tooltip:{trigger:"axis",confine:true,backgroundColor:ct.tooltipBg,borderColor:ct.tooltipBorder,
+      textStyle:{color:ct.tooltipText},formatter:items=>items.length?stamp(items[0].value[0])+" 北京时间"+
+        items.map(i=>"<br>"+i.marker+escHtml(i.seriesName)+"  "+fmtNum(i.value[1],2)+" U").join(""):""},
+    xAxis:{type:"time",min:"dataMin",max:"dataMax",splitNumber:$("deskHeroChart").clientWidth<550?3:7,
+      axisLabel:{color:ct.axisLabel,hideOverlap:true,formatter:t=>days===1?stamp(t).slice(11,16):stamp(t).slice(5,16)}},
+    yAxis:{type:"value",scale:true,splitNumber:3,axisLabel:{color:ct.axisLabel},splitLine:{lineStyle:{color:ct.splitLine,type:"dashed"}}},
+    series:lines.map(l=>({name:l.name,type:"line",step:"end",showSymbol:false,data:l.data,
+      itemStyle:{color:l.color},lineStyle:{width:l.name==="合计"?2.5:1.7}}))
+  },true);
 }
 
 function _isNonTradeAction(action) {
@@ -1785,6 +1744,7 @@ const _onDeskPodCtlClick = (ev) => {
   if (!btn) return;
   handleSinglePodAction(btn.dataset.podId, btn.dataset.podAction, btn).catch(() => {});
 };
+$("deskRange")?.addEventListener("change",()=>renderDeskCurvePane(state.lastOverview));
 if ($("deskScopeSelect")) {
   $("deskScopeSelect").addEventListener("change", (ev) => {
     state.deskSelectedPodId = ev.target.value || "";
