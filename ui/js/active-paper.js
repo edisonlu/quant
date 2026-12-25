@@ -172,11 +172,43 @@
   function riskView(data){
     if(!riskForm || !data.risk_config) return;
     if(!riskDirty) for(const [k,v] of Object.entries(data.risk_config)) riskForm.elements.namedItem(k).value=v;
-    const f=data.funds||{}, c=data.compare||{};
+    const f=data.funds||{};
     $("riskLive").textContent=f.at?"USDT 权益 "+money0(f.equity)+" · AI 预算 "+money0(f.budget)+" U · 已预留风险 "+money0(f.used)+" / "+money0(f.limit)+" U · "+clock(f.at)+" 更新":"等待模拟账户同步";
-    $("riskCompare").textContent="已配对 "+(c.n||0)+" 笔 · 等待 "+(c.pending||0)+" · 路径不明排除 "+(c.invalid||0)+(c.n?
-      "。净额 / 平仓回撤（U） V2 "+money(c.v2)+" / "+money0(c.v2_dd)+"，V3 "+money(c.v3)+" / "+money0(c.v3_dd)+"。V3 含资金费实收 "+money(c.actual)+" U。V2 止损后 12h 回到入场 "+c.stop.join("/")+"，止盈后达到 4R "+c.tp.join("/")+"。":"。")+
-      "同数量对照，V2 按模拟盘分钟线估算，双边手续费及一次滑点。比较口径不含资金费。";
+  }
+  function diagnostics(data){
+    const c=data.compare||{}, root=$("riskCompare"), quality=$("aiDecisionQuality");
+    root.replaceChildren();
+    add(root,"div","已配对 "+(c.n||0)+" 笔 · 等待结算 "+(c.pending||0)+" · 路径不明排除 "+(c.invalid||0),"muted");
+    function grid(parent,headers){
+      const g=add(parent,"div","","diag-grid");
+      for(const h of headers) add(g,"strong",h);
+      return g;
+    }
+    if(c.n){
+      const g=grid(root,["退出规则","净收益 U","平仓回撤 U"]);
+      for(const [name,net,dd] of [["V2 回放",c.v2,c.v2_dd],["V3 模拟",c.v3,c.v3_dd]]){
+        add(g,"span",name);
+        add(g,"b",money(net),tone(net));
+        add(g,"span",money0(dd));
+      }
+      add(root,"div","V3 净收益增量 "+money(c.v3-c.v2)+" U · V3 含资金费实收 "+money(c.actual)+" U");
+      add(root,"div","V2 止损后 12 小时回到入场价 "+c.stop.join("/")+" · 止盈后达到 4R "+c.tp.join("/"),"muted");
+    }else add(root,"p","还没有配对完成的交易。V3 新仓与对应的 V2 回放都结束后，才会显示收益和回撤差异。");
+    add(root,"small","同一入场、相同数量，比较时不含资金费。V2 按模拟盘分钟线估算，计入双边手续费和一次滑点。","muted");
+    quality.replaceChildren();
+    add(quality,"h3","AI 决策质量 · 近 30 天");
+    const groups=data.review?.groups?.all;
+    if(!groups){add(quality,"span","候选信号复盘暂不可用。","muted");return;}
+    const g=grid(quality,["判断","4 小时","12 小时"]);
+    for(const [key,label] of Object.entries({pass:"通过",wait:"等待",skip:"放弃",filter:"程序过滤"})){
+      const item=groups[key];
+      add(g,"span",label);
+      for(const h of [4,12]){
+        const v=item[h];
+        add(g,"span",v.n?pct(v.mean)+" · "+v.n+" 笔":"—",v.n?tone(v.mean):"");
+      }
+    }
+    add(quality,"small","按信号方向统计平均涨跌幅和到期样本数，未扣成本。逐笔原因见独立交易员的信号分析。","muted");
   }
   let poolDirty=false, poolUser=null;
   function renderPool(data){
@@ -324,7 +356,7 @@
   let layoutNow=layoutMode();
   let feedExpanded=false;
   let monitorFilter="all", openCoin=null, lastData=null;
-  let traderPane=sessionStorage.getItem("ai_trader_pane")||"overview";
+  let traderPane="overview";
   let tradeFilter={coin:"", side:"", pnl:"", kind:""};
   function coinState(coin,r,data){
     if(/警告|待核对|失败/.test(r.status||"")) return ["异常",0];
@@ -722,7 +754,6 @@
   }
   function showPane(name){
     traderPane=name;
-    sessionStorage.setItem("ai_trader_pane", name);
     for(const btn of $("aiTraderTabs")?.querySelectorAll("button")||[]){
       const on=btn.dataset.aiPane===name;
       btn.setAttribute("aria-pressed", String(on));
@@ -933,6 +964,7 @@
     lastUser=state.currentUser;
     lastData=data;
     renderPool(data);
+    diagnostics(data);
     flows(data.flow);
     paused=data.paused;
     button.textContent=paused?"恢复新开仓":"暂停新开仓";
@@ -982,11 +1014,15 @@
         {method:"POST",body:JSON.stringify({paused:!paused})}:{cache:"no-store"});
       if(state.currentUser===user) render(data);
     } catch(err) {
-      if(state.currentUser===user) status.textContent="更新失败 · "+err.message;
+      if(state.currentUser===user){
+        status.textContent="更新失败 · "+err.message;
+        $("riskCompare").textContent="更新失败 · "+err.message;
+      }
     } finally { busy=false; }
   }
   button.onclick=()=>load(true);
   $("activeRefresh").onclick=()=>load();
+  $("diagnosticsReload").onclick=()=>load();
   $("refreshD5").addEventListener("click",()=>load());
   document.addEventListener("keydown",e=>{if(e.key==="Escape"){closeDrawer("coin");closeDrawer("settings");}});
   $("activeSettings")?.addEventListener("click",()=>openDrawer("settings"));

@@ -170,7 +170,7 @@ applyTheme(state.themePref, false);
 const VIEW_TITLES = {
   desk: "交易总台",
   strategy_hub: "策略中心",
-  ai: "AI 中心",
+  ai: "AI 交易中心",
   settings: "系统设置",
 };
 
@@ -263,6 +263,9 @@ function updateCurrentUserUI(user) {
   state.currentUser = user || null;
   if ($("activePaper")) {
     $("activePaper").hidden = user?.role !== "admin" || !user?.is_legacy_owner;
+    $("traderDiagnostics").hidden=$("activePaper").hidden;
+    $("aiDecisionQuality").replaceChildren();
+    $("riskCompare").textContent="正在加载对照数据…";
     for (const id of ["aiKindStats","aiPathStats","aiActivity","aiToday","aiKpis","aiPositions","aiMonitor","aiPending","aiCoinBody","aiTradeTable","aiExecStats","activeCards","activeLog","activeStatus","poolMetrics","funnelBody","reviewStats","reviewRows","priorRows"]) $(id)?.replaceChildren();
     if ($("reviewScope")) $("reviewScope").onclick=null;
     if ($("priorReview")) $("priorReview").hidden=true;
@@ -445,9 +448,9 @@ function unlockPageScroll() {
 const _MORE_DRAWER_VIEWS = new Set([]);
 const _VALID_VIEWS = new Set(["desk", "strategy_hub", "ai", "settings"]);
 const _VALID_RESEARCH_TABS = new Set(["diagnostics", "experiments", "archive"]);
-const _VALID_ARCHIVE_TABS = new Set(["portfolio", "sensitivity", "compare", "pods_bt"]);
+const _VALID_ARCHIVE_TABS = new Set(["portfolio", "sensitivity", "compare", "pods_bt", "audit"]);
 const _VALID_STRAT_TABS = new Set(["run", "library", "diagnostics", "editor", "archive"]);
-const _VALID_AI_TABS = new Set(["audit", "trader", "researcher"]);
+const _VALID_AI_TABS = new Set(["trader", "researcher"]);
 const _VALID_DESK_TABS = new Set(["fills", "curve", "flow", "events", "tickers"]);
 
 function syncDeskCurveSlot() {
@@ -511,7 +514,8 @@ function parseRouteFromHash() {
     if (sub === "archive") return { view: "strategy_hub", stratTab: "archive" };
     return { view: "strategy_hub", stratTab: "diagnostics" };
   }
-  if (seg === "ai") return { view: "ai", aiTab: _VALID_AI_TABS.has(sub) ? sub : "audit" };
+  if (seg === "ai" && sub === "audit") return {view:"strategy_hub", stratTab:"archive", archiveTab:"audit"};
+  if (seg === "ai") return { view: "ai", aiTab: _VALID_AI_TABS.has(sub) ? sub : "trader" };
   if (_VALID_VIEWS.has(seg)) return { view: seg, researchTab: null };
   return { view: "desk", researchTab: null };
 }
@@ -519,7 +523,8 @@ function parseRouteFromHash() {
 function syncRouteUrl(view, subTab) {
   let routePath = `/${view}`;
   if (view === "strategy_hub") routePath = `/strategy_hub/${subTab || state.stratTab || "run"}`;
-  if (view === "ai") routePath = `/ai/${subTab || state.aiTab || "audit"}`;
+  if (view === "ai") routePath = `/ai/${subTab || state.aiTab || "trader"}`;
+  if (view==="strategy_hub" && state.stratTab==="archive" && state.archiveTab) routePath="/research/"+state.archiveTab;
   try { sessionStorage.setItem("quant_lab_last_view", routePath); } catch (_) {}
   const targetHash = `#${routePath}`;
   if (window.location.hash !== targetHash) {
@@ -585,16 +590,18 @@ function switchStrategyTab(tab, opts = {}) {
     if ($("refreshD5")) $("refreshD5").click();
   }
   if (clean === "archive") {
-    switchArchiveTab(opts.archiveTab || state.archiveTab || "portfolio");
+    switchArchiveTab(opts.archiveTab || state.archiveTab || "portfolio",true);
   }
   if (state.activeView === "strategy_hub" && !opts.fromHash) {
     syncRouteUrl("strategy_hub", clean);
   }
 }
 
-function switchArchiveTab(tab) {
+function switchArchiveTab(tab, nested=false) {
   const clean = _VALID_ARCHIVE_TABS.has(tab) ? tab : "portfolio";
   state.archiveTab = clean;
+  if (!nested && state.activeView==="strategy_hub") syncRouteUrl("strategy_hub","archive");
+  if (clean==="audit" && state.workbenchStarted) window.refreshAiAudit?.().catch(()=>{});
   document.querySelectorAll("[data-archive-tab]").forEach((b) => {
     b.classList.toggle("active", b.dataset.archiveTab === clean);
   });
@@ -620,9 +627,11 @@ function switchResearchTab(tab, opts = {}) {
 }
 
 function switchAiTab(tab, opts = {}) {
-  const clean = _VALID_AI_TABS.has(tab) ? tab : "audit";
+  const isOwner = Boolean(state.currentUser && state.currentUser.role === "admin" && state.currentUser.is_legacy_owner);
+  const clean = !isOwner ? "researcher" : _VALID_AI_TABS.has(tab) ? tab : "trader";
   state.aiTab = clean;
   document.querySelectorAll("[data-ai-tab]").forEach((b) => {
+    if(b.dataset.aiTab==="trader") b.style.display=isOwner?"":"none";
     b.classList.toggle("active", b.dataset.aiTab === clean);
   });
   _VALID_AI_TABS.forEach((t) => {
@@ -630,12 +639,7 @@ function switchAiTab(tab, opts = {}) {
     if (pane) pane.classList.toggle("active", t === clean);
   });
   if (window.QLMotion) QLMotion.enterTabPane($(`ai-pane-${clean}`));
-  const isOwner = Boolean(state.currentUser && state.currentUser.role === "admin" && state.currentUser.is_legacy_owner);
-  if ($("activePaperHint")) $("activePaperHint").style.display = isOwner ? "none" : "block";
-  if (clean === "audit" && state.workbenchStarted && typeof refreshAiAudit === "function") {
-    refreshAiAudit().catch(() => {});
-  }
-  if ((clean === "audit" || clean === "trader") && $("activeRefresh") && isOwner) {
+  if ($("activeRefresh") && isOwner) {
     $("activeRefresh").click();
   }
   if (state.activeView === "ai" && !opts.fromHash) {
@@ -696,7 +700,7 @@ function switchView(view, opts = {}) {
     switchStrategyTab(stratTab || state.stratTab || "run", { archiveTab: opts.archiveTab, fromHash: true });
   }
   if (targetView === "ai") {
-    switchAiTab(aiTab || state.aiTab || "audit", { fromHash: true });
+    switchAiTab(aiTab || "trader", { fromHash: true });
   }
   if (!opts.fromHash) {
     const sub = targetView === "strategy_hub" ? state.stratTab : (targetView === "ai" ? state.aiTab : null);

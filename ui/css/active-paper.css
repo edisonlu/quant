@@ -441,3 +441,25 @@
  .hold-row .hold-why small{margin:0}
  .hold-row .hold-next{grid-row:1;grid-column:-2}
 }
+
+#traderDiagnostics[hidden]{display:none}
+#traderDiagnostics{line-height:1.65;font-size:13px;font-variant-numeric:tabular-nums}
+#traderDiagnostics .ai-block{margin-bottom:14px;min-width:0}
+#traderDiagnostics .diag-grid{display:grid;grid-template-columns:1fr repeat(2,1.35fr);margin:12px 0;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.diag-grid>*{padding:8px 12px;text-align:right;overflow-wrap:anywhere}
+.diag-grid>:nth-child(3n+1){text-align:left}
+.diag-grid>strong{background:var(--bg-thead);font-size:12px;color:var(--ink-muted)}
+.diag-grid>span,.diag-grid>b{border-top:1px solid var(--border)}
+.diag-grid .gain{color:var(--profit)}
+.diag-grid .loss{color:var(--loss)}
+#traderDiagnostics small{display:block;margin-top:8px}
+#research-pane-audit .panel-header{flex-wrap:wrap;gap:10px}
+@media(min-width:1180px){
+  #traderDiagnostics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px}
+  #aiKindStats,#aiPathStats,#aiExecStats{grid-column:1/-1}
+}
+@media(max-width:600px){
+  .diag-grid>*{padding:7px 3px;font-size:11px}
+  #traderDiagnostics .panel-header{flex-wrap:wrap;gap:6px}
+  #research-pane-audit .panel-header>div{min-width:0;max-width:100%}
+}

@@ -59,7 +59,7 @@
   <link rel="stylesheet" href="/static/css/d5-review.css?v=1">
   <link rel="stylesheet" href="/static/css/settings-layout.css?v=1">
   <link rel="stylesheet" href="/static/css/market-review.css?v=1">
-  <link rel="stylesheet" href="/static/css/active-paper.css?v=12">
+  <link rel="stylesheet" href="/static/css/active-paper.css?v=13">
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -144,9 +144,9 @@
           <span class="nav-label">策略中心</span>
         </button>
 
-        <button class="nav-btn" data-view="ai" title="AI 中心">
+        <button class="nav-btn" data-view="ai" title="AI 交易中心">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12"/></svg>
-          <span class="nav-label">AI 中心</span>
+          <span class="nav-label">AI 交易中心</span>
         </button>
       </nav>
 
@@ -430,7 +430,7 @@
               <span class="muted" style="font-size:12px;">OKX 公共市场资金流（CVD · OI · 资金费率 · 大户多空比）</span>
             </div>
             <div id="flowPanel">
-              <div class="muted" style="padding:12px 4px; font-size:12.5px;">等待管理员资金快照同步（或前往 AI 中心刷新）。</div>
+              <div class="muted" style="padding:12px 4px; font-size:12.5px;">等待管理员资金快照同步（或前往 AI 交易中心刷新）。</div>
             </div>
           </div>
 
@@ -473,90 +473,14 @@
       <!-- View 2: AI Center (3 Clear Roles) -->
       <section class="view" id="view-ai">
         <div class="panel research-nav-panel" style="margin-bottom:14px; padding:0 16px;">
-          <div class="tab-bar" role="tablist" aria-label="AI 中心角色视图" style="border-bottom:none;">
-            <button class="tab-btn active" type="button" data-ai-tab="audit">AI 策略审核</button>
-            <button class="tab-btn" type="button" data-ai-tab="trader">AI 独立交易员</button>
+          <div class="tab-bar" role="tablist" aria-label="AI 交易中心角色视图" style="border-bottom:none;">
+            <button class="tab-btn active" type="button" data-ai-tab="trader">AI 独立交易员</button>
             <button class="tab-btn" type="button" data-ai-tab="researcher">复盘诊断</button>
           </div>
         </div>
 
-        <!-- Role 2: Bypass Strategy Auditor -->
-        <div class="sub-pane active" id="ai-pane-audit">
-          <div class="panel" style="margin-bottom:14px;">
-            <div class="panel-header">
-              <div>
-                <span class="panel-title">旁路审核 · 同一批开仓的三组对照</span>
-                <div class="muted" style="font-size:12px; margin-top:2px;">开仓成交后异步评估，仅使用入场价和开仓前已收盘的 4H 行情。不会改变订单。</div>
-              </div>
-              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                <select id="aiAuditPodSelect" class="filter-select" aria-label="选择要评估的运行策略仓" style="max-width:min(100%, 78vw)"><option value="">正在加载策略仓…</option></select>
-                <button type="button" class="btn btn-primary btn-sm" id="btnRunBypassAudit">规则预览</button>
-                <button type="button" class="btn btn-sm" id="btnRefreshAiAudit">刷新</button>
-              </div>
-            </div>
-            <div id="shadowControls" hidden style="margin:10px 0">
-              <button type="button" id="shadowToggle" class="btn btn-sm"></button>
-              <span class="muted">仅主管理员账户 · 独立使用 DeepSeek 密钥 · 每个 UTC 日最多 12 次，可能计费</span>
-            </div>
-            <div id="auditPreview" class="muted" role="status"></div>
-            <div id="aiAuditCompareBox" class="ai-compare-wrap"></div>
-            <div class="ai-audit-list" id="aiAuditRows">
-              <div class="muted" style="padding:12px 4px; font-size:12.5px;">尚无自动审核记录。</div>
-            </div>
-          </div>
-
-          <section class="panel" id="replayPanel" hidden style="margin-bottom:14px; min-width:0">
-            <div class="panel-header" style="flex-wrap:wrap;gap:10px">
-              <div>
-                <span class="panel-title">历史审核效果 · 4H 策略</span>
-                <div class="muted">BTC / ETH 鳄鱼碎形 · SOL ATR 趋势 · 2021.06 至 2026.11</div>
-              </div>
-              <div style="display:flex;flex-wrap:wrap;gap:8px">
-                <select class="filter-select" id="replayScope" aria-label="样本范围">
-                  <option value="all">全部历史交易</option><option value="sample">首批抽样 100 笔</option>
-                </select>
-                <button class="btn btn-sm" id="replayLoad">刷新结果</button>
-              </div>
-            </div>
-            <div id="replayLoadStatus" role="status"></div>
-            <div id="replayBody" hidden>
-              <div style="margin:10px 0">
-                <div id="replayStatus" role="status" style="font-weight:600;line-height:1.7"></div>
-                <progress id="replayProgress" aria-label="回放总进度" style="width:100%;height:12px;accent-color:#2563eb"></progress>
-              </div>
-                <button class="btn btn-sm" id="replayStop" hidden>本笔完成后暂停</button>
-              <div id="replayResults"></div>
-              <details style="margin-top:12px"><summary>研究工具 · 手动回放与免费对照</summary>
-              <div id="replayBase"></div>
-              <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0">
-                <select id="replayBatch" class="filter-select" aria-label="本批交易笔数">
-                  <option value="1">试跑 1 笔</option><option value="10">最多 10 笔</option><option value="100">最多 100 笔</option><option value="0">全部剩余</option>
-                </select>
-                <button class="btn btn-primary btn-sm" id="replayRun">运行 DeepSeek 回放</button>
-              </div>
-              <p class="muted">按笔调用，可能计费，独立于线上审核额度。后台执行，可关闭页面。每笔最多重试 3 次，重试可能计费。历史回放不下单。</p>
-              </details>
-            </div>
-
-          </section>
-
-          <div class="panel" id="aiSignalReviewPanel">
-            <div class="reviewHead" style="margin-top:0;">
-              <strong>历史候选信号复盘（15m 触发）</strong>
-              <div id="reviewScope" role="group" aria-label="按4小时趋势筛选复盘">
-                <button type="button" class="btn btn-sm" data-group="all" aria-pressed="true">全部信号</button>
-                <button type="button" class="btn btn-sm" data-group="conflict" aria-pressed="false">4H 反向 · 反转验证</button>
-                <button type="button" class="btn btn-sm" data-group="regular" aria-pressed="false">4H 同向或分歧</button>
-              </div>
-            </div>
-            <div id="reviewStats"></div>
-            <details><summary>复盘明细与过滤原因</summary><div id="reviewRows"></div></details>
-            <details id="priorReview" hidden><summary>升级前 AI 决策</summary><div id="priorRows"></div></details>
-          </div>
-        </div>
-
         <!-- Role 1: AI Independent Trader -->
-        <div class="sub-pane" id="ai-pane-trader">
+        <div class="sub-pane active" id="ai-pane-trader">
           <div class="panel" id="activePaper" hidden>
             <div class="ai-head">
               <div class="ai-head-main">
@@ -572,7 +496,7 @@
             <div class="tab-bar ai-tabs" id="aiTraderTabs" role="tablist" aria-label="AI 独立交易员页面">
               <button type="button" class="tab-btn active" data-ai-pane="overview" aria-pressed="true">交易概览</button>
               <button type="button" class="tab-btn" data-ai-pane="records" aria-pressed="false">交易记录</button>
-              <button type="button" class="tab-btn" data-ai-pane="analysis" aria-pressed="false">执行分析</button>
+              <button type="button" class="tab-btn" data-ai-pane="analysis" aria-pressed="false">信号分析</button>
             </div>
             <div id="aiPaneOverview">
               <div id="aiKpis" class="ai-assets"></div>
@@ -593,7 +517,19 @@
               <div id="aiTradeTable"></div>
             </div>
             <div id="aiPaneAnalysis" hidden>
-              <div id="aiExecStats" class="ai-kpis"></div>
+          <div class="ai-block" id="aiSignalReviewPanel">
+            <div class="reviewHead" style="margin-top:0;">
+              <strong>历史候选信号复盘（15m 触发）</strong>
+              <div id="reviewScope" role="group" aria-label="按4小时趋势筛选复盘">
+                <button type="button" class="btn btn-sm" data-group="all" aria-pressed="true">全部信号</button>
+                <button type="button" class="btn btn-sm" data-group="conflict" aria-pressed="false">4H 反向 · 反转验证</button>
+                <button type="button" class="btn btn-sm" data-group="regular" aria-pressed="false">4H 同向或分歧</button>
+              </div>
+            </div>
+            <div id="reviewStats"></div>
+            <details><summary>复盘明细与过滤原因</summary><div id="reviewRows"></div></details>
+            <details id="priorReview" hidden><summary>升级前 AI 决策</summary><div id="priorRows"></div></details>
+          </div>
               <section id="tradeFunnel" class="ai-block">
                 <div class="flowBar">
                   <strong>交易漏斗与错失机会</strong>
@@ -606,20 +542,28 @@
                 </div>
                 <div id="funnelBody">正在读取扫描记录…</div>
               </section>
-              <section id="aiKindStats" class="ai-block"></section>
-              <section id="aiPathStats" class="ai-block"></section>
             </div>
             <div id="poolMetrics" hidden></div>
             <div id="activeCards" hidden></div>
             <div id="activeLog" hidden></div>
           </div>
           <div class="panel" id="activePaperHint" style="display:none;">
-            <div class="muted" style="font-size:13px;">AI 独立交易员账户仅对主管理员可见；其他租户可使用「AI 策略审核」和「复盘诊断」。</div>
+            <div class="muted" style="font-size:13px;">AI 独立交易员账户仅对主管理员可见；其他账号可使用复盘诊断。</div>
           </div>
         </div>
 
         <!-- Role 3: AI Quant Researcher -->
         <div class="sub-pane" id="ai-pane-researcher">
+          <div id="traderDiagnostics" hidden>
+            <section class="panel ai-block">
+              <div class="panel-header"><span class="panel-title">AI 独立交易员 · 退出效果对照</span><button id="diagnosticsReload" class="btn btn-sm" type="button">刷新</button></div>
+              <div id="riskCompare" role="status">正在加载对照数据…</div>
+            </section>
+            <section id="aiDecisionQuality" class="panel ai-block"></section>
+            <section id="aiKindStats" class="panel ai-block"></section>
+            <section id="aiPathStats" class="panel ai-block"></section>
+            <section id="aiExecStats" class="ai-kpis"></section>
+          </div>
           <div class="panel" style="margin-bottom:14px;">
             <div class="panel-header">
               <div>
@@ -659,7 +603,7 @@
             <button class="tab-btn" type="button" data-strat-tab="library">策略库与生命周期</button>
             <button class="tab-btn" type="button" data-strat-tab="diagnostics">策略体检</button>
             <button class="tab-btn" type="button" data-strat-tab="editor">编辑与回测</button>
-            <button class="tab-btn" type="button" data-strat-tab="archive">历史回测</button>
+            <button class="tab-btn" type="button" data-strat-tab="archive">历史研究归档</button>
           </div>
           <div class="workshop-topbar-actions">
             <button class="btn btn-sm" id="btnRefreshCustomStrats" type="button">刷新</button>
@@ -1087,6 +1031,7 @@
         </div>
         </div>
 
+        </div>
         <div class="sub-pane" id="strat-pane-diagnostics">
           <div class="panel" style="margin-bottom:14px;">
             <div class="panel-header">
@@ -1193,14 +1138,74 @@
 
         <div class="sub-pane" id="strat-pane-archive">
           <div class="panel" style="margin-bottom:14px; padding:0 16px;">
-            <div class="tab-bar" role="tablist" aria-label="历史回测归档子页" style="border-bottom:none;">
+            <div class="tab-bar" role="tablist" aria-label="历史研究归档子页" style="border-bottom:none;flex-wrap:wrap;">
               <button class="tab-btn active" type="button" data-archive-tab="portfolio">多币种组合回测</button>
               <button class="tab-btn" type="button" data-archive-tab="sensitivity">参数敏感性检验</button>
               <button class="tab-btn" type="button" data-archive-tab="compare">策略 A vs B 对比</button>
               <button class="tab-btn" type="button" data-archive-tab="pods_bt">多仓组合回测</button>
+              <button class="tab-btn" type="button" data-archive-tab="audit">AI 策略审核研究</button>
             </div>
           </div>
 
+          <div class="sub-pane" id="research-pane-audit">
+
+          <section class="panel" id="replayPanel" hidden style="margin-bottom:14px; min-width:0">
+            <div class="panel-header" style="flex-wrap:wrap;gap:10px">
+              <div>
+                <span class="panel-title">历史审核效果 · 4H 策略</span>
+                <div class="muted">BTC / ETH 鳄鱼碎形 · SOL ATR 趋势 · 2021.06 至 2026.11</div>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:8px">
+                <select class="filter-select" id="replayScope" aria-label="样本范围">
+                  <option value="all">全部历史交易</option><option value="sample">首批抽样 100 笔</option>
+                </select>
+                <button class="btn btn-sm" id="replayLoad">刷新结果</button>
+              </div>
+            </div>
+            <div id="replayLoadStatus" role="status"></div>
+            <div id="replayBody" hidden>
+              <div style="margin:10px 0">
+                <div id="replayStatus" role="status" style="font-weight:600;line-height:1.7"></div>
+                <progress id="replayProgress" aria-label="回放总进度" style="width:100%;height:12px;accent-color:#2563eb"></progress>
+              </div>
+                <button class="btn btn-sm" id="replayStop" hidden>本笔完成后暂停</button>
+              <div id="replayResults"></div>
+              <details style="margin-top:12px"><summary>研究工具 · 手动回放与免费对照</summary>
+              <div id="replayBase"></div>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0">
+                <select id="replayBatch" class="filter-select" aria-label="本批交易笔数">
+                  <option value="1">试跑 1 笔</option><option value="10">最多 10 笔</option><option value="100">最多 100 笔</option><option value="0">全部剩余</option>
+                </select>
+                <button class="btn btn-primary btn-sm" id="replayRun">运行 DeepSeek 回放</button>
+              </div>
+              <p class="muted">按笔调用，可能计费，独立于线上审核额度。后台执行，可关闭页面。每笔最多重试 3 次，重试可能计费。历史回放不下单。</p>
+              </details>
+            </div>
+
+          </section>
+          <div class="panel" style="margin-bottom:14px;">
+            <div class="panel-header">
+              <div>
+                <span class="panel-title">旁路审核 · 同一批开仓的三组对照</span>
+                <div class="muted" style="font-size:12px; margin-top:2px;">开仓成交后异步评估，仅使用入场价和开仓前已收盘的 4H 行情。不会改变订单。</div>
+              </div>
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <select id="aiAuditPodSelect" class="filter-select" aria-label="选择要评估的运行策略仓" style="max-width:min(100%, 78vw)"><option value="">正在加载策略仓…</option></select>
+                <button type="button" class="btn btn-primary btn-sm" id="btnRunBypassAudit">规则预览</button>
+                <button type="button" class="btn btn-sm" id="btnRefreshAiAudit">刷新</button>
+              </div>
+            </div>
+            <div id="shadowControls" hidden style="margin:10px 0">
+              <button type="button" id="shadowToggle" class="btn btn-sm"></button>
+              <span class="muted">仅主管理员账户 · 独立使用 DeepSeek 密钥 · 每个 UTC 日最多 12 次，可能计费</span>
+            </div>
+            <div id="auditPreview" class="muted" role="status"></div>
+            <div id="aiAuditCompareBox" class="ai-compare-wrap"></div>
+            <div class="ai-audit-list" id="aiAuditRows">
+              <div class="muted" style="padding:12px 4px; font-size:12.5px;">尚无自动审核记录。</div>
+            </div>
+          </div>
+          </div>
           <div class="sub-pane active" id="research-pane-portfolio">
         <div class="toolbar">
           <div class="field toolbar-wide">
@@ -1462,6 +1467,7 @@
               </div>
             </div>
           </div>
+        </div>
         </div>
       </section>
 
@@ -1749,7 +1755,7 @@
   <script src="/static/js/vendor/anime.min.js?v=1"></script>
   <script src="/static/js/vendor/ola.min.js?v=1"></script>
   <script src="/static/js/motion.js?v=1"></script>
-  <script src="/static/js/core.js?v=40"></script>
+  <script src="/static/js/core.js?v=41"></script>
   <script src="/static/js/market-review.js?v=2"></script>
   <div class="drawer-backdrop" id="aiCoinBackdrop"></div>
   <aside class="drawer-panel" id="aiCoinDrawer" aria-label="币种详情">
@@ -1782,8 +1788,6 @@
           <button class="btn btn-primary btn-sm" disabled>保存新仓参数</button> <span id="riskNote" role="status"></span>
         </form>
         <p class="muted">风险比例按 AI 分配权益计算。轻仓减半，已开仓和在途订单预留整笔风险至对账完成。已有仓位沿用开仓规则。</p>
-        <strong>同笔入场 · V2 与 V3 退出对照</strong>
-        <p id="riskCompare" class="muted"></p>
       </section>
       <div id="activePoolPanel">
         <strong>管理 AI 交易币种</strong>
@@ -1802,7 +1806,7 @@
       </details>
     </div>
   </aside>
-  <script src="/static/js/active-paper.js?v=20"></script>
+  <script src="/static/js/active-paper.js?v=21"></script>
   <script src="/static/js/settings.js?v=9"></script>
   <script src="/static/js/review-settings.js?v=5"></script>
   <script src="/static/js/desk.js?v=30"></script>
