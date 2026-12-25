@@ -36,7 +36,8 @@ test("show discrepancies safely and clear stale results after failure", async ()
   await context.refreshPositionCheck();
   await context.refreshPositionCheck();
   assert.equal(calls, 1);
-  assert.equal(elements.positionCheckDetails.open, true);
+  assert.ok(!elements.positionCheckDetails.open);
+  assert.equal(elements.positionCheckStatus.textContent, "1 项异常");
   assert.match(elements.positionCheckRows.innerHTML, /&lt;test&gt;.*空2 张/);
   await context.refreshPositionCheck(true);
   assert.equal(elements.positionCheckRows.innerHTML, "");

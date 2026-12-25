@@ -99,12 +99,12 @@ function resetPositionCheck() {
   $("accountHoldings").replaceChildren();
   $("deskAiNet").textContent=$("deskKpiTodayPnl").textContent="—";
   $("positionCheckRows").replaceChildren();
-  $("positionCheckDetails").hidden = true;
-  $("positionCheckDetails").open = false;
+  $("positionCheckDetails").close?.();
+  $("checkTime").textContent=$("checkSummary").textContent="";
   $("positionCheckStatus").textContent = "尚未核对";
   $("positionCheckStatus").dataset.status = "";
   $("btnPositionCheck").disabled = false;
-  $("btnPositionCheck").textContent = "立即核对";
+
 }
 
 function deskSource(row){
@@ -130,7 +130,7 @@ function deskTotals(){
 
 function accountHoldings(data){
   const root=$("accountHoldings"), filters=$("accountFilters");
-  const rows=(data.rows||[]).filter(r=>r.positions?.length);
+  const rows=(data.rows||[]).filter(r=>r.positions?.length).sort((a,b)=>Number(!!b.issues.length)-Number(!!a.issues.length));
   const labels={all:"全部持仓",regular:"普通策略",ai:"AI 交易员",unknown:"待核实"};
   const keys=Object.keys(labels).filter(k=>k==="all"||k==="regular"||k==="ai"&&data.owner||rows.some(r=>deskSource(r)===k));
   if(!keys.includes(positionCheck.scope)) positionCheck.scope="all";
@@ -156,7 +156,7 @@ function accountHoldings(data){
       ${cell("持仓张数",price(Math.abs(Number(p.pos))))}
       ${cell("均价 / 标记价",price(p.avgPx)+" / "+price(p.markPx))}
       ${cell("止损 / 下一止盈",price(ai?.stop??pod?.sl_price)+" / "+target)}
-      <span class="${r.issues.length?"warn-txt":"muted"}">${r.issues.length?"需复核":"详情"}</span></summary>
+      <span class="${r.issues.length?"warn-txt":"muted"}">${r.issues.length?escHtml(r.issues[0]):"详情"}</span></summary>
       <div class="hold-note">${[...r.issues,...detail].filter(Boolean).map(x=>escHtml(String(x))).join(" · ")}</div></details>`;
   })).join("")||`<div class="muted">${data.status==="unknown"||data.status==="unconfigured"?"暂无已核实持仓数据":"当前无持仓"}</div>`;
 }
@@ -181,7 +181,6 @@ function positionCheckText(item) {
 
 function renderPositionCheck(data) {
   const status = $("positionCheckStatus");
-  const details = $("positionCheckDetails");
   const rows = data.rows || [];
   const at = data.checked_at ? new Date(data.checked_at).toLocaleTimeString("zh-CN", { hour12: false }) : "";
   positionCheck.data=data;
@@ -196,12 +195,17 @@ function renderPositionCheck(data) {
     unknown: "未核实 · " + (data.message || "查询失败"),
   };
   const prevStatus = positionCheck.previous;
-  status.dataset.status = data.status;
-  status.textContent = (messages[data.status] || "未核实")+(data.status==="attention"&&data.message?" · "+data.message:"");
+  const issues=rows.flatMap(r=>r.issues);
+  const syncing=data.status==="attention" && issues.length>0 &&
+    issues.every(v=>/^(AI 订单或平仓待确认|AI 成交与持仓待核对|.* 止盈订单待确认)$/.test(v));
+  const label={matched:"对账一致",attention:syncing?"同步中":data.issue_count+" 项异常",
+    unknown:"未核实",unconfigured:"未配置"};
+  status.dataset.status = syncing?"sync":data.status;
+  status.textContent = label[data.status]||"未核实";
+  $("checkTime").textContent=at.slice(0,5);
+  $("checkSummary").textContent=(messages[data.status]||"未核实")+
+    (data.status==="attention"&&data.message?" · "+data.message:"");
   if (window.QLMotion && prevStatus && prevStatus !== data.status) QLMotion.pulseElement(status);
-  details.hidden = !rows.length;
-  if (data.status === "attention" && prevStatus !== "attention") details.open = true;
-  if (prevStatus==="attention" && data.status!=="attention") details.open=false;
   positionCheck.previous = data.status;
   $("positionCheckRows").innerHTML = rows.map((row) => {
     const local = row.local.map(positionCheckText).join(" / ") || "空仓";
@@ -224,7 +228,7 @@ async function refreshPositionCheck(force = false) {
   check.busy = true;
   const button = $("btnPositionCheck");
   button.disabled = true;
-  button.textContent = "核对中…";
+  button.title = "核对中…";
   try {
     const result = await apiFetch("/api/desk/positions/check", { cache: "no-store" });
     if (check === positionCheck) renderPositionCheck(result);
@@ -235,7 +239,7 @@ async function refreshPositionCheck(force = false) {
       check.next = Date.now() + 30000;
       check.busy = false;
       button.disabled = false;
-      button.textContent = "立即核对";
+      button.title = "立即核对";
       if (check.queued) {
         check.queued = false;
         refreshPositionCheck(true);
@@ -244,6 +248,11 @@ async function refreshPositionCheck(force = false) {
   }
 }
 
+$("openPositionCheck").addEventListener("click",()=> $("positionCheckDetails").showModal());
+$("closePositionCheck").addEventListener("click",()=> $("positionCheckDetails").close());
+$("positionCheckDetails").addEventListener("click",e=>{
+  if(e.target===$("positionCheckDetails")) e.target.close();
+});
 $("btnPositionCheck").addEventListener("click", () => refreshPositionCheck(true));
 
 function renderDeskScopeSelect(pods, ov) {
