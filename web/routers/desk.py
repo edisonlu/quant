@@ -1094,7 +1094,8 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
                 except ValueError:
                     tp1_px = None
             targets = []
-            if v_qty and entry_px and rule_st.get("tiers"):
+            mode = None
+            if v_qty and entry_px and rule_st:
                 rec = st.strategies_db.get_by_id(p.strategy_id)
                 if rec and rec.user_id == user.id:
                     mode = rec.definition.get("tp_mode", "rr")
@@ -1103,12 +1104,13 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
                             "price_pct": float(entry_px) / 100,
                             "roi_pct": float(entry_px) / 100 / max(1., float(p.leverage or 1))}.get(mode)
                     if unit and unit > 0:
-                        for i, tier in enumerate(rule_st["tiers"]):
+                        for i, tier in enumerate(rule_st.get("tiers") or []):
                             distance = float(tier["target"]) * unit
                             targets.append(dict(price=float(entry_px) + (distance if v_qty > 0 else -distance),
                                                 hit=i < len(flags) and bool(flags[i])))
             row_item = {
                 "targets": targets,
+                "exit_mode": mode,
                 "fees_total": fees,
                 "pod_id": p.pod_id,
                 "name": p.name,

@@ -154,6 +154,7 @@ function accountHoldings(data){
       const hint=done?"✓ 已完成":mark>0&&x>0?"距标记 "+fmtNum((x/mark-1)*100,2,true)+"%":"";
       return cell(name,x>0?price(x):"—",done?"pos":"",hint);
     };
+    const dynamic=({atr_trail:"ATR 跟踪",bb_mid:"布林中轨"})[pod?.exit_mode];
     const costs=ai?.costs;
     const detail=["持仓 "+price(Math.abs(Number(p.pos)))+" 张",p.margin?"保证金 "+price(p.margin)+" U":"",
       costs?"手续费 "+price(costs.fees)+" U · 资金费 "+price(costs.funding)+" U"+(costs.window_partial?"（近期记录）":""):"",
@@ -166,8 +167,8 @@ function accountHoldings(data){
       ${cell("浮动盈亏 U",p.upl==null||p.upl===""?"—":fmtNum(Number(p.upl),3,true),clsSigned(Number(p.upl)),move==null?"":"方向涨跌 "+fmtNum(move,2,true)+"%")}
       ${cell("开仓均价",price(p.avgPx))}
       ${cell("标记价",price(p.markPx))}
-      ${level(ai?.stage===2?"跟踪止损":"止损",ai?.stop??pod?.sl_price)}
-      ${level("止盈 T1",targets[0]?.price??pod?.tp1_price,targets[0]?.hit)}
+      ${level(ai?.stage===2||pod?.exit_mode==="atr_trail"?"跟踪止损":"止损",ai?.stop??pod?.sl_price)}
+      ${dynamic?cell("退出方式",dynamic):level("止盈 T1",targets[0]?.price??pod?.tp1_price,targets[0]?.hit)}
       ${level("止盈 T2",targets[1]?.price,targets[1]?.hit)}
       <span class="${r.issues.length?"warn-txt":"muted"}">${r.issues.length?"需复核":"详情"}</span></summary>
       <div class="hold-note">${[...r.issues,...detail].filter(Boolean).map(x=>escHtml(String(x))).join(" · ")}</div></details>`;
