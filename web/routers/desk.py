@@ -786,9 +786,19 @@ def api_check_positions(user: UserRecord = Depends(st.current_user)) -> dict[str
         if notice and "仅交易所有仓" in line["issues"]:
             line["issues"].remove("仅交易所有仓")
             line["issues"].append("来源待核实")
+    perf = None
+    try:
+        from web.desk_history import performance
+        running = st.get_proc_mgr(ws).status().get("pods") or {}
+        active = [p.pod_id for p in cfg.pods if p.enabled or (running.get(p.pod_id) or {}).get("running")]
+        path = st.ROOT_DIR/"state/ai_history.sqlite3" if totals and totals.get("points") is not None else None
+        perf = performance(ws.fills_db_path, active, path)
+    except Exception:
+        import logging
+        logging.exception("desk performance unavailable")
     count = sum(bool(row["issues"]) for row in rows)
     return {"status": "attention" if count else ("unknown" if notice else "matched"), "issue_count": count,
-            "ai_summary":totals,"message":notice,"owner":owner,
+            "performance":perf,"ai_summary":totals,"message":notice,"owner":owner,
             "checked_at": datetime.now(timezone.utc).isoformat(), "rows": rows}
 
 

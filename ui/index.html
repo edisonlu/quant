@@ -54,7 +54,7 @@
     html:not(.app-hydrated)[data-boot-view="settings"] #view-settings { display: block !important; }
   </style>
   <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=37" />
+  <link rel="stylesheet" href="/static/css/app.css?v=38" />
   <link rel="stylesheet" href="/static/css/replay.css?v=1" />
   <link rel="stylesheet" href="/static/css/d5-review.css?v=1">
   <link rel="stylesheet" href="/static/css/settings-layout.css?v=1">
@@ -211,6 +211,7 @@
                 <span class="muted tabular" id="deskLastSync">每 3 秒同步</span>
               </span>
             </div>
+            <button id="deskTools" class="btn btn-sm" aria-expanded="false">策略操作</button>
             <div class="hero-head-right">
               <div class="countdown-pill">
                 <span>下次收线</span>
@@ -242,49 +243,33 @@
           <p class="muted tabular d5-paper-bar" id="d5Paper" hidden></p>
         </div>
 
-        <!-- Band 1.5: Desktop Left Curve + Right Market Regime (Mobile: compact regime strip only) -->
-        <div class="desk-exec-band">
-          <div class="panel desk-curve-desktop-col" id="deskDesktopCurveSlot">
-            <div id="deskCurveWidget">
-              <div class="desk-curve-toolbar">
-                <div class="desk-curve-toolbar-left">
-                  <select id="deskScopeSelect" class="filter-select hero-scope-select" aria-label="切换资产曲线范围">
-                    <option value="">全部运行策略</option>
-                  </select>
-                  <span class="muted tabular desk-curve-scope-meta" id="deskCurveScopeMeta"></span>
-                </div>
-                <div class="desk-curve-toolbar-right">
-                  <select id="deskRange" class="filter-select" aria-label="曲线时间范围">
-                    <option value="0">全部时间</option><option value="1">今天</option>
-                    <option value="7">近 7 天</option><option value="30">近 30 天</option>
-                  </select>
-                  <span class="muted tabular hero-curve-peak" id="deskCurvePeak"></span>
-                  <div class="curve-mode-seg" id="deskCurveModeSeg" role="group" aria-label="曲线指标切换">
-                    <button type="button" class="curve-mode-btn active" data-curve-mode="pnl">净盈亏</button>
-                    <button type="button" class="curve-mode-btn" data-curve-mode="eq">策略权益</button>
-                  </div>
-                </div>
+        <section id="deskDesktopCurveSlot" class="panel">
+          <div id="deskCurveWidget">
+            <div class="ql-toolbar">
+              <strong>收益分析</strong>
+              <select class="filter-select" id="deskScopeSelect" aria-label="收益来源"></select>
+              <small class="muted" id="deskCurveNote">点击图表查看当日流水</small>
+              <div id="deskCurveModeSeg" class="curve-mode-seg">
+                <button class="curve-mode-btn active" data-curve-mode="daily">每日盈亏</button>
+                <button class="curve-mode-btn" data-curve-mode="pnl">累计收益</button>
+                <button class="curve-mode-btn" data-curve-mode="eq" hidden>策略权益</button>
               </div>
-              <div id="deskHeroChart" class="hero-curve-chart"></div>
-              <small class="muted" id="deskCurveNote"></small>
+              <select class="filter-select" id="deskRange" aria-label="收益区间">
+                <option value="1">今日</option><option value="7" selected>近 7 天</option>
+                <option value="30">近 30 天</option><option value="0">全部</option>
+              </select>
+            </div>
+            <div class="ql-analytics">
+              <div id="deskMetrics"></div>
+              <div id="deskHeroChart"></div>
             </div>
           </div>
-
-          <div class="panel desk-regime-col" id="deskRegimeCard">
-            <div class="panel-header desk-regime-head">
-              <span class="panel-title">当前市场环境</span>
-              <span class="muted" style="font-size:11px;">4H 已收盘判定</span>
-            </div>
-            <div class="regime-list" id="deskRegimeList">
-              <div class="muted" style="font-size:12px;">正在识别市场状态...</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Band 2: Full-Width Positions & Execution Panel -->
-        <div class="panel">
+        </section>
+        <div class="panel" id="deskRegimeList" aria-label="4H 市场概览"></div>
+        <dialog id="deskPeek"><div id="peekContent"></div></dialog>
+        <div class="panel" id="qlBook">
           <div class="panel-header holdings-head">
-            <span class="panel-title">持仓与策略执行台<span class="holdings-unit"> · USDT 永续</span></span>
+            <span class="panel-title">持仓管理</span>
             <button class="btn btn-sm warn-pill-btn" id="btnDeskWarns" type="button" style="display:none;">⚠ 0 条提示</button>
             <div class="check-actions">
               <button id="openPositionCheck" type="button" aria-haspopup="dialog" aria-controls="positionCheckDetails" title="查看持仓对账明细">
@@ -305,6 +290,10 @@
               <div id="positionCheckRows"></div>
             </div>
           </dialog>
+          <div class="ql-controls">
+            <select class="filter-select" id="holdSort" aria-label="持仓排序"><option>默认排序</option><option>浮盈优先</option><option>距止损最近</option></select>
+            <div class="curve-mode-seg" id="holdMode"><button class="curve-mode-btn" data-mode="card">▦ 卡片</button><button class="curve-mode-btn" data-mode="list">☰ 列表</button></div>
+          </div>
           <div id="accountFilters" class="account-filters" role="group" aria-label="按持仓来源筛选"></div>
           <div id="accountHoldings" aria-label="账户当前持仓">正在核对持仓…</div>
           <details id="deskFlat">
@@ -314,6 +303,7 @@
           </details>
         </div>
 
+        <details class="panel" id="mobilePerformance"><summary>收益分析 <span class="muted" id="mobilePeriod">近 7 天</span></summary><div id="deskMobileCurveSlot"></div></details>
         <!-- Band 3: Full-Width Bottom Tabs (Fills / Curve[mobile] / Flow / Events / Tickers) -->
         <div class="panel desk-tabs-panel" style="margin-top:14px;">
           <div class="tab-bar" role="tablist" aria-label="交易台辅助面板">
@@ -387,7 +377,7 @@
           </div>
 
           <div class="sub-pane" id="desk-pane-curve">
-            <div id="deskMobileCurveSlot"></div>
+
           </div>
 
           <div class="sub-pane" id="desk-pane-flow">
@@ -1776,7 +1766,7 @@
   <script src="/static/js/active-paper.js?v=23"></script>
   <script src="/static/js/settings.js?v=9"></script>
   <script src="/static/js/review-settings.js?v=5"></script>
-  <script src="/static/js/desk.js?v=35"></script>
+  <script src="/static/js/desk.js?v=36"></script>
   <script src="/static/js/d5-review.js?v=3"></script>
   <script src="/static/js/backtest.js?v=5"></script>
   <script src="/static/js/pods.js?v=22"></script>

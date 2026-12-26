@@ -95,6 +95,14 @@ let positionCheck = { busy: false, next: 0 };
 function resetPositionCheck() {
   // A late response from a previous session must never reach the next tenant.
   positionCheck = { busy: false, next: 0 };
+  $("deskPeek").close?.();
+  $("peekContent").replaceChildren();
+  $("deskMetrics").replaceChildren();
+  if(typeof state!=="undefined"&&state.charts?.deskHero){
+    const chart=state.charts.deskHero;
+    if(chart._qlClick)chart.getZr().off("click",chart._qlClick);
+    chart.clear();
+  }
   $("accountFilters").replaceChildren();
   $("accountHoldings").replaceChildren();
   $("deskPositionsBody")?.replaceChildren();
@@ -186,6 +194,11 @@ function guardStatus(ai,pod,entry,mark,sign){
   return (ai.version||"AI")+" · "+ratio+msg;
 }
 
+function deskCoin(c){
+ const [bg,shape]=({BTC:['#fa941e','<text transform="rotate(13 16 16)" x="16" y="23" font-family="Arial" font-size="21" font-weight="bold" text-anchor="middle" fill="white">₿</text>'],ETH:['#657ded','<path fill="white" d="M16 3L8 16 16 20 24 16ZM8 17.6L16 29 24 17.6 16 22Z"/><path fill="#c3d0ff" d="M16 3V20L24 16ZM16 22V29L24 17.6Z"/>'],SUI:['#4ba9f2','<path fill="none" stroke="white" stroke-width="2" d="M16 5Q2 22 15 25Q31 25 16 5ZM12 11Q11 15 17 18T20 24"/>'],SOL:['#17192c','<path fill="#54e9bb" d="M9 8H26L22 12H5ZM5 20H26L22 24H5Z"/><path fill="#aa82ff" d="M5 14H22L26 18H9Z"/>'],XAU:['#dfa42b','<path d="M6 22L10 11H21L26 22Z" fill="white"/>'],AVAX:['#e74550','<path d="M16 5L5 24H14L20 13ZM21 16L17 24H26Z" fill="white"/>'],LINK:['#315bea','<path d="M16 6L25 11V21L16 26L7 21V11Z" fill="none" stroke="white" stroke-width="3"/>']})[c]||["#637baf",'<text x="16" y="22" text-anchor="middle" fill="white">'+escHtml(c.slice(0,1))+'</text>'];
+ return '<svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="'+bg+'"/>'+shape+'</svg>'
+}
+
 function accountHoldings(data){
   const root=$("accountHoldings"), filters=$("accountFilters");
   const rows=(data.rows||[]).filter(r=>r.positions?.length).sort((a,b)=>Number(!!b.issues.length)-Number(!!a.issues.length));
@@ -204,20 +217,20 @@ function accountHoldings(data){
   if(positionCheck.pods) flatStrategies();
   const price=x=>x==null||x===""||!Number.isFinite(Number(x))?"—":Number(x).toLocaleString("zh-CN",{maximumFractionDigits:Number(x)>=100?2:8});
   const cell=(title,val,cls="",hint="")=>`<div><small>${title}</small><b class="${cls}">${escHtml(String(val))}</b><small>${escHtml(hint)}</small></div>`;
-  const expand=positionCheck.expanded||new Set();
-  root.innerHTML=select(scope).flatMap(r=>r.positions.map((p,i)=>{
+  positionCheck.cards=new Map();
+  const items=select(scope).flatMap(r=>r.positions.map((p,i)=>{
     const source=deskSource(r), ai=source==="ai"?r.ai:null, coin=r.instrument.split("-")[0];
     const pod=source==="regular"?positionCheck.pods?.find(x=>x.pod_id===r.local[0].pod_id&&x.coin===coin):null;
     const side=p.posSide==="short"||Number(p.pos)<0?"空":"多";
     const stage=ai?(ai.stage===2?"趋势跟踪":ai.stage===1?"已部分止盈":"等待第一档"):"";
-    const key=r.instrument+"-"+i;
+    const key=[r.instrument,i,side,p.avgPx,ai?.opened||pod?.pod_id||source].join("-");
     const mode=({isolated:"逐仓",cross:"全仓"})[p.mgnMode]||"未知";
     const mark=Number(p.markPx), entry=Number(p.avgPx);
     const move=entry>0&&mark>0?(mark/entry-1)*(side==="多"?100:-100):null;
     const targets=ai?[ai.t1,ai.t2].map((price,i)=>({price:ai.guard?.caps?.[i]===null?null:price,hit:ai.stage>i})):pod?.targets||[];
     const level=(name,x,done=false)=>{
-      const hint=done?"✓ 已完成":mark>0&&x>0?"距标记 "+fmtNum((x/mark-1)*100,2,true)+"%":"";
-      return cell(name,x>0?price(x):"—",done?"pos":"",hint);
+      const hint=done?"✓ 已完成":mark>0&&x>0?fmtNum((x/mark-1)*100,2,true)+"%":"";
+      return cell(name+(done?" ✓":""),x>0?price(x):"—",done?"pos":"",done?"已完成":hint);
     };
     const dynamic=({atr_trail:"ATR 跟踪",bb_mid:"布林中轨"})[pod?.exit_mode];
     const costs=ai?.costs;
@@ -238,31 +251,65 @@ function accountHoldings(data){
       ...targets.slice(2).map((t,i)=>"T"+(i+3)+" "+price(t.price)+(t.hit?" ✓":"")),
       ...(ai?[ai.version,stage,ai.status,ai.reason||"暂无开仓理由",ai.risk]:
       [pod?.name,pod?.latest_eval?.detail||pod?.latest_eval?.summary,source==="unknown"?"请检查持仓来源和对账明细":"普通策略控制见下方执行台"])];
-    return `<details data-contract="${escHtml(key)}" ${expand.has(key)?"open":""}>
-      <summary><div><b>${escHtml(coin)} <em class="${side==="多"?"pos":"neg"}">做${side}</em></b><small>${labels[source]} · ${mode} ${price(p.lever)}×</small></div>
-      ${cell("浮动盈亏 U",p.upl==null||p.upl===""?"—":fmtNum(Number(p.upl),3,true),clsSigned(Number(p.upl)),move==null?"":"方向涨跌 "+fmtNum(move,2,true)+"%")}
-      ${cell("开仓均价",price(p.avgPx))}
-      ${cell("标记价",price(p.markPx))}
-      ${level(ai?.stage===2||pod?.exit_mode==="atr_trail"?"跟踪止损":"止损",ai?.stop??pod?.sl_price)}
-      ${dynamic?cell("退出方式",dynamic):level("止盈 T1",targets[0]?.price??pod?.tp1_price,targets[0]?.hit)}
-      ${level("止盈 T2",targets[1]?.price,targets[1]?.hit)}
-      <span class="${r.issues.length?"warn-txt":"muted"}">${r.issues.length?"需复核":"详情"}</span>
-      <div class="hold-progress">${positionRail(entry,mark,ai?.stop??pod?.sl_price,targets,sign)}
-      <small>${escHtml(guardStatus(ai,pod,entry,mark,sign))}</small></div></summary>
-      <div class="hold-note">${[...r.issues,...detail].filter(Boolean).map(x=>escHtml(String(x))).join(" · ")}${controls}</div></details>`;
-  })).join("")||`<div class="muted">${data.status==="unknown"||data.status==="unconfigured"?"暂无已核实持仓数据":"当前无持仓"}</div>`;
+    const stop=ai?.stop??pod?.sl_price;
+    const dist=mark>0&&stop>0?Math.abs(stop/mark-1):Infinity;
+    const pnl=p.upl==null||p.upl===""?"—":fmtNum(Number(p.upl),3,true);
+    const info=escHtml(guardStatus(ai,pod,entry,mark,sign));
+    const badge=ai?"AI "+(ai.version||""):labels[source];
+    const alert=r.issues.length?"持仓待核实":guard?.request?"退出待确认":guard?.missing?"监控数据不全":guard?.flags?.length?info:dist<=.01?"距止损 "+fmtNum(dist*100,2)+"%":"";
+    const top=`<div class="qh-top">${deskCoin(coin)}<strong>${escHtml(coin)}</strong><em class="${side==="多"?"pos":"neg"}">做${side} ${price(p.lever)}×</em><span class="${ai?"qh-ai":""}">${escHtml(badge)}</span></div>`;
+    const value=`<div class="qh-pnl"><div><small>浮动盈亏</small><strong class="${clsSigned(Number(p.upl))}">${pnl} U</strong></div><div><small>方向涨跌</small><b class="${clsSigned(move)}">${move==null?"—":fmtNum(move,2,true)+"%"}</b></div></div>`;
+    const quotes=`<div class="qh-quotes">${cell("开仓均价",price(p.avgPx))}${cell("标记价",price(p.markPx))}</div>`;
+    const rail=positionRail(entry,mark,stop,targets,sign);
+    const levels=`<div class="qh-levels">
+      ${level(ai?.stage===2||pod?.exit_mode==="atr_trail"?"跟踪止损":"止损",stop)}
+      ${dynamic?cell("退出方式",dynamic,"","动态调整")+cell("周期",pod.timeframe):level("止盈 T1",targets[0]?.price??pod?.tp1_price,targets[0]?.hit)+level("止盈 T2",targets[1]?.price,targets[1]?.hit)}</div>`;
+    const summary=top+value+quotes+rail+levels+`<div class="qh-foot"><span>${escHtml(mode)} · ${info}</span><b>详情 ›</b></div>`+
+      (alert?`<div class="qh-alert">${escHtml(alert)}</div>`:"");
+    const more=`<div class="qh-full">${value+quotes+rail+levels}<p>${info}</p>
+      ${[...r.issues,...detail].filter(Boolean).map(v=>"<div>"+escHtml(String(v))+"</div>").join("")}${controls}</div>`;
+    positionCheck.cards.set(key,{title:coin+" · 做"+side+" · "+badge,more});
+    return {dist,pnl:Number(p.upl),html:`<article tabindex="0" role="button" class="qh-item" data-contract="${escHtml(key)}">${summary}</article>`};
+  }));
+  const sort=$("holdSort").selectedIndex;
+  if(sort===1) items.sort((a,b)=>b.pnl-a.pnl);
+  if(sort===2) items.sort((a,b)=>a.dist-b.dist);
+  root.innerHTML=items.map(v=>v.html).join("")||`<div class="muted">${data.status==="unknown"||data.status==="unconfigured"?"暂无已核实持仓数据":"当前无持仓"}</div>`;
+  const dlg=$("deskPeek");
+  if(dlg.open&&dlg.dataset.contract){
+    const fresh=positionCheck.cards.get(dlg.dataset.contract);
+    if(!fresh) dlg.close();
+    else showPeek(fresh.title,fresh.more,dlg.dataset.contract);
+  }
 }
 
 $("accountFilters").addEventListener("click",e=>{
   const b=e.target.closest("[data-source]");
   if(b && positionCheck.data){positionCheck.scope=b.dataset.source;accountHoldings(positionCheck.data);}
 });
-$("accountHoldings").addEventListener("toggle",e=>{
-  const key=e.target.dataset.contract;
-  if(!key || !e.target.isConnected) return;
-  const expanded=positionCheck.expanded??=new Set();
-  if(e.target.open) expanded.add(key);else expanded.delete(key);
-},true);
+function openHolding(e){
+  const key=e.target.closest("[data-contract]")?.dataset.contract;
+  const card=positionCheck.cards?.get(key);
+  if(card)showPeek(card.title,card.more,key);
+}
+$("accountHoldings").addEventListener("click",openHolding);
+$("accountHoldings").addEventListener("keydown",e=>{if(e.key==="Enter")openHolding(e)});
+$("holdMode").addEventListener("click",e=>{
+  const mode=e.target.closest("[data-mode]")?.dataset.mode;
+  if(!mode) return;
+  try{localStorage.setItem("deskHoldingMode",mode)}catch{}
+  holdingMode(mode);
+});
+function holdingMode(mode){
+  $("accountHoldings").dataset.mode=mode;
+  for(const b of $("holdMode").querySelectorAll("button")) b.classList.toggle("active",b.dataset.mode===mode);
+}
+if($("holdMode")?.querySelectorAll){
+  let mode;
+  try{mode=localStorage.getItem("deskHoldingMode")}catch{}
+  holdingMode(mode==="list"?"list":"card");
+}
+$("holdSort").addEventListener("change",()=>{if(positionCheck.data)accountHoldings(positionCheck.data)});
 
 function positionCheckText(item) {
   const mode = { cross: "全仓", isolated: "逐仓" }[item.mode] || "模式未知";
@@ -427,26 +474,30 @@ function renderMarketRegimes(regimes) {
     box.innerHTML = `<div class="muted" style="font-size:12px;">暂无市场环境数据</div>`;
     return;
   }
-  box.innerHTML = list.map((r) => {
+  box.innerHTML = list.map((r,i) => {
     const tone = r.tone === "up" ? "pos" : (r.tone === "down" ? "neg" : (r.tone === "warn" ? "warn-txt" : "muted"));
     const badgeCls = `regime-badge tone-${escHtml(r.tone || "neutral")}`;
     const meta = [];
     if (r.er !== null && r.er !== undefined) meta.push(`ER ${Number(r.er).toFixed(2)}`);
     if (r.atr_pct !== null && r.atr_pct !== undefined) meta.push(`ATR ${Number(r.atr_pct).toFixed(1)}%`);
     return `
-      <div class="regime-row">
+      <button class="ql-market" data-market="${i}">${deskCoin(r.coin)}
         <div class="regime-row-top">
           <span class="regime-coin">${escHtml(r.coin)}</span>
           <span class="${badgeCls}">${escHtml(r.label || "未知")}</span>
         </div>
         <div class="regime-row-meta tabular ${tone}">
           <span>${escHtml(meta.join(" · ") || "行情近似")}</span>
-          <span class="muted regime-fit">${escHtml(r.fit_hint || "")}</span>
         </div>
-      </div>
+      </button>
     `;
   }).join("");
 }
+
+$("deskRegimeList").addEventListener("click",e=>{
+  const r=state.lastOverview?.market_regimes?.[e.target.closest("[data-market]")?.dataset.market];
+  if(r)showPeek(r.coin+" · 4H 已收盘","<h3>"+escHtml(r.label||"未知")+"</h3><p>ER "+escHtml(String(r.er??"—"))+" · ATR "+escHtml(String(r.atr_pct??"—"))+"%</p><p>"+escHtml(r.fit_hint||"")+"</p>");
+});
 
 function deskTimeline(regular,ai,now,start) {
   const events=new Map();
@@ -471,40 +522,116 @@ function deskTimeline(regular,ai,now,start) {
   return rows;
 }
 
-function renderDeskCurvePane(ov) {
-  if(!ov) return;
-  const id=state.deskSelectedPodId||"";
-  const pod=ov.pods?.find(p=>p.pod_id===id);
-  const combined=positionCheck.owner&&!id, onlyAI=id==="@ai";
-  const ai=positionCheck.owner?positionCheck.data?.ai_summary:null;
-  const curve=pod?ov.pod_curves?.[id]:ov.portfolio_curve;
-  const eqAllowed=!combined&&!onlyAI;
-  $("deskCurveModeSeg").style.display=eqAllowed?"":"none";
-  const eq=eqAllowed&&state.deskCurveMode==="eq";
-  const base=eq?Number(curve?.initial_usdt||0):0;
-  const live=Number(pod?pod.equity_usdt-pod.initial_usdt:ov.summary.total_pnl_usdt);
-  const aiLive=Number(ai?.cumulative??0);
-  const net=onlyAI?aiLive:combined?live+aiLive:live;
-  const missing=(combined||onlyAI)&&!Array.isArray(ai?.points);
-  const now=Math.floor(Date.now()/1000), days=Number($("deskRange").value);
-  const start=days===1?Math.floor((now+28800)/86400)*86400-28800:days?now-days*86400:null;
-  const rows=deskTimeline(onlyAI?[]:curve?.points,combined||onlyAI?ai?.points:[],now,start);
-  rows.push([now*1000,live,aiLive]);
-  const lines=[];
-  function add(name,color,value){
-    lines.push({name,color,data:rows.map(([t,a,b])=>[t,value(a,b)])});
-  }
-  if(combined&&!missing) add("合计","#377bff",(a,b)=>a+b);
-  if(!onlyAI&&curve) add(pod?pod.coin+" 策略":"普通策略","#0ba780",a=>a+base);
-  if((combined||onlyAI)&&!missing) add("AI 交易员","#9963ee",(_,b)=>b);
-  $("deskCurveScopeMeta").innerHTML=(combined||onlyAI)&&!ai?"AI 数据待同步":
-    (eqAllowed?"权益 "+fmtNum(live+Number(pod?.initial_usdt??ov.summary.total_initial_usdt))+" U · ":"")+
-    '累计净盈亏 <b class="'+clsSigned(net)+'">'+fmtNum(net,2,true)+" U</b>";
-  $("deskCurvePeak").textContent=lines.length&&!missing?"区间峰值 "+fmtNum(Math.max(...lines[0].data.map(p=>p[1])),2,!eq)+" U":"";
-  $("deskCurveNote").textContent=(missing?"AI 历史待核对，暂不绘制 AI 和合计曲线。 ":"")+
-    (lines.length?"历史按已实现净额累计，当前点含浮盈亏。时间筛选保留期初累计值。":"暂无可用曲线。");
-  if($("deskHeroChart").clientWidth) renderDeskHeroCurve(lines,days);
+function deskDay(seconds){
+  return new Date((seconds+28800)*1000).toISOString().slice(0,10);
 }
+
+function deskStats(rows,days,now){
+  const today=Math.floor((now+28800)/86400)*86400-28800;
+  const start=days?today-(days-1)*86400:Math.floor(((rows[0]?.at??now)+28800)/86400)*86400-28800;
+  const dates=new Map();
+  for(let t=start;t<=today;t+=86400) dates.set(deskDay(t),{net:0,rows:[]});
+  let value=0,peak=0,dd=0,win=0,loss=0,w=0,l=0,n=0;
+  for(const r of rows){
+    const d=dates.get(deskDay(r.at));
+    if(!d) continue;
+    d.rows.push(r);
+    d.net+=r.delta;
+    value+=r.delta;
+    peak=Math.max(peak,value);
+    dd=Math.max(dd,peak-value);
+    if(r.closed==null) continue;
+    n++;
+    if(r.closed>0){win+=r.closed;w++;}
+    if(r.closed<0){loss-=r.closed;l++;}
+  }
+  return {dates,value,dd,n,rate:n?w/n*100:null,ratio:w&&l?(win/w)/(loss/l):null};
+}
+
+function showPeek(title,body,key=""){
+  const dlg=$("deskPeek");
+  dlg.dataset.contract=key;
+  $("peekContent").innerHTML='<header><strong>'+escHtml(title)+'</strong><button class="btn btn-sm" data-dismiss>关闭 ×</button></header>'+body;
+  if(!dlg.open) { dlg.showModal(); dlg.scrollTop=0; }
+}
+$("deskPeek").addEventListener("click",e=>{
+  if(e.target.closest("[data-dismiss],a,[data-pod-drill],.pod-ctl-btn,[data-manual]")) $("deskPeek").close();
+  if(e.target===e.currentTarget){
+    const r=e.target.getBoundingClientRect();
+    if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)e.target.close();
+  }
+});
+
+function dailyDetail(day,d){
+  const actions={OPEN_LONG:"开多",OPEN_SHORT:"开空",CLOSE_LONG:"平多",CLOSE_SHORT:"平空",MANUAL_CLOSE:"手动平仓",
+    REDUCE_LONG:"减多",REDUCE_SHORT:"减空",ADD_LONG:"加多",ADD_SHORT:"加空",ADJUSTMENT:"调整",FUNDING:"资金费"};
+  showPeek(day+" · 北京时间",'<h3 class="'+clsSigned(d.net)+'">'+fmtNum(d.net,3,true)+' U</h3><small>按入账时间 · '+d.rows.length+' 条流水，含分批成交</small>'+
+    d.rows.slice().reverse().map(r=>'<div class="ql-record"><small>'+new Date((r.at+28800)*1000).toISOString().slice(11,19)+'</small><b>'+escHtml(r.coin)+'</b><span>'+(r.pod==="@ai"?"AI":"普通")+' · '+escHtml(actions[r.action]||r.action)+'</span><b class="'+clsSigned(r.delta)+'">'+fmtNum(r.delta,5,true)+'</b></div>').join(""));
+}
+
+function renderDeskCurvePane(ov){
+  if(!ov) return;
+  const id=state.deskSelectedPodId||"", days=Number($("deskRange").value);
+  const includeAI=positionCheck.owner&&(!id||id==="@ai");
+  const snap=positionCheck.data;
+  const ready=Array.isArray(snap?.performance)&&(!includeAI||Array.isArray(snap?.ai_summary?.points));
+  const rows=(snap?.performance||[]).filter(r=>!id||(id==="@regular"?r.pod!=="@ai":r.pod===id));
+  const chartEl=$("deskHeroChart"), note=$("deskCurveNote");
+  const mode=positionCheck.plot||"daily";
+  const kind=includeAI&&mode==="eq"?"pnl":mode;
+  for(const btn of $("deskCurveModeSeg").querySelectorAll("button")){
+    btn.hidden=btn.dataset.curveMode==="eq"&&includeAI;
+    btn.classList.toggle("active",btn.dataset.curveMode===kind);
+  }
+  $("mobilePeriod").textContent=$("deskRange").selectedOptions[0].textContent+" ›";
+  if(!ready){
+    note.textContent=!snap?"正在同步账本":includeAI&&!snap.ai_summary?.points?"AI 账本待核对，可切换普通策略":"账本暂不可用";
+    $("deskMetrics").textContent=note.textContent;
+    const prev=state.charts?.deskHero;
+    if(prev?._qlClick) prev.getZr().off("click",prev._qlClick);
+    prev?.clear();
+    return;
+  }
+  const s=deskStats(rows,days,Date.now()/1000);
+  const pod=ov.pods?.find(p=>p.pod_id===id);
+  const init=Number(pod?.initial_usdt??ov.summary.total_initial_usdt??0);
+  const prior=rows.reduce((v,r)=>v+r.delta,0)-s.value;
+  const stats=[["已实现净额 U",fmtNum(s.value,2,true),clsSigned(s.value)],["胜率 · "+s.n+" 笔",s.n?fmtNum(s.rate,1)+"%":"—"],
+    ["平均盈亏比",s.ratio==null?"—":fmtNum(s.ratio,2)],["最大回撤 U",fmtNum(s.dd,2)]];
+  $("deskMetrics").innerHTML=stats.map(([label,v,cls])=>'<div><small>'+label+'</small><b class="'+(cls||"")+'">'+v+'</b></div>').join("");
+  $("deskMetrics").title="按北京时间记账，净额和回撤按已实现流水统计。胜率和平均盈亏比只含已完整平仓的交易。账户级未分配费用不计入策略。";
+  note.textContent="已实现 · 点击图表查流水";
+  if(!chartEl.clientWidth)return;
+  const chart=ensureChart("deskHero","deskHeroChart");
+  if(!chart)return;
+  const ct=getChartTheme(),daily=kind==="daily";
+  let running=kind==="eq"?init+prior:0;
+  const labels=[...s.dates.keys()],values=[...s.dates.values()].map(d=>{
+    running+=d.net;
+    return +(daily?d.net:running).toFixed(6);
+  });
+  const wide=chartEl.clientWidth/values.length>60;
+  const tone=v=>v<0?"#db5066":v>0?"#119c80":ct.axisLabel;
+  if(chart.getWidth()!==chartEl.clientWidth) chart.resize();
+  chart.setOption({animation:false,grid:{left:34,right:19,top:18,bottom:23},
+    tooltip:{trigger:"axis",confine:true,backgroundColor:ct.tooltipBg,borderColor:ct.tooltipBorder,textStyle:{color:ct.tooltipText},
+      formatter:items=>items.length?items[0].name+"<br>"+fmtNum(items[0].value,3,true)+" U":""},
+    xAxis:{type:"category",data:labels,axisTick:{show:false},axisLine:{lineStyle:{color:ct.axisLine}},axisLabel:{hideOverlap:true,color:ct.axisLabel,fontSize:11,formatter:t=>t.slice(5).replace("-","/")}},
+    yAxis:{type:"value",scale:!daily,splitNumber:3,axisLabel:{show:!wide,color:ct.axisLabel,fontSize:10,formatter:x=>Math.abs(x)>=1000?(x/1000).toFixed(1)+"k":x},splitLine:{show:!wide,lineStyle:{color:ct.splitLine,type:"dashed"}}},
+    series:[daily?{type:"bar",data:values,barMaxWidth:36,barMinHeight:0,itemStyle:{color:o=>tone(o.value),borderRadius:3},
+      label:{show:wide,position:"outside",fontSize:11,formatter:o=>fmtNum(o.value,2,true)}}:
+      {type:"line",step:"end",data:values,symbolSize:5,itemStyle:{color:"#3974ff"},areaStyle:{opacity:.09}}]},true);
+  if(chart._qlClick)chart.getZr().off("click",chart._qlClick);
+  chart._qlClick=e=>{
+    const i=chart.convertFromPixel({xAxisIndex:0},e.offsetX);
+    if(labels[i])dailyDetail(labels[i],s.dates.get(labels[i]));
+  };
+  chart.getZr().on("click",chart._qlClick);
+}
+$("mobilePerformance").addEventListener("toggle",()=>renderDeskCurvePane(state.lastOverview));
+$("deskTools").addEventListener("click",e=>{
+  e.currentTarget.setAttribute("aria-expanded",$("view-desk").classList.toggle("ql-tools-open"));
+});
 
 async function refreshDeskOverview() {
   const ov = await apiFetch("/api/desk/overview");
@@ -660,27 +787,6 @@ function _fmtHoldDuration(hours) {
   if (h < 1) return `${Math.max(1, Math.round(h * 60))}m`;
   if (h < 48) return `${h.toFixed(1)}h`;
   return `${(h / 24).toFixed(1)}d`;
-}
-
-function renderDeskHeroCurve(lines,days) {
-  const chart=ensureChart("deskHero","deskHeroChart");
-  if(!chart) return;
-  const ct=getChartTheme();
-  const selected=lines.length>1?chart.getOption()?.legend?.[0]?.selected||{}:{};
-  const stamp=t=>new Date(t+28800000).toISOString().slice(0,19).replace("T"," ");
-  chart.setOption({
-    animation:false,
-    legend:{show:lines.length>1,selected,top:0,textStyle:{color:ct.axisLabel}},
-    grid:{top:lines.length>1?40:15,left:10,right:18,bottom:8,containLabel:true},
-    tooltip:{trigger:"axis",confine:true,backgroundColor:ct.tooltipBg,borderColor:ct.tooltipBorder,
-      textStyle:{color:ct.tooltipText},formatter:items=>items.length?stamp(items[0].value[0])+" 北京时间"+
-        items.map(i=>"<br>"+i.marker+escHtml(i.seriesName)+"  "+fmtNum(i.value[1],2)+" U").join(""):""},
-    xAxis:{type:"time",min:"dataMin",max:"dataMax",splitNumber:$("deskHeroChart").clientWidth<550?3:7,
-      axisLabel:{color:ct.axisLabel,hideOverlap:true,formatter:t=>days===1?stamp(t).slice(11,16):stamp(t).slice(5,16)}},
-    yAxis:{type:"value",scale:true,splitNumber:3,axisLabel:{color:ct.axisLabel},splitLine:{lineStyle:{color:ct.splitLine,type:"dashed"}}},
-    series:lines.map(l=>({name:l.name,type:"line",step:"end",showSymbol:false,data:l.data,
-      itemStyle:{color:l.color},lineStyle:{width:l.name==="合计"?2.5:1.7}}))
-  },true);
 }
 
 function _isNonTradeAction(action) {
@@ -1653,7 +1759,7 @@ if ($("deskScopeSelect")) {
     }
   });
 }
-$("accountHoldings").addEventListener("click", _onDeskPodCtlClick);
+$("deskPeek").addEventListener("click", _onDeskPodCtlClick);
 $("deskPositionsBody").addEventListener("click", _onDeskPodCtlClick);
 if ($("deskFillsBody")) {
   $("deskFillsBody").addEventListener("click", (ev) => {
@@ -1732,10 +1838,7 @@ if ($("deskCurveModeSeg")) {
   $("deskCurveModeSeg").addEventListener("click", (ev) => {
     const btn = ev.target.closest("[data-curve-mode]");
     if (!btn) return;
-    state.deskCurveMode = btn.dataset.curveMode === "eq" ? "eq" : "pnl";
-    document.querySelectorAll("#deskCurveModeSeg .curve-mode-btn").forEach((b) => {
-      b.classList.toggle("active", b === btn);
-    });
+    positionCheck.plot=btn.dataset.curveMode;
     if (state.lastOverview) {
       renderDeskCurvePane(state.lastOverview);
     }
