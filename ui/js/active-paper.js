@@ -175,7 +175,52 @@
     const f=data.funds||{};
     $("riskLive").textContent=f.at?"USDT 权益 "+money0(f.equity)+" · AI 预算 "+money0(f.budget)+" U · 已预留风险 "+money0(f.used)+" / "+money0(f.limit)+" U · "+clock(f.at)+" 更新":"等待模拟账户同步";
   }
+  function exitComparison(data) {
+    const root=$("exitCompare");
+    if(!root) return;
+    root.replaceChildren();
+    if(!data){add(root,"p","退出对照正在同步，原成交不受影响。");return;}
+    add(root,"h3","A 实际成交 · B 机械保本 · C 动态保护");
+    const stale=Date.now()/1000-data.asof>360;
+    add(root,"small",(stale?"更新延迟 · ":"")+"更新 "+date(data.asof)+" · 只做影子计算，不发送订单",stale?"warn-txt":"muted");
+    const names={A:"A 实际",B:"B 保本",C:"C 动态"};
+    for(const [key,title] of [["forward","上线后新信号"],["history","历史回放（不计入新样本）"]]){
+      const group=data.groups[key];
+      add(root,"h4",title+" · 已配对 "+group.n+" 笔");
+      if(!group.n){add(root,"p","等待 "+date(data.since)+" 后新信号完成平仓。","muted");continue;}
+      const grid=add(root,"div","","diag-grid");
+      for(const h of ["退出方案","净收益","平仓最大回撤"]) add(grid,"strong",h);
+      for(const k of ["A","B","C"]){
+        const v=group.stats[k];
+        add(grid,"span",names[k]);
+        add(grid,"b",money(v.net),tone(v.net));
+        add(grid,"span",money0(v.dd)+" U");
+      }
+      const info=add(root,"details");
+      add(info,"summary","平均盈亏与提前退出影响");
+      for(const k of ["A","B","C"]){
+        const v=group.stats[k];
+        add(info,"p",names[k]+" · 平均盈利 "+money(v.win)+" / 平均亏损 "+money(v.loss)+
+          (k==="A"?"":" · 比 A "+money(v.net-group.stats.A.net)+" · 避免 1R 转亏 "+v.saved+" 笔 · 少赚 "+v.missed+" 笔"));
+      }
+    }
+    if(data.pending) add(root,"p",data.pending+" 笔路径或账单待补，不参与统计。","warn-txt");
+    const list=add(root,"details");
+    add(list,"summary","逐笔触发记录 · 最近 "+data.rows.length+" 笔");
+    for(const r of data.rows){
+      add(list,"h4",r.coin+" · "+date(r.signal)+(r.signal<data.since?" · 历史":" · 新样本"));
+      if(r.error){add(list,"p","等待数据补齐");continue;}
+      add(list,"p","最高 "+r.peak+"R · "+(r.closed?"A "+money(r.A)+" / B "+money(r.B)+" / C "+money(r.C):"持仓中，等待 A 平仓"));
+      for(const k of ["B","C"]) for(const [at,part,px,why] of r.actions[k])
+        add(list,"div",k+" · "+date(at)+" · "+why+" · "+(part===1?"退出剩余":"减半")+" @ "+fmt(px));
+      if(r.gaps) add(list,"small",r.checks+" 次检查中 "+r.gaps+" 次数据不全，缺失条件未投票。","muted");
+    }
+    add(root,"p","以成交均价到初始止损的距离为 1R。达到 1R 后 B 从下一分钟保护成本。C 每 5 分钟检查资金、结构和大盘，两项触发减半并保护成本，三项退出。","muted");
+    add(root,"p","B/C 按模拟盘完整分钟线估算，跳过入场和最终平仓所在分钟。提前退出计手续费及 0.03% 滑点，剩余部分按比例沿用实际成交和资金费。","muted");
+  }
+
   function diagnostics(data){
+    exitComparison(data.exit_compare);
     const c=data.compare||{}, root=$("riskCompare"), quality=$("aiDecisionQuality");
     root.replaceChildren();
     add(root,"div","已配对 "+(c.n||0)+" 笔 · 等待结算 "+(c.pending||0)+" · 路径不明排除 "+(c.invalid||0),"muted");

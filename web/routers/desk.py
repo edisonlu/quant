@@ -887,6 +887,13 @@ def active_snapshot(_admin: UserRecord = Depends(st.require_admin)):
         active_overview.enrich_book(book)
         from scripts import demo_v3
         book["compare"]=demo_v3.summary(book.pop("shadow",[]))
+        try:
+            comparison = json.loads((st.ROOT_DIR/"state/exit_compare.json").read_text(encoding="utf8"))
+            comparison["pending"] = sum(bool(r.get("error")) for r in comparison["rows"])
+            comparison["rows"] = comparison["rows"][-30:][::-1]
+            book["exit_compare"] = comparison
+        except (OSError, ValueError, KeyError, TypeError):
+            book["exit_compare"] = None
         book["risk_config"]=demo_v3.config()
         book["universe"] = coin_pool.universe()
         book["selected"] = coin_pool.enabled()
