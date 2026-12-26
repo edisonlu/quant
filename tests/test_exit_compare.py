@@ -19,6 +19,15 @@ class ExitTest(unittest.TestCase):
         self.assertLess(r["B"],-.5)
         self.assertEqual(r["A"],r["C"])
 
+    def test_v3_reference(self):
+        from web.exit_compare import baseline,pair
+        x=dict(self.x,opened=0,t1=101,target=103,portion=.3,actual_ex=-1)
+        self.assertEqual(pair(None,x,0)["sim"],-1)
+        self.assertIn("excluded",baseline(x,{60:[100,102,98,100]}))
+        sim=baseline(x,{60:[100,102,100,101],120:[101,101,99,100]})
+        self.assertEqual(sim["exit"],120)
+        self.assertGreater(sim["sim"],0)
+
     def test_short_and_costs(self):
         self.x.update(side=-1,stop=101)
         self.bars[60] = [100,100,98,99]

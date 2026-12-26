@@ -770,6 +770,8 @@ def try_entry(book,coin,api,plan,*,immediate):
         if not pool.ready(quote) or not view["in_range"]:
             raise Blocked("报价或流动性变化")
         tx = v3.build(ins,plan,row["snapshot"],quote,params)
+        if tx:
+            tx["guard"]=dict(lot=str(ins["lotSz"]),minimum=str(ins["minSz"]))
     else:
         tx = build(ins,plan,budget,quote)
     if tx:
@@ -818,7 +820,7 @@ def run():
                 ai.write(DEMO,book)
             end = (int(time.time())-10)//ai.STEP*ai.STEP
             config,switch = review_store.runtime(),ai.control()
-            book.update(mode=config[1],provider=config[0],policy="V3",daily_limit=12)
+            book.update(mode=config[1],provider=config[0],policy="V3",exit_policy="V4",daily_limit=12)
             try:
                 expand(book)
                 selected=pool.enabled()

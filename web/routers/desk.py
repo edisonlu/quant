@@ -874,6 +874,32 @@ class AnalysisRequest(BaseModel):
     coin: Literal["BTC","ETH","SOL"]
 
 
+class ManualExit(BaseModel):
+    coin: str = Field(pattern="^[A-Z0-9]{1,20}$")
+    signal: int
+    opened: int
+
+
+@router.post("/api/admin/active-paper/exit")
+def manual_exit(req: ManualExit, user: UserRecord = Depends(st.require_admin)):
+    if not user.is_legacy_owner:
+        raise HTTPException(403,"仅初始管理员可操作")
+    result=api_check_positions(user)
+    for row in result["rows"]:
+        if row["instrument"]!=req.coin+"-USDT-SWAP" or row["issues"] or not row.get("positions"):
+            continue
+        ai=row.get("ai") or {}
+        if ai.get("version")=="V4" and ai.get("signal")==req.signal and ai.get("opened")==req.opened:
+            path=DEMO.parent/f"manual-{req.coin}-{req.opened}.json"
+            try:
+                with path.open("x") as f:
+                    json.dump(dict(signal=req.signal,expires=int(time.time())+120),f)
+            except FileExistsError:
+                raise HTTPException(409,"该仓位已有请求，请刷新核对")
+            return {"queued":True}
+    raise HTTPException(409,"持仓已变化或对账未通过，请刷新")
+
+
 class ActiveSwitch(BaseModel):
     paused: bool
 
@@ -1118,6 +1144,7 @@ async def api_desk_overview(user: UserRecord = Depends(st.current_user)) -> dict
             row_item = {
                 "targets": targets,
                 "exit_mode": mode,
+                "initial_distance": rule_st.get("_init_risk_dist"),
                 "fees_total": fees,
                 "pod_id": p.pod_id,
                 "name": p.name,

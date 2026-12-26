@@ -180,14 +180,27 @@
     if(!root) return;
     root.replaceChildren();
     if(!data){add(root,"p","退出对照正在同步，原成交不受影响。");return;}
-    add(root,"h3","A 实际成交 · B 机械保本 · C 动态保护");
+    const pairs=data.pairs||[], closed=pairs.filter(p=>p.sim!=null);
+    add(root,"h3","V4 模拟成交 / V3 影子对照");
+    add(root,"p","已配对 "+closed.length+" 笔 · 等待 "+pairs.filter(p=>!p.excluded&&p.sim==null).length+" 笔 · 排除 "+pairs.filter(p=>p.excluded).length+" 笔");
+    if(closed.length){
+      const totals=k=>closed.reduce((a,p)=>a+p[k],0);
+      add(root,"b","V4 "+money(totals("actual_ex"))+" · V3 "+money(totals("sim"))+" · 差额 "+money(totals("actual_ex")-totals("sim")));
+      add(root,"p","V4 含资金费实收 "+money(totals("actual")));
+    }
+    add(root,"small","只比较新 V4 仓。无干预沿用实际成交，有干预按分钟线估算 V3。两组比较均扣手续费、不计资金费。","muted");
+    const records=add(root,"details");
+    add(records,"summary","V4 配对明细");
+    for(const r of pairs.slice(-30).reverse()) add(records,"p",r.coin+" · "+date(r.signal)+" · "+(r.excluded||
+      (r.sim!=null?"V4 "+money(r.actual_ex)+" / V3 "+money(r.sim):r.error?"行情待补":r.closed?"V3 跟踪中":"持仓中")));
+    add(root,"h4","旧仓对照 · A 实际 / B 保本 / C 动态");
     const stale=Date.now()/1000-data.asof>360;
-    add(root,"small",(stale?"更新延迟 · ":"")+"更新 "+date(data.asof)+" · 只做影子计算，不发送订单",stale?"warn-txt":"muted");
+    add(root,"small",(stale?"更新延迟 · ":"")+"更新 "+date(data.asof)+" · 旧仓对照仅做模拟",stale?"warn-txt":"muted");
     const names={A:"A 实际",B:"B 保本",C:"C 动态"};
-    for(const [key,title] of [["forward","上线后新信号"],["history","历史回放（不计入新样本）"]]){
+    for(const [key,title] of [["forward","旧版验证"],["history","历史回放（不计入新样本）"]]){
       const group=data.groups[key];
       add(root,"h4",title+" · 已配对 "+group.n+" 笔");
-      if(!group.n){add(root,"p","等待 "+date(data.since)+" 后新信号完成平仓。","muted");continue;}
+      if(!group.n) continue;
       const grid=add(root,"div","","diag-grid");
       for(const h of ["退出方案","净收益","平仓最大回撤"]) add(grid,"strong",h);
       for(const k of ["A","B","C"]){
@@ -769,7 +782,7 @@
       add(line,"b",fmt(px.px));
       add(line,"span",priceMeta(r),"muted");
     }
-    if(r.trade?.leverage) add(body,"p","V3 · 逐仓 "+r.trade.leverage+"× · 初始计划风险 "+money0(r.trade.risk)+" U · "+["等待第一档","已减第一档","趋势跟踪"][r.trade.stage]);
+    if(r.trade?.leverage) add(body,"p",(r.trade.version||"V3")+" · 逐仓 "+r.trade.leverage+"× · 初始计划风险 "+money0(r.trade.risk)+" U · "+["等待第一档","已减第一档","趋势跟踪"][r.trade.stage]);
     if(r.alert) add(body,"div",r.alert.label+" · "+r.alert.detail,"ai-alert-note");
     if(r.setup) add(body,"div",describe(r.setup));
     if(r.snapshot) context(body,r.snapshot);

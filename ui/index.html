@@ -54,7 +54,7 @@
     html:not(.app-hydrated)[data-boot-view="settings"] #view-settings { display: block !important; }
   </style>
   <script defer src="/static/vendor/echarts.min.js?v=5.5.1"></script>
-  <link rel="stylesheet" href="/static/css/app.css?v=36" />
+  <link rel="stylesheet" href="/static/css/app.css?v=37" />
   <link rel="stylesheet" href="/static/css/replay.css?v=1" />
   <link rel="stylesheet" href="/static/css/d5-review.css?v=1">
   <link rel="stylesheet" href="/static/css/settings-layout.css?v=1">
@@ -284,7 +284,7 @@
         <!-- Band 2: Full-Width Positions & Execution Panel -->
         <div class="panel">
           <div class="panel-header holdings-head">
-            <span class="panel-title">账户持仓<span class="holdings-unit"> · USDT 永续</span></span>
+            <span class="panel-title">持仓与策略执行台<span class="holdings-unit"> · USDT 永续</span></span>
             <button class="btn btn-sm warn-pill-btn" id="btnDeskWarns" type="button" style="display:none;">⚠ 0 条提示</button>
             <div class="check-actions">
               <button id="openPositionCheck" type="button" aria-haspopup="dialog" aria-controls="positionCheckDetails" title="查看持仓对账明细">
@@ -307,35 +307,11 @@
           </dialog>
           <div id="accountFilters" class="account-filters" role="group" aria-label="按持仓来源筛选"></div>
           <div id="accountHoldings" aria-label="账户当前持仓">正在核对持仓…</div>
-        </div>
-        <div class="panel">
-          <div class="panel-header"><span class="panel-title">普通策略执行台</span><span class="muted" id="deskKpiPos"></span></div>
-          <div id="deskRegularSummary" class="muted tabular"></div>
-          <div class="table-wrap" id="deskPositionsTableWrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>币种 / 策略</th>
-                  <th>标的 / 周期</th>
-                  <th>方向 / 持仓</th>
-                  <th>最新价 (24H)</th>
-                  <th>开仓均价</th>
-                  <th>未实现盈亏</th>
-                  <th class="sltp-col">止损 → 止盈</th>
-                  <th>当前权益 (收益率)</th>
-                  <th>最近收线判定</th>
-                  <th>成交 / 胜率</th>
-                  <th>状态 / 控制</th>
-                </tr>
-              </thead>
-              <tbody id="deskPositionsBody">
-                <tr><td colspan="11" class="muted" style="text-align:center; padding:18px;">正在加载持仓与实时行情...</td></tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="desk-pod-cards" id="deskPositionsMobile">
-            <div class="muted" style="text-align:center; padding:16px;">正在加载持仓与实时行情...</div>
-          </div>
+          <details id="deskFlat">
+            <summary>空仓与待核实策略 <span class="muted" id="deskKpiPos"></span></summary>
+            <div id="deskRegularSummary" class="muted tabular"></div>
+            <div id="deskPositionsBody"></div>
+          </details>
         </div>
 
         <!-- Band 3: Full-Width Bottom Tabs (Fills / Curve[mobile] / Flow / Events / Tickers) -->
@@ -473,7 +449,7 @@
           <div class="panel" id="activePaper" hidden>
             <div class="ai-head">
               <div class="ai-head-main">
-                <span class="panel-title">AI 独立交易员 V3 · OKX 模拟盘</span>
+                <span class="panel-title">AI 独立交易员 V4 · OKX 模拟盘</span>
                 <div id="activeStatus" role="status"></div>
               </div>
               <div class="ai-head-actions">
@@ -1767,7 +1743,7 @@
     </div>
     <div class="drawer-body">
       <section style="margin-bottom:20px">
-        <strong>V3 · 模拟盘资金管理</strong>
+        <strong>V4 · 模拟盘资金管理</strong>
         <p id="riskLive" class="muted" aria-live="polite"></p>
         <form id="riskForm">
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:12px;margin:12px 0">
@@ -1797,10 +1773,10 @@
       </details>
     </div>
   </aside>
-  <script src="/static/js/active-paper.js?v=22"></script>
+  <script src="/static/js/active-paper.js?v=23"></script>
   <script src="/static/js/settings.js?v=9"></script>
   <script src="/static/js/review-settings.js?v=5"></script>
-  <script src="/static/js/desk.js?v=34"></script>
+  <script src="/static/js/desk.js?v=35"></script>
   <script src="/static/js/d5-review.js?v=3"></script>
   <script src="/static/js/backtest.js?v=5"></script>
   <script src="/static/js/pods.js?v=22"></script>

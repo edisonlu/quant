@@ -25,6 +25,7 @@ def ai_snapshot(book, fingerprint, now):
     """Only bind confirmed demo contracts to the current owner's exchange key."""
     if not fingerprint or not book["coins"] or not -30 <= now-int(book["heartbeat"]) <= 180:
         raise ValueError("AI 账本未同步")
+    from scripts.demo_v4 import view
     positions = {}
     for coin, row in book["coins"].items():
         t, pos = row.get("tx"), row.get("pos")
@@ -57,7 +58,9 @@ def ai_snapshot(book, fingerprint, now):
             costs=active_overview.trade_costs(book.get("events", []), coin, t.get("signal_ts"), len(book.get("events", [])) >= 500),
             stop=(pos or {}).get("stop"), t1=(pos or {}).get("t1"), t2=(pos or {}).get("t2"),
             stage=t.get("stage",int(bool((pos or {}).get("partial")))),
-            version="V3" if t.get("v3") else "V2", reason=note.get("reason"),risk=note.get("risk"))
+            guard=view(t), signal=t.get("signal_ts"), initial_stop=t.get("original_stop"),
+            opened=t.get("open_fill_ms"),high=t.get("mark_high"),low=t.get("mark_low"),budget=t.get("risk"),
+            version="V4" if t.get("guard") else "V3" if t.get("v3") else "V2", reason=note.get("reason"),risk=note.get("risk"))
     stats=active_overview.overview(book,now)
     incomplete=stats["history_partial"] and (stats["history_from"] or now)>=stats["day_start"]
     return positions,dict(cumulative=stats["cumulative"],today=None if incomplete else stats["realized_today"])

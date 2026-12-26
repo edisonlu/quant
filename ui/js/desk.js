@@ -97,6 +97,8 @@ function resetPositionCheck() {
   positionCheck = { busy: false, next: 0 };
   $("accountFilters").replaceChildren();
   $("accountHoldings").replaceChildren();
+  $("deskPositionsBody")?.replaceChildren();
+  if($("deskFlat")) $("deskFlat").open=false;
   $("deskAiNet").textContent=$("deskKpiTodayPnl").textContent="—";
   $("positionCheckRows").replaceChildren();
   $("positionCheckDetails").close?.();
@@ -128,6 +130,62 @@ function deskTotals(){
     ?null:ov.regular_today+(owner?ai.today:0));
 }
 
+function podControls(p,allowClose=true){
+  const id=escHtml(p.pod_id), count=p.fill_count??p.trades??0;
+  return `<div class="hold-actions">
+    <span class="${p.running?"pos":"muted"}">${p.running?"运行中":"已停止"} · 权益 ${fmtNum(p.equity_usdt)} U · ${fmtNum(p.return_pct,2,true)}%</span>
+    <button class="btn btn-sm" data-pod-drill="${id}">${count} 笔 · 胜率 ${p.win_rate_pct==null?"—":fmtNum(p.win_rate_pct,0)+"%"} ›</button>
+    <button class="btn btn-sm pod-ctl-btn" data-pod-id="${id}" data-pod-action="${p.running?"stop":"start"}" ${!p.enabled&&!p.running?"disabled":""}>${p.running?"停止":"启动"}</button>
+    ${allowClose&&p.side!=="FLAT"?`<button class="btn btn-sm btn-danger pod-ctl-btn" data-pod-action="close" data-pod-id="${id}" data-pod-name="${escHtml(p.name)}" data-pod-side="${p.side==="LONG"?"多":"空"}" data-pod-qty="${Number(p.virtual_qty)}">平仓</button>`:""}
+  </div>`;
+}
+
+function flatStrategies(){
+  const rows=positionCheck.data?.rows||[];
+  const list=(positionCheck.pods||[]).filter(p=>(p.enabled||p.running||Number(p.virtual_qty))&&
+    !rows.some(r=>r.positions?.length&&deskSource(r)==="regular"&&r.local[0].pod_id===p.pod_id&&r.instrument===p.coin+"-USDT-SWAP"));
+  $("deskKpiPos").textContent=" · "+list.length+" 项";
+  $("deskPositionsBody").innerHTML=list.map(p=>{
+    const ai=rows.some(r=>r.instrument===p.coin+"-USDT-SWAP"&&r.positions?.length&&deskSource(r)==="ai");
+    const note=p.latest_eval?.detail||p.latest_eval?.summary||p.trigger_plan?.nearest_label||"等待收线";
+    return `<div class="flat-strategy"><div><b>${escHtml(formatCoinProfileTitle(p))}</b> · ${p.side!=="FLAT"?"持仓待核实":ai?"AI 已持仓 · 暂不入场":"空仓"}
+      ${typeof stratHelpBtnHtml==="function"?stratHelpBtnHtml(p.strategy_id,p.pod_id):""}
+      <small>${escHtml(note)} · 最新价 ${fmtNum(p.mark_price,_fillPriceDigits(p.coin))} · 24h ${fmtNum(p.change_24h_pct,2,true)}%</small></div>
+      ${podControls(p,false)}</div>`;
+  }).join("")||"暂无空仓策略";
+}
+
+function positionRail(entry,mark,stop,targets,sign){
+  if(!(entry>0&&mark>0&&stop>0)) return "";
+  const values=[stop,entry,mark,...targets.filter(t=>!t.hit&&t.price>0).map(t=>t.price)].map(x=>sign*x);
+  const lo=Math.min(...values), span=Math.max(...values)-lo;
+  if(!span) return "";
+  const at=i=>2+96*(values[i]-lo)/span;
+  const dot=(i,title,color)=>`<i title="${title} ${Math.abs(values[i])}" style="left:${at(i)}%;background:${color}"></i>`;
+  return `<div class="hold-track" aria-label="沿盈利方向排列止损、均价、标记和未完成目标">
+    <b style="left:${Math.min(at(0),at(1))}%;width:${Math.abs(at(0)-at(1))}%;background:${values[0]<values[1]?"var(--loss)":"var(--profit)"}"></b>
+    <b style="left:${Math.min(at(1),at(2))}%;width:${Math.abs(at(2)-at(1))}%;background:${values[2]>=values[1]?"var(--profit)":"var(--loss)"}"></b>
+    ${dot(0,"止损","var(--loss)")}${dot(1,"均价","var(--ink-muted)")}
+    ${values.slice(3).map((_,i)=>dot(i+3,"止盈","var(--profit)")).join("")}
+    ${dot(2,"标记","var(--accent)")}</div>`;
+}
+
+function guardStatus(ai,pod,entry,mark,sign){
+  const g=ai?.guard;
+  const risk=ai?Math.abs(entry-ai.initial_stop):Number(pod?.initial_distance);
+  const ratio=risk>0&&mark>0?fmtNum(sign*(mark-entry)/risk,2,true)+"R · ":"";
+  if(!ai) return pod?ratio+(pod.running?"运行中 · ":"已停止 · ")+formatCoinProfileTitle(pod):"来源待核对";
+  let msg=ai.stage===2?"趋势跟踪":ai.stage===1?"已部分止盈":"等待第一档";
+  if(g){
+    const flags=g.flags||[];
+    msg=g.request?"等待退出确认":g.protected?(Number(g.reduced)?"已减仓 · ":"")+"成本保护":
+      !g.armed?"等待 1R 激活":flags.length?"预警 "+flags.length+"/3 · "+flags.join("、"):"盈利保护观察中";
+    if(g.missing) msg+=" · 数据不全";
+    if(g.armed&&(!g.cut||Date.now()/1000-g.cut>650)) msg+=" · 等待新数据";
+  }
+  return (ai.version||"AI")+" · "+ratio+msg;
+}
+
 function accountHoldings(data){
   const root=$("accountHoldings"), filters=$("accountFilters");
   const rows=(data.rows||[]).filter(r=>r.positions?.length).sort((a,b)=>Number(!!b.issues.length)-Number(!!a.issues.length));
@@ -137,7 +195,14 @@ function accountHoldings(data){
   const scope=positionCheck.scope;
   const select=k=>rows.filter(r=>k==="all"||deskSource(r)===k);
   filters.innerHTML=rows.length?keys.map(k=>`<button type="button" class="btn btn-sm" aria-pressed="${k===scope}" data-source="${k}">${labels[k]} · ${select(k).reduce((n,r)=>n+r.positions.length,0)}</button>`).join(""):"";
-  const price=x=>x==null||x===""||!Number.isFinite(Number(x))?"—":Number(x).toLocaleString("zh-CN",{maximumFractionDigits:10});
+  const positions=select(scope).flatMap(r=>r.positions);
+  const longs=positions.filter(p=>p.posSide!=="short"&&Number(p.pos)>0).length;
+  if(positions.length){
+    const net=positions.every(p=>p.upl!=null&&p.upl!=="")?fmtNum(positions.reduce((a,p)=>a+Number(p.upl),0),2,true)+" U":"—";
+    filters.innerHTML+=`<span class="muted">浮盈亏 ${net} · 多 ${longs} / 空 ${positions.length-longs}</span>`;
+  }
+  if(positionCheck.pods) flatStrategies();
+  const price=x=>x==null||x===""||!Number.isFinite(Number(x))?"—":Number(x).toLocaleString("zh-CN",{maximumFractionDigits:Number(x)>=100?2:8});
   const cell=(title,val,cls="",hint="")=>`<div><small>${title}</small><b class="${cls}">${escHtml(String(val))}</b><small>${escHtml(hint)}</small></div>`;
   const expand=positionCheck.expanded||new Set();
   root.innerHTML=select(scope).flatMap(r=>r.positions.map((p,i)=>{
@@ -149,14 +214,25 @@ function accountHoldings(data){
     const mode=({isolated:"逐仓",cross:"全仓"})[p.mgnMode]||"未知";
     const mark=Number(p.markPx), entry=Number(p.avgPx);
     const move=entry>0&&mark>0?(mark/entry-1)*(side==="多"?100:-100):null;
-    const targets=ai?[ai.t1,ai.t2].map((price,i)=>({price,hit:ai.stage>i})):pod?.targets||[];
+    const targets=ai?[ai.t1,ai.t2].map((price,i)=>({price:ai.guard?.caps?.[i]===null?null:price,hit:ai.stage>i})):pod?.targets||[];
     const level=(name,x,done=false)=>{
       const hint=done?"✓ 已完成":mark>0&&x>0?"距标记 "+fmtNum((x/mark-1)*100,2,true)+"%":"";
       return cell(name,x>0?price(x):"—",done?"pos":"",hint);
     };
     const dynamic=({atr_trail:"ATR 跟踪",bb_mid:"布林中轨"})[pod?.exit_mode];
     const costs=ai?.costs;
-    const detail=["持仓 "+price(Math.abs(Number(p.pos)))+" 张",p.margin?"保证金 "+price(p.margin)+" U":"",
+    const sign=side==="多"?1:-1;
+    const guard=ai?.guard;
+    const controls=pod?podControls(pod,!r.issues.length):ai?`<div class="hold-actions">
+      <a href="#/ai/trader">查看 AI 决策与成交 ›</a>
+      ${guard&&!r.issues.length?`<button class="btn btn-sm btn-danger" data-manual="${escHtml(coin)}" data-opened="${Number(ai.opened)}" data-signal="${Number(ai.signal)}">平仓</button>`:""}</div>`:"";
+    const detail=[ai?.opened?"持仓 "+Math.max(0,(Date.now()-ai.opened)/3600000).toFixed(1)+" 小时":"",
+      ai?.budget?"初始风险 "+price(ai.budget)+" U":"",
+      ai?.high&&ai?.low&&entry>0?"标记价最大浮盈 / 浮亏 "+fmtNum(sign*((sign===1?ai.high:ai.low)/entry-1)*100,2,true)+"% / "+fmtNum(sign*((sign===1?ai.low:ai.high)/entry-1)*100,2,true)+"%":"",
+      pod?"本金 "+price(pod.initial_usdt)+" U · 24h "+fmtNum(pod.change_24h_pct,2,true)+"%":"",
+      guard?.events?.length?"退出信号 "+guard.events.map(e=>new Date(e.at*1000).toLocaleTimeString()+" "+(e.flags?.join("、")||"手动")).join(" / "):"",
+      guard?.armed?["资金","结构","大盘"].map(k=>k+(guard.flags?.includes(k)?"反向":guard.missing||!guard.cut?"待核实":"未触发")).join(" · "):"",
+      "持仓 "+price(Math.abs(Number(p.pos)))+" 张",p.margin?"保证金 "+price(p.margin)+" U":"",
       costs?"手续费 "+price(costs.fees)+" U · 资金费 "+price(costs.funding)+" U"+(costs.window_partial?"（近期记录）":""):"",
       pod?.fees_total!=null?"策略累计手续费 "+price(pod.fees_total)+" U":"",
       ...targets.slice(2).map((t,i)=>"T"+(i+3)+" "+price(t.price)+(t.hit?" ✓":"")),
@@ -170,8 +246,10 @@ function accountHoldings(data){
       ${level(ai?.stage===2||pod?.exit_mode==="atr_trail"?"跟踪止损":"止损",ai?.stop??pod?.sl_price)}
       ${dynamic?cell("退出方式",dynamic):level("止盈 T1",targets[0]?.price??pod?.tp1_price,targets[0]?.hit)}
       ${level("止盈 T2",targets[1]?.price,targets[1]?.hit)}
-      <span class="${r.issues.length?"warn-txt":"muted"}">${r.issues.length?"需复核":"详情"}</span></summary>
-      <div class="hold-note">${[...r.issues,...detail].filter(Boolean).map(x=>escHtml(String(x))).join(" · ")}</div></details>`;
+      <span class="${r.issues.length?"warn-txt":"muted"}">${r.issues.length?"需复核":"详情"}</span>
+      <div class="hold-progress">${positionRail(entry,mark,ai?.stop??pod?.sl_price,targets,sign)}
+      <small>${escHtml(guardStatus(ai,pod,entry,mark,sign))}</small></div></summary>
+      <div class="hold-note">${[...r.issues,...detail].filter(Boolean).map(x=>escHtml(String(x))).join(" · ")}${controls}</div></details>`;
   })).join("")||`<div class="muted">${data.status==="unknown"||data.status==="unconfigured"?"暂无已核实持仓数据":"当前无持仓"}</div>`;
 }
 
@@ -495,159 +573,7 @@ async function refreshDeskOverview() {
     }
   }
 
-  const nextPrices = {};
-  const tickMap = {};
-  pods.forEach((p) => {
-    if (p.mark_price !== null && p.mark_price !== undefined) {
-      const prev = state.prevPrices[p.coin];
-      if (prev !== undefined && prev !== p.mark_price) {
-        tickMap[p.coin] = p.mark_price > prev ? "up" : "down";
-      }
-      nextPrices[p.coin] = p.mark_price;
-    }
-  });
-
-  const tbody = $("deskPositionsBody");
-  const mobileBox = $("deskPositionsMobile");
-  if (!pods.length) {
-    tbody.innerHTML = `<tr><td colspan="11" class="muted" style="text-align:center; padding:18px;">暂无独立仓配置，请点击「编辑 / 增删独立仓」新增。</td></tr>`;
-    if (mobileBox) {
-      mobileBox.innerHTML = `<div class="muted" style="text-align:center; padding:16px;">暂无独立仓配置，请点击「编辑 / 增删独立仓」新增。</div>`;
-    }
-  } else {
-    const mobileCardsHtml = [];
-    tbody.innerHTML = pods.map((p) => {
-      const sideCls = p.side === "LONG" ? "side-long" : (p.side === "SHORT" ? "side-short" : "side-flat");
-      const sideTxt = p.side === "LONG" ? "多 LONG" : (p.side === "SHORT" ? "空 SHORT" : "空仓 FLAT");
-      const qtyTxt = p.side === "FLAT" ? "-" : p.virtual_qty;
-      const chgStr = p.change_24h_pct !== null && p.change_24h_pct !== undefined
-        ? ` <span class="${clsSigned(p.change_24h_pct)}" style="font-size:11px;">(${fmtNum(p.change_24h_pct, 2, true)}%)</span>`
-        : "";
-      const tkDir = tickMap[p.coin];
-      const pxCls = tkDir === "up" ? "pos tick-up" : (tkDir === "down" ? "neg tick-down" : "");
-      const tickArrow = tkDir === "up" ? "▲ " : (tkDir === "down" ? "▼ " : "");
-      const markStr = p.mark_price !== null ? fmtNum(p.mark_price, p.coin === "BTC" ? 1 : 2) : "-";
-      const entryStr = p.entry_price !== null ? fmtNum(p.entry_price, p.coin === "BTC" ? 1 : 2) : "-";
-      const ev = p.latest_eval;
-      const evActTxt = ev ? (ev.action_cn || ev.action || "收线观望") : "";
-      const evDetailTxt = ev ? (ev.detail || ev.summary || (ev.er !== undefined ? `ER=${ev.er.toFixed(2)}` : "")) : "";
-      const evIsActive = ev && ev.action && !String(ev.action).startsWith("HOLD") && !String(ev.action).startsWith("WARMUP") && !String(ev.action).startsWith("COOLDOWN");
-      const tp = p.trigger_plan || null;
-      const tpPill = tp && tp.nearest_label
-        ? `<div class="trigger-pill tabular">${escHtml(tp.setup_kind || "观望")} · ${escHtml(tp.nearest_label)}</div>`
-        : "";
-      const evalHtml = ev
-        ? `<div class="desk-eval-cell">
-             <span class="ev-action-pill ${evIsActive ? "SIGNAL" : "INFO"}">${escHtml(evActTxt)}</span>
-             ${tpPill}
-             ${evDetailTxt ? `<span class="tabular muted" style="font-size:11.5px; line-height:1.4;">${_formatEventDetailHtml(evDetailTxt)}</span>` : ""}
-           </div>`
-        : `${tpPill || `<span class="muted" style="font-size:11.5px;">等待 ${p.timeframe} 收线</span>`}`;
-      const fillCnt = (p.fill_count !== null && p.fill_count !== undefined) ? p.fill_count : p.trades;
-      const wrPart = p.win_rate_pct !== null && p.win_rate_pct !== undefined ? ` · 胜率 ${fmtNum(p.win_rate_pct, 0)}%` : "";
-      const wrStr = `<button class="pod-drill-btn" data-pod-drill="${p.pod_id}" title="点击查看该仓逐笔成交明细与权益曲线"><span>${fillCnt} 笔${wrPart}</span><span style="color:var(--accent);font-size:11px;">明细 ›</span></button>`;
-      const disabledTag = p.enabled ? "" : ` <span class="muted" style="font-size:10.5px;">(已停用)</span>`;
-      const startDisabledAttr = !p.enabled
-        ? `disabled title="该方案当前为待命状态，请到币种管理页设为当前后再启动"`
-        : "";
-      const closeBtnDesk = p.side !== "FLAT"
-        ? `<button class="btn btn-sm pod-ctl-btn" data-pod-action="close" data-pod-id="${p.pod_id}" data-pod-name="${p.name}" data-pod-side="${sideTxt}" data-pod-qty="${p.virtual_qty}" style="background:rgba(245,158,11,.16);color:#fbbf24;border:1px solid rgba(245,158,11,.4);">平仓</button>`
-        : "";
-      const ctrlHtml = p.running
-        ? `<div style="display:inline-flex; align-items:center; gap:8px;">
-             <span class="dot running"></span>
-             <span class="pos" style="font-size:12px; font-weight:600;">运行中</span>
-             <button class="btn btn-danger btn-sm pod-ctl-btn" data-pod-action="stop" data-pod-id="${p.pod_id}">停止</button>
-             ${closeBtnDesk}
-           </div>`
-        : `<div style="display:inline-flex; align-items:center; gap:8px;">
-             <span class="dot"></span>
-             <span class="muted" style="font-size:12px;">已停止</span>
-             <button class="btn btn-profit btn-sm pod-ctl-btn" data-pod-action="start" data-pod-id="${p.pod_id}" ${startDisabledAttr}>启动</button>
-             ${closeBtnDesk}
-           </div>`;
-
-      const mobileActionBtn = p.running
-        ? `<button class="btn btn-danger btn-sm pod-ctl-btn" data-pod-action="stop" data-pod-id="${p.pod_id}">停止</button>`
-        : `<button class="btn btn-profit btn-sm pod-ctl-btn" data-pod-action="start" data-pod-id="${p.pod_id}" ${startDisabledAttr}>启动</button>`;
-
-      const rowDirCls = p.side === "LONG" ? "row-long" : (p.side === "SHORT" ? "row-short" : "");
-      const helpBtn = typeof stratHelpBtnHtml === "function" ? stratHelpBtnHtml(p.strategy_id, p.pod_id) : "";
-      const slTpBarHtml = _renderSlTpBar(p);
-
-      mobileCardsHtml.push(`
-        <div class="desk-pod-card ${rowDirCls}">
-          <div class="desk-pod-head">
-            <div>
-              <div class="desk-pod-title" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;"><span>${escHtml(formatCoinProfileTitle(p))}${disabledTag}</span>${helpBtn}</div>
-              <div class="desk-pod-sub tabular">${p.coin}-SWAP · ${p.timeframe} · ${p.margin_mode === "isolated" ? "逐仓" : "全仓"} ${p.leverage}x · 本金 ${fmtNum(p.initial_usdt, 0)}U</div>
-            </div>
-            <div class="desk-pod-status-col">
-              <div style="display:inline-flex; align-items:center; gap:5px; font-size:11.5px;">
-                <span class="dot ${p.running ? "running" : ""}"></span>
-                <span class="${p.running ? "pos" : "muted"}" style="font-weight:600;">${p.running ? "运行中" : "已停止"}</span>
-              </div>
-              <span class="side-pill ${sideCls}">${sideTxt}</span>
-            </div>
-          </div>
-          <div class="desk-pod-metrics">
-            <div class="desk-metric">
-              <span class="desk-metric-label">本仓权益 (收益率)</span>
-              <span class="desk-metric-val tabular">${fmtNum(p.equity_usdt)} U <span class="${clsSigned(p.return_pct)}" style="font-size:11px;">(${fmtNum(p.return_pct, 2, true)}%)</span></span>
-            </div>
-            <div class="desk-metric">
-              <span class="desk-metric-label">未实现盈亏</span>
-              <span class="desk-metric-val tabular ${clsSigned(p.unrealized_usdt)}">${fmtNum(p.unrealized_usdt, 2, true)} U</span>
-            </div>
-            <div class="desk-metric">
-              <span class="desk-metric-label">最新价 / 均价 (持仓 ${qtyTxt})</span>
-              <span class="desk-metric-val tabular"><span class="${pxCls}">${tickArrow}${markStr}</span>${chgStr} <span class="muted" style="font-weight:400;">/ ${entryStr}</span></span>
-            </div>
-            <div class="desk-metric">
-              <span class="desk-metric-label">成交 / 胜率</span>
-              <span class="desk-metric-val tabular">${wrStr}</span>
-            </div>
-          </div>
-          ${slTpBarHtml}
-          <div class="desk-pod-signal">
-            <span class="muted">最近收线判定</span>
-            <div>${evalHtml}</div>
-          </div>
-          <div class="desk-pod-actions">
-            ${mobileActionBtn}
-            ${closeBtnDesk}
-            <button class="btn btn-sm" data-pod-drill="${p.pod_id}">成交流水</button>
-          </div>
-        </div>
-      `);
-
-      return `
-        <tr class="${rowDirCls}">
-          <td>
-            <div style="display:flex; align-items:center; gap:6px; font-weight:600;"><span>${escHtml(formatCoinProfileTitle(p))}${disabledTag}</span>${helpBtn}</div>
-            <div class="muted tabular" style="font-size:11px;">${p.margin_mode === "isolated" ? "逐仓" : "全仓"} ${p.leverage}x · 本金 ${fmtNum(p.initial_usdt, 0)}U</div>
-          </td>
-          <td class="num">${p.coin}-SWAP · ${p.timeframe}</td>
-          <td><span class="side-pill ${sideCls}">${sideTxt}</span> <span class="tabular" style="margin-left:4px;">${qtyTxt}</span></td>
-          <td class="num"><span class="${pxCls}">${tickArrow}${markStr}</span>${chgStr}</td>
-          <td class="num">${entryStr}</td>
-          <td class="num"><span class="${clsSigned(p.unrealized_usdt)}" style="font-weight:600;">${fmtNum(p.unrealized_usdt, 2, true)} U</span></td>
-          <td class="sltp-col">${slTpBarHtml || '<span class="muted">-</span>'}</td>
-          <td class="num">
-            <b>${fmtNum(p.equity_usdt)} U</b>
-            <span class="${clsSigned(p.return_pct)}" style="font-size:11px; margin-left:4px;">(${fmtNum(p.return_pct, 2, true)}%)</span>
-          </td>
-          <td>${evalHtml}</td>
-          <td class="num">${wrStr}</td>
-          <td>${ctrlHtml}</td>
-        </tr>
-      `;
-    }).join("");
-    if (mobileBox) {
-      mobileBox.innerHTML = mobileCardsHtml.join("");
-    }
-  }
-  state.prevPrices = nextPrices;
+  flatStrategies();
   const startDemoBtn = $("btnStartDemo");
   const stopDemoBtn = $("btnStopDemo");
   const closeAllBtn = $("btnCloseAllDemo");
@@ -734,45 +660,6 @@ function _fmtHoldDuration(hours) {
   if (h < 1) return `${Math.max(1, Math.round(h * 60))}m`;
   if (h < 48) return `${h.toFixed(1)}h`;
   return `${(h / 24).toFixed(1)}d`;
-}
-
-function _renderSlTpBar(p) {
-  if (!p || p.side === "FLAT") return "";
-  const entry = Number(p.entry_price || 0);
-  const mark = Number(p.mark_price || 0);
-  const sl = Number(p.sl_price || 0);
-  if (!(entry > 0 && mark > 0 && sl > 0)) return "";
-  const risk = Math.abs(entry - sl);
-  if (risk <= 1e-12) return "";
-  const isLong = p.side === "LONG";
-  let tp = Number(p.tp1_price || 0);
-  let tpLbl = "T1";
-  if (!(tp > 0 && ((isLong && tp > entry) || (!isLong && tp < entry)))) {
-    tp = isLong ? entry + 1.5 * risk : Math.max(0.0001, entry - 1.5 * risk);
-    tpLbl = "1.5R";
-  }
-  const span = Math.abs(tp - sl);
-  if (span <= 1e-12) return "";
-  const rawPct = isLong ? ((mark - sl) / span) * 100 : ((sl - mark) / span) * 100;
-  const pct = Math.max(0, Math.min(100, rawPct));
-  const entryPct = Math.max(5, Math.min(95, (risk / span) * 100));
-  const isProfit = isLong ? mark >= entry : mark <= entry;
-  const fillLeft = Math.min(entryPct, pct);
-  const fillWidth = Math.max(2, Math.abs(pct - entryPct));
-  const digits = _fillPriceDigits(p.coin);
-  return `
-    <div class="sltp-wrap" title="开仓均价 ${fmtNum(entry, digits)} · 止损 ${fmtNum(sl, digits)} · ${tpLbl} ${fmtNum(tp, digits)}">
-      <div class="sltp-track">
-        <div class="sltp-fill ${isProfit ? "is-profit" : "is-loss"}" style="left:${fillLeft.toFixed(1)}%; width:${fillWidth.toFixed(1)}%;"></div>
-        <span class="sltp-entry-tick" style="left:${entryPct.toFixed(1)}%;"></span>
-        <span class="sltp-dot ${isProfit ? "is-profit" : "is-loss"}" style="left:${pct.toFixed(1)}%;"></span>
-      </div>
-      <div class="sltp-labels tabular">
-        <span class="neg">止损 ${fmtNum(sl, digits)}</span>
-        <span class="pos">${tpLbl} ${fmtNum(tp, digits)}</span>
-      </div>
-    </div>
-  `;
 }
 
 function renderDeskHeroCurve(lines,days) {
@@ -1735,7 +1622,19 @@ async function handleSinglePodAction(podId, action, btnEl = null) {
   }
 }
 
-const _onDeskPodCtlClick = (ev) => {
+const _onDeskPodCtlClick = async (ev) => {
+  const manual=ev.target.closest("[data-manual]");
+  if(manual){
+    const coin=manual.dataset.manual;
+    if(!confirm("确认市价平掉 "+coin+" 的 V4 模拟仓位？")) return;
+    manual.disabled=true;
+    try{
+      await apiFetch("/api/admin/active-paper/exit",{method:"POST",body:JSON.stringify({
+        coin,signal:Number(manual.dataset.signal),opened:Number(manual.dataset.opened)})});
+      alert("已请求平仓，等待执行器核对与成交。");
+    }catch(e){alert(e.message);manual.disabled=false;}
+    return;
+  }
   const drillBtn = ev.target.closest("[data-pod-drill]");
   if (drillBtn) {
     openPodFillsDrawer(drillBtn.dataset.podDrill).catch(() => {});
@@ -1754,10 +1653,8 @@ if ($("deskScopeSelect")) {
     }
   });
 }
+$("accountHoldings").addEventListener("click", _onDeskPodCtlClick);
 $("deskPositionsBody").addEventListener("click", _onDeskPodCtlClick);
-if ($("deskPositionsMobile")) {
-  $("deskPositionsMobile").addEventListener("click", _onDeskPodCtlClick);
-}
 if ($("deskFillsBody")) {
   $("deskFillsBody").addEventListener("click", (ev) => {
     const mergeBtn = ev.target.closest("[data-merge-toggle]");

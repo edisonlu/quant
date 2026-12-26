@@ -126,6 +126,68 @@ class V3(unittest.TestCase):
         v.manage(api,{},row,p,legs)
         self.assertEqual(post.call_count,2)
 
+    @patch.object(v.ai,"write")
+    @patch.object(v,"post")
+    def test_v4_trim_restart_reprotect(self,post,write):
+        from scripts import demo_v4
+        api,row,p,legs=self.position()
+        t=row["tx"]
+        g=t["guard"]=dict(lot=".01",minimum=".01",request="half")
+        v.manage(api,{},row,p,legs)
+        order=g["order"]
+        self.assertTrue(post.call_args.args[-1]["reduceOnly"])
+        self.assertEqual(post.call_args.args[-1]["ordType"],"market")
+        api.get.return_value=[self.result(api,order,"live","0")]
+        v.manage(api,{},row,p,legs)
+        self.assertEqual(post.call_count,1)
+        api.get.return_value=[self.result(api,order,"filled",g["goal"])]
+        with self.assertRaises(v.RiskError):
+            v.manage(api,{},row,p,legs)
+        p["pos"]=str(D(p["pos"])-D(g["goal"]))
+        v.manage(api,{},row,p,legs)
+        self.assertTrue(g["protected"])
+        self.assertEqual(post.call_args.args[1],"trade/amend-algos")
+        legs[0]["slTriggerPx"]=str(demo_v4.cost(t))
+        with patch.object(demo_v4,"decide"):
+            v.manage(api,{},row,p,legs)
+        self.assertEqual(len(t["targets"]),2)
+        self.assertLess(sum(D(o["amount"]) for o in t["targets"]),D(p["pos"]))
+
+    @patch.object(v.ai,"write")
+    @patch.object(v,"post")
+    def test_v4_cancel_before_full(self,post,write):
+        api,row,p,legs=self.position()
+        t=row["tx"]
+        t["guard"]=dict(lot=".01",minimum=".01",request="exit")
+        o=dict(cid="abc",amount=t["part"])
+        t["targets"]=[o,{}]
+        api.get.side_effect=[[self.result(api,o,"live",0)],[dict(clOrdId="abc",reduceOnly=True)]]
+        v.manage(api,{},row,p,legs)
+        self.assertEqual(post.call_args.args[1],"trade/cancel-order")
+        api.get.side_effect=[[self.result(api,o,"canceled",1)]]
+        p["pos"]=str(D(p["pos"])-1)
+        v.manage(api,{},row,p,legs)
+        body=post.call_args.args[-1]
+        self.assertTrue(body["reduceOnly"])
+        self.assertEqual(D(body["sz"]),D(p["pos"]))
+
+    def test_v4_gate(self):
+        from scripts import demo_v4
+        api,row,p,legs=self.position()
+        t=row["tx"]
+        g=t["guard"]=dict(lot=".01",minimum=".01")
+        bars=[[100,101,99,100]]*19+[[100,100,95,96]]
+        data=(bars,dict(spot={"15m":{"net":-5}},swap={"15m":{"net":-1}}),[-.01,-.02])
+        with patch.object(demo_v4,"snapshot",return_value=data):
+            with patch.object(v.time,"time",return_value=1201):
+                demo_v4.decide(api,t)
+                self.assertNotIn("request",g)
+            with patch.object(v.time,"time",return_value=1570):
+                demo_v4.decide(api,t)
+        self.assertEqual(g["request"],"exit")
+        t.update(side=-1)
+        self.assertLess(demo_v4.cost(t),D(t["entry"]))
+
     def test_compare(self):
         x=dict(side=1,minute=0,entry=100,base=1,first=True,stage=0,prior=0,qty=1,fee=.0005)
         bad=x.copy()

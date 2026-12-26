@@ -33,7 +33,7 @@ def public_trade(tx, row):
     opened = tx.get("open_fill_ms") or tx.get("start")
     opened_at = None if opened is None else int(opened) // 1000
     return dict(
-        opened_at=opened_at,
+        opened_at=opened_at, version="V4" if tx.get("guard") else "V3" if tx.get("v3") else "V2",
         leverage=tx.get("leverage"),stage=tx.get("stage"),risk=tx.get("risk"),
         tier=tx.get("tier") or "standard",
         balance=_num(tx.get("balance")),

@@ -238,8 +238,14 @@ def manage(api,book,row,p,legs):
     fills=[sync_exit(api,o) for o in targets]
     if max(fills)>part or size-sum(fills)-D(t.get("closer",{}).get("start","0"))<0:
         raise RiskError("警告 · 分批止盈数量异常")
+    g=t.get("guard") or {}
+    if g and not t.get("exiting") and "closer" not in t:
+        from scripts import demo_v4
+        if demo_v4.handle(api,book,row,left,fills,mark):
+            return
+    expected=size-sum(fills)-D(g.get("order",{}).get("done","0"))
     if t.get("exiting") and "closer" not in t:
-        if left!=size-sum(fills):
+        if left!=expected:
             raise RiskError("警告 · 退出数量待核对")
         if any(o.get("cid") for o in targets):
             cancel_exits(api,t)
@@ -252,14 +258,29 @@ def manage(api,book,row,p,legs):
         close_rest(api,book,t,left)
         row["status"]="趋势退出待对账"
         return
-    if left!=size-sum(fills):
+    if left!=expected:
         raise RiskError("警告 · 减仓与仓位等待核对")
-    stage=t["stage"]=sum(q==part for q in fills)
+    caps=[D(v) if v is not None else None for v in g.get("caps",[part,part])]
+    stage=t["stage"]=sum(q==cap for q,cap in zip(fills,caps))
+    if g.get("protected"):
+        from scripts import demo_v4
+        candidate=demo_v4.cost(t)
+        if s*(mark-candidate)<=0:
+            t["exiting"]=True
+            ai.write(DEMO,book)
+            cancel_exits(api,t)
+            row["status"]="V4 已穿越保护价 · 等待退出"
+            return
+        if s*(candidate-current)>0:
+            post(api,"trade/amend-algos",dict(instId=api.inst,algoId=stop["algoId"],cxlOnFail=False,
+                 newSlTriggerPx=format(candidate,"f"),newSlOrdPx="-1",newSlTriggerPxType="mark"))
+            row["status"]="V4 等待成本止损确认"
+            return
     row["status"]="OKX 持仓 · 已挂保护"
     if not stage:
         for i,o in enumerate(targets):
-            if not o.get("cid"):
-                submit_exit(api,book,t,o,part-fills[i],t["t1" if not i else "t2"])
+            if caps[i] and fills[i]<caps[i] and not o.get("cid"):
+                submit_exit(api,book,t,o,caps[i]-fills[i],t["t1" if not i else "t2"])
                 row["status"]="交易所止损已挂 · 止盈待确认"
     if stage:
         tick = D(t["tick"])
@@ -293,8 +314,8 @@ def manage(api,book,row,p,legs):
             return
         if stage==1:
             for i,o in enumerate(targets):
-                if fills[i]<part and not o.get("cid"):
-                    submit_exit(api,book,t,o,part-fills[i],t["t1" if not i else "t2"])
+                if caps[i] and fills[i]<caps[i] and not o.get("cid"):
+                    submit_exit(api,book,t,o,caps[i]-fills[i],t["t1" if not i else "t2"])
                     row["status"]="交易所止损已挂 · 止盈待确认"
 
 
@@ -303,11 +324,15 @@ def track(book,coin,t,row):
         side=t["side"],base=t["base"],qty=float(t["body"]["sz"])*float(t["ct"]),fee=t["fee_rate"],
         start_funding=row["funding"],minute=t["open_fill_ms"]//60000*60000,stage=0,
         prior=0.,first=True,stop=t["original_stop"],target=t["t2"]))
+    if t.get("guard"):
+        book["shadow"][-1].update(v4=True,t1=t["t1"],portion=float(t["part"])/float(t["body"]["sz"]),
+                                  opened=t["open_fill_ms"]//1000)
 
 
 def finish(book,t,row,net,ms):
     item = next(x for x in book["shadow"] if x["coin"]==t["body"]["instId"].split("-")[0]
                 and x["signal"]==t["signal_ts"])
+    item["interventions"]=t.get("guard",{}).get("events",[])
     item.update(actual=net,actual_ex=net-row["funding"]+item["start_funding"],closed=ms)
 
 
@@ -348,7 +373,7 @@ def observe(book,Demo):
     from scripts.active_demo import owner_credentials
     now=time.time()
     for x in book.get("shadow",[]):
-        if x.get("invalid") or x.get("reviewed") or now-x.get("checked",0)<90:
+        if x.get("v4") or x.get("invalid") or x.get("reviewed") or now-x.get("checked",0)<90:
             continue
         x["checked"]=now
         api=Demo(owner_credentials(),x["coin"])
@@ -356,12 +381,13 @@ def observe(book,Demo):
         for bar in sorted(bars,key=lambda b:int(b[0])):
             if int(bar[0])>=x["minute"] and bar[8]=="1":
                 advance(x,bar)
-                if x.get("invalid") or x.get("reviewed"):
+                if x.get("v4") or x.get("invalid") or x.get("reviewed"):
                     break
         break
 
 
 def summary(rows):
+    rows=[x for x in rows if not x.get("v4")]
     pairs=[x for x in rows if "closed" in x and "exit" in x and not x.get("invalid")]
     out=dict(n=len(pairs),invalid=sum(bool(x.get("invalid")) for x in rows),
              pending=len(rows)-len(pairs)-sum(bool(x.get("invalid")) for x in rows),

@@ -175,6 +175,63 @@ def evaluate(x, db, ledger, flow, now):
     return replay(x,bars,feed,bills)
 
 
+def baseline(x, bars):
+    """No order client. V3 same size and levels, hourly ATR from completed demo minutes."""
+    side,entry,fee=x["side"],x["entry"],x["fee"]
+    stop=x["stop"]
+    net=-fee*entry
+    high=entry*side
+    stage=0
+    hours=[]
+    for t,(op,h,l,c) in sorted(bars.items()):
+        if t%3600==0:
+            hours.append([h,l,c])
+        elif hours:
+            hours[-1]=[max(hours[-1][0],h),min(hours[-1][1],l),c]
+        if t <= x["opened"]//60*60:
+            continue
+        best,worst=max(side*h,side*l),min(side*h,side*l)
+        high=max(high,best)
+        hit=stage<2 and best>=side*(x["t1"] if stage==0 else x["target"])
+        if worst<=side*stop:
+            if hit:
+                return dict(excluded="同分钟止盈止损顺序未知")
+            px=side*min(side*op,side*stop)*(1-side*.0003)
+            net+=(1-stage*x["portion"])*(side*(px-entry)-px*fee)
+            return dict(sim=round(net*x["qty"],5),exit=t)
+        while stage<2:
+            px=x["t1"] if stage==0 else x["target"]
+            if best<side*px:
+                break
+            net+=x["portion"]*(side*(px-entry)-px*fee)
+            stage+=1
+            stop=entry
+        if stage==2:
+            completed=hours if t%3600==3540 else hours[:-1]
+            last=completed[-15:]
+            if len(last)!=15:
+                raise ValueError("missing ATR")
+            atr=sum(max(b[0],a[2])-min(b[1],a[2]) for a,b in zip(last,last[1:]))/14
+            stop=side*max(side*stop,high-2*atr)
+    return {}
+
+
+def pair(db,x,now):
+    row=dict(coin=x["coin"],signal=x["signal"])
+    if not x.get("closed"):
+        return row
+    row.update(actual=x["actual"],actual_ex=x["actual_ex"],closed=x["closed"]//1000)
+    if not x.get("interventions"):
+        row.update(sim=x["actual_ex"],exit=row["closed"])
+    elif any(i["request"]=="manual" for i in x["interventions"]):
+        row.update(excluded="手动退出")
+    else:
+        start=x["opened"]//3600*3600-15*3600
+        end=(now-65)//60*60
+        row.update(baseline(x,candles(db,x["coin"],start,end)))
+    return row
+
+
 def sync(root, demo):
     if not demo.exists():
         return
@@ -183,12 +240,21 @@ def sync(root, demo):
     now = int(time.time())
     old = json.loads(path.read_text(encoding="utf8")) if path.exists() else {"since":now,"rows":[]}
     done = {(r["coin"],r["signal"]):r for r in old["rows"] if r.get("closed")}
+    pairs=[]
+    finished={(r["coin"],r["signal"]):r for r in old.get("pairs",[]) if "sim" in r or "excluded" in r}
     rows = []
     with closing(sqlite3.connect(root/"state/exit_bars.sqlite3")) as db, \
          closing(sqlite3.connect((root/"state/ai_history.sqlite3").as_uri()+"?mode=ro",uri=True)) as ledger, \
          closing(sqlite3.connect((demo.parent/"flow.sqlite3").as_uri()+"?mode=ro",uri=True)) as flow:
         db.execute("CREATE TABLE IF NOT EXISTS bars(coin TEXT,stamp INTEGER,body TEXT,PRIMARY KEY(coin,stamp))")
         for x in book.get("shadow",[]):
+            if x.get("v4"):
+                try:
+                    pairs.append(finished.get((x["coin"],x["signal"])) or pair(db,x,now))
+                except Exception:
+                    logging.exception("V3 reference pending")
+                    pairs.append(dict(coin=x["coin"],signal=x["signal"],error=True))
+                continue
             try:
                 row = done.get((x["coin"],x["signal"])) or evaluate(x,db,ledger,flow,now)
             except Exception:
@@ -199,7 +265,7 @@ def sync(root, demo):
     for name,forward in (("forward",True),("history",False)):
         sample = [r for r in rows if r.get("closed") and (r["signal"]>=old["since"])==forward]
         groups[name] = dict(n=len(sample),stats=report(sample))
-    data = dict(since=old["since"],asof=now,rows=rows,groups=groups)
+    data = dict(pairs=pairs,since=old["since"],asof=now,rows=rows,groups=groups)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data,allow_nan=False),encoding="utf8")
     tmp.replace(path)
